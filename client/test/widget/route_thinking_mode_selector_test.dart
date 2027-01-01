@@ -159,7 +159,10 @@ class _TestRealProviderSetupClient extends ProviderSetupClientImpl {
   }
 }
 
-class _FakeProviderSetupClient extends Fake implements ProviderSetupClient {
+class _FakeProviderSetupClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   Completer<ModelCacheSnapshotDto>? pendingSnapshotCompleter;
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(
     instances: [],

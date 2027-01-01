@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/auth_session_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_options_dto.dart';
@@ -9,9 +11,301 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_abilit
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 
+/// One complete model-picker catalog answer for a device: the model cache
+/// snapshot and the recently used models read alongside it.
+class ModelPickerCatalogAnswer {
+  const ModelPickerCatalogAnswer({required this.snapshot, required this.recent});
+
+  final ModelCacheSnapshotDto snapshot;
+  final List<RecentModelDto> recent;
+}
+
+/// Thrown when a picker read belongs to a device whose answers were dropped
+/// (removed from inventory or signed out) before the read completed.
+class ModelPickerCatalogRetired implements Exception {
+  const ModelPickerCatalogRetired();
+}
+
 /// Abstract data-layer contract for the provider/model socket commands.
 /// Extended in Plan 29 for multi-instance support and persistent model caching.
 abstract class ProviderSetupClient {
+  /// The last picker catalog answer read for each device in this run of the
+  /// app. A picker window opens on it at once and reads again quietly behind
+  /// the updating line; [DeviceCubit] drops answers of devices that leave the
+  /// inventory or on sign-out, and retires late reads.
+  final Map<String, ModelPickerCatalogAnswer> _pickerAnswers = {};
+  final Map<String, Future<ModelPickerCatalogAnswer>> _pickerReads = {};
+  final Map<String, int> _pickerGenerations = {};
+  Set<String>? _livePickerDevices;
+  int _pickerSession = 0;
+
+  static String _pickerDeviceKey(DeviceConfig? agent) => agent?.canonicalDeviceKey ?? 'local';
+
+  bool _pickerLive(String key, int session, int generation) =>
+      session == _pickerSession &&
+      (_livePickerDevices?.contains(key) ?? true) &&
+      generation == (_pickerGenerations[key] ?? 0);
+
+  /// The last catalog answer read for [agent]'s device, null until read.
+  ModelPickerCatalogAnswer? cachedPickerCatalog({DeviceConfig? agent}) {
+    final key = _pickerDeviceKey(agent);
+    if (!(_livePickerDevices?.contains(key) ?? true)) return null;
+    return _pickerAnswers[key];
+  }
+
+  /// Drops the kept picker answers of devices not in [liveDeviceIds].
+  ///
+  /// [reset] clears every answer (even one of a retained local inventory) and
+  /// retires in-flight reads across sign-out.
+  void retainPickerDevices(Set<String> liveDeviceIds, {bool reset = false}) {
+    if (reset) _pickerSession++;
+    _livePickerDevices = liveDeviceIds;
+    final keys = <String>{
+      ..._pickerAnswers.keys,
+      ..._pickerReads.keys,
+      ..._pickerGenerations.keys,
+    };
+    for (final key in keys) {
+      if (reset || !liveDeviceIds.contains(key)) {
+        _pickerGenerations[key] = (_pickerGenerations[key] ?? 0) + 1;
+        _pickerAnswers.remove(key);
+        _pickerReads.remove(key)?.ignore();
+      }
+    }
+  }
+
+  /// Reads the picker catalog for [agent]'s device once: a request already
+  /// running for the same device is joined instead of starting another.
+  ///
+  /// A device with a remembered answer refreshes its known providers and then
+  /// reads one fresh snapshot and recent list; a first read takes the snapshot
+  /// first, surfaces it through [onBaseAnswer], refreshes providers, and reads
+  /// the fresh answer. A retired device read throws [ModelPickerCatalogRetired]
+  /// and never writes the cache.
+  Future<ModelPickerCatalogAnswer> readPickerCatalog({
+    DeviceConfig? agent,
+    bool manual = false,
+    void Function(ModelPickerCatalogAnswer answer)? onBaseAnswer,
+  }) {
+    final key = _pickerDeviceKey(agent);
+    final running = _pickerReads[key];
+    if (running != null) return running;
+    final session = _pickerSession;
+    final generation = _pickerGenerations[key] ?? 0;
+    late final Future<ModelPickerCatalogAnswer> future;
+    future = _runPickerCatalogRead(
+      agent: agent,
+      key: key,
+      manual: manual,
+      session: session,
+      generation: generation,
+      onBaseAnswer: onBaseAnswer,
+    );
+    _pickerReads[key] = future;
+    unawaited(
+      future
+          .then<void>((_) {}, onError: (Object _) {})
+          .whenComplete(() {
+            if (identical(_pickerReads[key], future)) _pickerReads.remove(key)?.ignore();
+          }),
+    );
+    return future;
+  }
+
+  Future<ModelPickerCatalogAnswer> _runPickerCatalogRead({
+    required DeviceConfig? agent,
+    required String key,
+    required bool manual,
+    required int session,
+    required int generation,
+    required void Function(ModelPickerCatalogAnswer answer)? onBaseAnswer,
+  }) async {
+    void ensureLive() {
+      if (!_pickerLive(key, session, generation)) {
+        throw const ModelPickerCatalogRetired();
+      }
+    }
+
+    Future<List<RecentModelDto>?> recentOrNull() async {
+      try {
+        return await modelRecentList(agent: agent);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    ensureLive();
+    final remembered = _pickerAnswers[key];
+    if (remembered != null) {
+      // Quiet reopen: the remembered list is on screen. Refresh its providers
+      // and read one fresh snapshot + recent list (no snapshot before).
+      for (final instance in remembered.snapshot.instances) {
+        try {
+          await modelRefresh(providerInstanceId: instance.id, manual: manual, agent: agent);
+        } catch (_) {}
+        ensureLive();
+      }
+      final snapshotFuture = modelSnapshot(agent: agent);
+      final recentFuture = recentOrNull();
+      ModelCacheSnapshotDto? fresh;
+      try {
+        fresh = await snapshotFuture;
+      } catch (_) {
+        fresh = null;
+      }
+      final recent = await recentFuture;
+      ensureLive();
+      if (fresh == null) return remembered;
+      final answer = ModelPickerCatalogAnswer(
+        snapshot: fresh,
+        recent: recent ?? remembered.recent,
+      );
+      _pickerAnswers[key] = answer;
+      return answer;
+    }
+
+    // First read: the snapshot carries the list at once, then providers refresh
+    // and one fresh snapshot + recent list becomes the answer.
+    final baseSnapshotFuture = modelSnapshot(agent: agent);
+    final baseRecentFuture = recentOrNull();
+    ModelCacheSnapshotDto? base;
+    try {
+      base = await baseSnapshotFuture;
+    } catch (_) {
+      base = null;
+    }
+    final baseRecent = await baseRecentFuture;
+    ensureLive();
+    if (base == null) {
+      return _fallbackPickerRead(agent: agent, key: key, manual: manual, ensureLive: ensureLive);
+    }
+    final baseAnswer = ModelPickerCatalogAnswer(
+      snapshot: base,
+      recent: baseRecent ?? const [],
+    );
+    _pickerAnswers[key] = baseAnswer;
+    onBaseAnswer?.call(baseAnswer);
+    ensureLive();
+    for (final instance in base.instances) {
+      try {
+        await modelRefresh(providerInstanceId: instance.id, manual: manual, agent: agent);
+      } catch (_) {}
+      ensureLive();
+    }
+    if (base.instances.isEmpty) {
+      final recent = await recentOrNull();
+      ensureLive();
+      final answer = ModelPickerCatalogAnswer(
+        snapshot: base,
+        recent: recent ?? baseAnswer.recent,
+      );
+      _pickerAnswers[key] = answer;
+      return answer;
+    }
+    return _freshPickerAnswer(
+      agent: agent,
+      key: key,
+      fallback: baseAnswer,
+      ensureLive: ensureLive,
+    );
+  }
+
+  Future<ModelPickerCatalogAnswer> _fallbackPickerRead({
+    required DeviceConfig? agent,
+    required String key,
+    required bool manual,
+    required void Function() ensureLive,
+  }) async {
+    ensureLive();
+    final snapshotFuture = modelSnapshot(agent: agent);
+    List<RecentModelDto>? recent;
+    Future<List<RecentModelDto>?> recentOrNull() async {
+      try {
+        return await modelRecentList(agent: agent);
+      } catch (_) {
+        return null;
+      }
+    }
+    final recentFuture = recentOrNull();
+    ModelCacheSnapshotDto? snapshot;
+    Object? snapshotError;
+    try {
+      snapshot = await snapshotFuture;
+    } catch (error) {
+      snapshotError = error;
+    }
+    recent = await recentFuture;
+    ensureLive();
+    if (snapshot == null) {
+      throw snapshotError ?? StateError('model snapshot unavailable');
+    }
+    for (final instance in snapshot.instances) {
+      try {
+        await modelRefresh(providerInstanceId: instance.id, manual: manual, agent: agent);
+      } catch (_) {}
+      ensureLive();
+    }
+    if (snapshot.instances.isEmpty) {
+      final nextRecent = await recentOrNull();
+      ensureLive();
+      final answer = ModelPickerCatalogAnswer(
+        snapshot: snapshot,
+        recent: nextRecent ?? recent ?? const [],
+      );
+      _pickerAnswers[key] = answer;
+      return answer;
+    }
+    final fallbackAnswer = ModelPickerCatalogAnswer(
+      snapshot: snapshot,
+      recent: recent ?? const [],
+    );
+    return _freshPickerAnswer(
+      agent: agent,
+      key: key,
+      fallback: fallbackAnswer,
+      ensureLive: ensureLive,
+      requireFresh: true,
+    );
+  }
+
+  Future<ModelPickerCatalogAnswer> _freshPickerAnswer({
+    required DeviceConfig? agent,
+    required String key,
+    required ModelPickerCatalogAnswer fallback,
+    required void Function() ensureLive,
+    bool requireFresh = false,
+  }) async {
+    final freshFuture = modelSnapshot(agent: agent);
+    final recentFuture = () async {
+      try {
+        return await modelRecentList(agent: agent);
+      } catch (_) {
+        return null;
+      }
+    }();
+    ModelCacheSnapshotDto? fresh;
+    Object? freshError;
+    try {
+      fresh = await freshFuture;
+    } catch (error) {
+      freshError = error;
+    }
+    final recent = await recentFuture;
+    ensureLive();
+    if (fresh == null) {
+      if (requireFresh) {
+        throw freshError ?? StateError('model snapshot unavailable');
+      }
+      return fallback;
+    }
+    final answer = ModelPickerCatalogAnswer(
+      snapshot: fresh,
+      recent: recent ?? fallback.recent,
+    );
+    _pickerAnswers[key] = answer;
+    return answer;
+  }
+
   Future<ProviderReadinessDto> setupStatus({DeviceConfig? agent});
 
   Future<ProviderReadinessDto> runtimeCheck({DeviceConfig? agent});

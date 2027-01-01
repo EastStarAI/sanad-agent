@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -6,6 +7,8 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_options_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_model_group_dto.dart';
@@ -81,20 +84,23 @@ class ModelPickerKeys {
 /// and the chosen recently-used row is only tinted. The row's trailing sign slot
 /// stays free for the model picture badge (task 1430).
 ///
-/// The catalog state lives in the picker's [ProviderRuntimeCubit], which keeps
-/// the last answer read for each device: reopening the window shows those rows
-/// in the first frame behind the thin 2 px updating line while it reads again.
+/// The catalog state lives in one [ProviderRuntimeCubit] per window, bound to
+/// the device the window was opened for. The last answer per device is kept by
+/// the injected catalog client and dropped by `DeviceCubit` when a device leaves
+/// or on sign-out, so reopening shows those rows in the first frame behind the
+/// thin 2 px updating line while it reads again. When the bound device changes
+/// or goes away (or no longer matches [deviceScope]), the window closes.
 class ModelPickerDialog extends StatefulWidget {
   const ModelPickerDialog({
     super.key,
     required this.onSelected,
     this.agent,
+    this.deviceScope,
     this.activeProviderId,
     this.activeModelId,
     this.isSheet = false,
     this.openedFromProviderSettings = false,
     this.client,
-    this.runtimeCubit,
     this.usageCubit,
     this.title,
     this.searchHint,
@@ -110,21 +116,26 @@ class ModelPickerDialog extends StatefulWidget {
   /// window (a settings save closes only after it succeeded).
   final Future<bool> Function(String providerId, String modelId) onSelected;
 
-  /// The device whose catalog is shown. Null targets the local daemon.
+  /// The device the window is bound to for its whole life. Null targets the
+  /// local daemon.
   final DeviceConfig? agent;
+
+  /// The caller's current device for this window; the window closes when it no
+  /// longer names the bound [agent] (a settings page whose inspected device
+  /// changed, or a chip whose active device changed).
+  final ValueListenable<DeviceConfig?>? deviceScope;
   final String? activeProviderId;
   final String? activeModelId;
 
   /// Phone presentation: shows the grab handle.
   final bool isSheet;
+
+  /// Opened from the Models and Providers page itself: the gear only closes.
   final bool openedFromProviderSettings;
 
   /// The catalog client; defaults to the app's setup client.
   final ProviderSetupClient? client;
 
-  /// The owner that keeps the last answer per device; resolved from the app
-  /// scope when omitted, else one is owned by this window.
-  final ProviderRuntimeCubit? runtimeCubit;
   final ProviderUsageCubit? usageCubit;
 
   final String? title;
@@ -206,10 +217,15 @@ class ModelPickerDialog extends StatefulWidget {
 
 class _ModelPickerDialogState extends State<ModelPickerDialog> {
   TextEditingController? _searchController;
-  ProviderRuntimeCubit? _runtime;
+  late final ProviderRuntimeCubit _runtime;
   ProviderUsageCubit? _usage;
-  bool _ownsRuntime = false;
-  String _deviceKey = '';
+  late final DeviceConfig? _boundAgent;
+  late final String _deviceKey;
+  ValueListenable<DeviceConfig?>? _scopeListened;
+  DeviceCubit? _deviceCubit;
+  StreamSubscription<DeviceState>? _deviceStates;
+  bool _wasActive = false;
+  bool _closing = false;
 
   String _query = '';
   final Set<String> _expandedProviderIds = {};
@@ -220,56 +236,121 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
 
   static String _keyFor(DeviceConfig? agent) => agent?.canonicalDeviceKey ?? 'local';
 
+  static bool _represents(DeviceConfig a, DeviceConfig b) =>
+      a.representsDeviceId(b.id) || b.representsDeviceId(a.id) || a.canonicalDeviceKey == b.canonicalDeviceKey;
+
   @override
   void initState() {
     super.initState();
-    _deviceKey = _keyFor(widget.agent);
+    _boundAgent = widget.agent;
+    _deviceKey = _keyFor(_boundAgent);
     _usage =
         widget.usageCubit ??
         (getIt.isRegistered<ProviderUsageCubit>() ? getIt<ProviderUsageCubit>() : null);
-    final supplied = widget.runtimeCubit;
-    if (supplied != null) {
-      _runtime = supplied;
-    } else if (getIt.isRegistered<ProviderRuntimeCubit>()) {
-      _runtime = getIt<ProviderRuntimeCubit>();
-    } else {
-      final client = widget.client ?? getIt<ProviderSetupClient>();
-      _runtime = ProviderRuntimeCubit(client: client, agent: widget.agent);
-      _ownsRuntime = true;
+    final client = widget.client ?? getIt<ProviderSetupClient>();
+    _runtime = ProviderRuntimeCubit(client: client, agent: _boundAgent);
+    _scopeListened = widget.deviceScope;
+    _scopeListened?.addListener(_onDeviceScopeChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onDeviceScopeChanged();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _attachDeviceWatch();
+  }
+
+  void _attachDeviceWatch() {
+    if (_deviceCubit != null) return;
+    DeviceCubit? cubit;
+    try {
+      cubit = context.read<DeviceCubit>();
+    } on ProviderNotFoundException {
+      return;
     }
-    // A shared owner is re-targeted to this window's device right away so the
-    // first frame already carries the answer last read for it.
-    if (!_ownsRuntime) {
-      _runtime!.open(widget.agent);
+    _deviceCubit = cubit;
+    final bound = _boundAgent;
+    if (bound != null) {
+      final state = cubit.state;
+      if (state is DeviceActive && _represents(state.activeAgent, bound)) {
+        _wasActive = true;
+      }
     }
+    _deviceStates = cubit.stream.listen(_onDeviceState);
+    _onDeviceState(cubit.state);
+  }
+
+  bool _sameAsBound(DeviceConfig? other) {
+    final bound = _boundAgent;
+    if (other == null) return bound == null;
+    if (bound == null) return false;
+    return _represents(other, bound);
+  }
+
+  void _onDeviceScopeChanged() {
+    final listenable = widget.deviceScope ?? _scopeListened;
+    if (listenable == null || _closing) return;
+    if (!_sameAsBound(listenable.value)) _closeForScopeChange();
+  }
+
+  void _onDeviceState(DeviceState state) {
+    if (_closing) return;
+    final bound = _boundAgent;
+    if (bound == null) return;
+    final active = state is DeviceActive ? state.activeAgent : null;
+    final activeIsBound = active != null && _represents(active, bound);
+    if (_wasActive && !activeIsBound) {
+      _closeForScopeChange();
+      return;
+    }
+    if (activeIsBound) return;
+    final agents = state.authoritativeAgents;
+    if (agents == null) return;
+    if (!agents.any((agent) => _represents(agent, bound))) {
+      _closeForScopeChange();
+    }
+  }
+
+  void _closeForScopeChange() {
+    if (_closing) return;
+    _closing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Navigator.maybePop(context);
+    });
   }
 
   @override
   void didUpdateWidget(covariant ModelPickerDialog oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final nextKey = _keyFor(widget.agent);
-    if (nextKey != _deviceKey) {
-      _deviceKey = nextKey;
-      _query = '';
-      _expandedProviderIds.clear();
-      _focusedIndex = 0;
-      _error = null;
-      _searchController?.clear();
-      _runtime?.open(widget.agent);
+    if (widget.deviceScope != _scopeListened) {
+      _scopeListened?.removeListener(_onDeviceScopeChanged);
+      _scopeListened = widget.deviceScope;
+      _scopeListened?.addListener(_onDeviceScopeChanged);
+      _onDeviceScopeChanged();
+    }
+    // One window = one device: a new device prop closes this window instead of
+    // swapping its catalog and save recipient in place.
+    if (_keyFor(widget.agent) != _deviceKey) {
+      _closeForScopeChange();
     }
   }
 
   @override
   void dispose() {
+    _scopeListened?.removeListener(_onDeviceScopeChanged);
+    unawaited(_deviceStates?.cancel());
     _searchController?.dispose();
-    if (_ownsRuntime) unawaited(_runtime?.close());
+    unawaited(_runtime.close());
     super.dispose();
   }
 
   TextEditingController get _search => _searchController ??= TextEditingController();
 
   Future<void> _select(String providerId, String model) async {
-    if (_saving) return;
+    if (_saving || _closing) return;
     setState(() {
       _saving = true;
       _error = null;
@@ -331,7 +412,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     final router = GoRouter.of(context);
     final location = Uri(path: AppRoutes.settings, queryParameters: {
       'section': 'providers',
-      if (widget.agent case final agent?) 'device_id': agent.id,
+      if (_boundAgent case final agent?) 'device_id': agent.id,
     });
     Navigator.of(context).pop();
     unawaited(router.push(location.toString()));
@@ -339,11 +420,10 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final runtime = _runtime;
     final usage = _usage;
     return MultiBlocProvider(
       providers: [
-        if (runtime != null) BlocProvider<ProviderRuntimeCubit>.value(value: runtime),
+        BlocProvider<ProviderRuntimeCubit>.value(value: _runtime),
         if (usage != null) BlocProvider<ProviderUsageCubit>.value(value: usage),
       ],
       child: BlocListener<ProviderRuntimeCubit, ProviderRuntimeState>(
@@ -353,7 +433,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
           if (usageCubit == null) return;
           unawaited(
             usageCubit.onInstancesLoaded(
-              agent: widget.agent,
+              agent: _boundAgent,
               instanceIds: state.groups.map((g) => g.providerId).toList(),
             ),
           );
@@ -382,7 +462,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         widget.title ?? l10n.selectModel,
         style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onSurface),
       ),
-      onRefresh: () => unawaited(_runtime?.refreshModels()),
+      onRefresh: () => unawaited(_runtime.refreshModels()),
       isRefreshing: state.loading,
       isUpdating: state.isRefreshing,
       refreshTooltip: state.loading || state.isRefreshing ? l10n.refreshingModels : l10n.refreshModels,
@@ -453,7 +533,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         ),
       ];
     }
-    if (state.loading && state.groups.isEmpty) {
+    if (state.loading && !state.hasAnswer) {
       _flatVisibleModels = [];
       return [
         ...topSlivers,
@@ -467,7 +547,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         ),
       ];
     }
-    if (state.error != null && state.groups.isEmpty) {
+    if (state.error != null && !state.hasAnswer) {
       _flatVisibleModels = [];
       return [
         ...topSlivers,
@@ -487,7 +567,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
                 Center(
                   child: OutlinedButton(
                     key: keys.retryKey,
-                    onPressed: () => unawaited(_runtime?.refreshModels()),
+                    onPressed: () => unawaited(_runtime.refreshModels()),
                     child: Text(l10n.retry),
                   ),
                 ),
@@ -595,7 +675,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
               : Icon(Icons.error_outline, size: 14, color: theme.colorScheme.error),
           headerUsageSlot: _usage == null
               ? null
-              : ModelPickerProviderUsage(providerId: group.providerId, agent: widget.agent),
+              : ModelPickerProviderUsage(providerId: group.providerId, agent: _boundAgent),
           headerCountLabel: countLabel,
           itemCount: modelsToShow.length,
           itemBuilder: (context, index) => _buildModelRow(context, group, modelsToShow[index]),

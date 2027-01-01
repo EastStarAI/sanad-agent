@@ -54,7 +54,10 @@ import '../helpers/pump_app.dart' show FakeVoiceStreamCubit;
 const _providerId = 'provider-1';
 const _modelId = 'deepseek-v4.1-flash';
 
-class _FakeProviderClient extends Fake implements ProviderSetupClient {
+class _FakeProviderClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     return ModelCacheSnapshotDto(

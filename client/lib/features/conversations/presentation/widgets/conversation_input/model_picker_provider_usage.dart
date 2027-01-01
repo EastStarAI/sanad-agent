@@ -24,6 +24,7 @@ class ModelPickerProviderUsage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
     return BlocBuilder<ProviderUsageCubit, ProviderUsageState>(
       builder: (context, usageState) {
         final deviceId = agent?.id ?? context.read<ProviderUsageCubit>().localDeviceId;
@@ -58,20 +59,18 @@ class ModelPickerProviderUsage extends StatelessWidget {
         String formatRelativeTime(DateTime at) {
           final local = at.toLocal();
           final delta = DateTime.now().difference(local);
-          if (delta.inSeconds < 30) return 'updated just now';
+          if (delta.inSeconds < 30) return l10n.providerUsageUpdatedJustNow;
+          final String when;
           if (delta.inMinutes < 1) {
-            final sec = delta.inSeconds;
-            return 'updated $sec second${sec == 1 ? '' : 's'} ago';
+            when = l10n.providerUsageAgoSeconds(delta.inSeconds);
+          } else if (delta.inHours < 1) {
+            when = l10n.providerUsageAgoMinutes(delta.inMinutes);
+          } else if (delta.inHours < 24) {
+            when = l10n.providerUsageAgoHours(delta.inHours);
+          } else {
+            when = formatLocaleDateTime(context, local, 'EEE, MMM d, HH:mm');
           }
-          if (delta.inHours < 1) {
-            final min = delta.inMinutes;
-            return 'updated $min minute${min == 1 ? '' : 's'} ago';
-          }
-          if (delta.inHours < 24) {
-            final hr = delta.inHours;
-            return 'updated $hr hour${hr == 1 ? '' : 's'} ago';
-          }
-          return 'updated on ${formatLocaleDateTime(context, local, 'EEE, MMM d, HH:mm')}';
+          return l10n.providerUsageUpdated(when);
         }
 
         if (entry.fetchedAt != null) {
@@ -85,24 +84,28 @@ class ModelPickerProviderUsage extends StatelessWidget {
               final double? remainingVal =
                   remaining ?? (used != null ? (100.0 - used).clamp(0.0, 100.0) : null);
               if (remainingVal != null) {
-                var line = '$label: ${formatPercent(remainingVal)}% remaining';
-                if (window.resetAt != null) {
-                  final resetString = _formatResetRelative(Localizations.localeOf(context), window.resetAt!);
-                  line += ' (resets $resetString)';
-                }
-                tooltipLines.add(line);
+                final percent = formatPercent(remainingVal);
+                tooltipLines.add(
+                  window.resetAt == null
+                      ? l10n.pickerUsageRemaining(label, percent)
+                      : l10n.pickerUsageRemainingLine(
+                          label,
+                          percent,
+                          _formatResetRelative(context, l10n, window.resetAt!),
+                        ),
+                );
               }
             }
           }
 
           final resets = entry.result?.snapshot?.availableResets ?? 0;
           if (resets > 0) {
-            tooltipLines.add('Resets: $resets available');
+            tooltipLines.add(l10n.pickerUsageResetsAvailable(resets));
           }
         } else if (isLoading) {
-          tooltipLines.add('Loading usage...');
+          tooltipLines.add(l10n.providerUsageLoading);
         } else {
-          tooltipLines.add('No usage data fetched yet');
+          tooltipLines.add(l10n.pickerUsageNoData);
         }
         final tooltipMessage = tooltipLines.join('\n');
 
@@ -137,14 +140,13 @@ class ModelPickerProviderUsage extends StatelessWidget {
   }
 }
 
-String _formatResetRelative(Locale locale, DateTime resetAt) {
+String _formatResetRelative(BuildContext context, AppLocalizations l10n, DateTime resetAt) {
   final local = resetAt.toLocal();
-  final now = DateTime.now();
-  final delta = local.difference(now);
-  if (delta.isNegative) return 'any moment';
-  if (delta.inMinutes < 1) return 'in a moment';
-  if (delta.inHours < 1) return 'in ${delta.inMinutes}m';
-  if (delta.inHours < 24) return 'in ${delta.inHours}h';
-  if (delta.inDays <= 6) return 'in ${delta.inDays}d';
-  return 'on ${formatLocaleDateTimeForLocale(locale, local, 'MMM d, HH:mm')}';
+  final delta = local.difference(DateTime.now());
+  if (delta.isNegative) return l10n.pickerUsageResetAnyMoment;
+  if (delta.inMinutes < 1) return l10n.pickerUsageResetInMoment;
+  if (delta.inHours < 1) return l10n.pickerUsageResetInMinutes(delta.inMinutes);
+  if (delta.inDays < 1) return l10n.pickerUsageResetInHours(delta.inHours);
+  if (delta.inDays <= 6) return l10n.pickerUsageResetInDays(delta.inDays);
+  return l10n.pickerUsageResetOnDate(formatLocaleDateTime(context, local, 'MMM d, HH:mm'));
 }

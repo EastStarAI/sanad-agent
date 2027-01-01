@@ -608,13 +608,20 @@ chosen provider and its chosen model. The chosen provider comes first in the
 Settings chat window without reordering the others, and the chosen model row
 keeps the **Used now** line.
 
-The window is **list first**: it opens at once with the last catalog answer
-last read for that device (kept by `ProviderRuntimeCubit`, never by a widget)
-and shows the thin 2 px updating line under the search field while it reads
-again; the loading spinner appears only when nothing has been read for that
-device yet in this run. A fresh answer replaces the rows in place, keeping the
-open groups, the typed search and the scroll offset, and a failed quiet read
-keeps the remembered list. The Settings chat window keeps its own established
+The window is **list first** and **one window is one device**: it opens for
+the device it was opened for and closes when that device changes or leaves the
+inventory, instead of retargeting or swapping its catalog or save recipient;
+saves and recent writes always name the bound device. It opens at once with
+the last catalog answer read for that device (kept per device by
+`ProviderSetupClient`, never by a widget) and shows the thin 2 px updating line
+under the search field while it reads again; reopening during a slow refresh
+joins the same read, the loading spinner appears only when nothing has been
+read for that device yet in this run, and a known empty catalog stays empty
+even when the quiet read fails offline instead of turning into a retry
+surface. A fresh answer replaces the rows in place, keeping the open groups,
+the typed search and the scroll offset, and a failed quiet read keeps the
+remembered list. Removed devices lose their kept answers and sign-out clears
+every kept answer, including a retained local inventory, rejecting late reads. The Settings chat window keeps its own established
 keys (`models_change_sheet_chat`, `models_change_close`,
 `models_change_search_field`, `models_change_retry`, `models_change_error`,
 `models_change_no_providers`, `ModelsChangeKeys.option` / `.group`), and the

@@ -1,8 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
-import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/picker/picker.dart';
@@ -35,8 +35,8 @@ Future<bool> showChatChangeSheet(
   required List<ChatUsableProvider> providers,
   String? currentProviderId,
   String? currentModel,
-  ProviderRuntimeCubit? runtimeCubit,
   ProviderUsageCubit? usageCubit,
+  ValueListenable<DeviceConfig>? deviceScope,
 }) async {
   final changed = await showPickerWindow<bool>(
     context,
@@ -46,8 +46,8 @@ Future<bool> showChatChangeSheet(
       providers: providers,
       currentProviderId: currentProviderId,
       currentModel: currentModel,
-      runtimeCubit: runtimeCubit,
       usageCubit: usageCubit,
+      deviceScope: deviceScope,
       isSheet: isSheet,
     ),
   );
@@ -61,8 +61,8 @@ class _ChatChangeSheet extends StatefulWidget {
     required this.providers,
     required this.currentProviderId,
     required this.currentModel,
-    required this.runtimeCubit,
     required this.usageCubit,
+    required this.deviceScope,
     required this.isSheet,
   });
 
@@ -71,8 +71,8 @@ class _ChatChangeSheet extends StatefulWidget {
   final List<ChatUsableProvider> providers;
   final String? currentProviderId;
   final String? currentModel;
-  final ProviderRuntimeCubit? runtimeCubit;
   final ProviderUsageCubit? usageCubit;
+  final ValueListenable<DeviceConfig>? deviceScope;
   final bool isSheet;
 
   @override
@@ -87,15 +87,17 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
     // A pending save owns the sheet: a second tap never starts a second write.
     if (_saving) return false;
     final l10n = AppLocalizations.of(context)!;
+    final device = widget.device;
+    final client = widget.client;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await widget.client.setChatDefault(
+      await client.setChatDefault(
         providerInstanceId: providerId,
         defaultModel: model,
-        agent: widget.device,
+        agent: device,
       );
       return true;
     } catch (error) {
@@ -118,8 +120,8 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
     return ModelPickerDialog(
       agent: widget.device,
       client: widget.client,
-      runtimeCubit: widget.runtimeCubit,
       usageCubit: widget.usageCubit,
+      deviceScope: widget.deviceScope,
       isSheet: widget.isSheet,
       openedFromProviderSettings: true,
       activeProviderId: widget.currentProviderId,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/devices/domain/device_client_registry.dart';
 import 'package:sanad_client/features/devices/domain/device_repository.dart';
 import 'package:sanad_client/core/interfaces/socket_service.dart';
@@ -240,7 +241,7 @@ class DeviceCubit extends Cubit<DeviceState> {
 
   /// One place that drops the kept picker answers of devices that left the
   /// inventory (and of every device on logout).
-  void _retainPerDevicePickerCaches(List<DeviceConfig> agents) {
+  void _retainPerDevicePickerCaches(List<DeviceConfig> agents, {bool logout = false}) {
     final liveIds = <String>{
       for (final agent in agents) ...[
         agent.id,
@@ -253,6 +254,9 @@ class DeviceCubit extends Cubit<DeviceState> {
     }
     if (getIt.isRegistered<ProviderPageClient>()) {
       getIt<ProviderPageClient>().retainDevices(liveIds);
+    }
+    if (getIt.isRegistered<ProviderSetupClient>()) {
+      getIt<ProviderSetupClient>().retainPickerDevices(liveIds, reset: logout);
     }
   }
 
@@ -436,7 +440,7 @@ class DeviceCubit extends Cubit<DeviceState> {
     await agentRepository.clearAgents();
     agentClientRegistry.retainClientsFor(agentRepository.agents);
     conversationClientRegistry?.retainClientsFor(agentRepository.agents);
-    _retainPerDevicePickerCaches(agentRepository.agents);
+    _retainPerDevicePickerCaches(agentRepository.agents, logout: true);
     final active = _defaultActiveAgent(agentRepository.agents);
     if (active != null) {
       await _activate(active);

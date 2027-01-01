@@ -1481,7 +1481,9 @@ void main() {
   );
 }
 
-class _CountingProviderSetupClient extends Fake implements ProviderSetupClient {
+class _CountingProviderSetupClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
   _CountingProviderSetupClient(this.snapshot);
 
   final ModelCacheSnapshotDto snapshot;
@@ -1507,7 +1509,9 @@ class _CountingProviderSetupClient extends Fake implements ProviderSetupClient {
   }
 }
 
-class _EmptyCatalogProviderSetupClient extends Fake implements ProviderSetupClient {
+class _EmptyCatalogProviderSetupClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
   int modelSnapshotCalls = 0;
   int listInstancesCalls = 0;
   int _startSequence = 0;
@@ -1551,7 +1555,9 @@ class _ToggleDictationCubit extends DictationCubit {
 
 /// Provides the trusted model snapshot the thinking control resolves its options
 /// from, mirroring the real `ProviderSetupClient` surface that control consumes.
-class _StubProviderSetupClient extends Fake implements ProviderSetupClient {
+class _StubProviderSetupClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
   _StubProviderSetupClient(this.snapshot);
 
   final ModelCacheSnapshotDto snapshot;

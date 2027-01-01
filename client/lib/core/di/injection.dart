@@ -35,7 +35,6 @@ import 'package:sanad_client/features/settings/data/secrets_client.dart';
 import 'package:sanad_client/features/schedules/data/schedules_client.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client_impl.dart';
-import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
 import 'package:sanad_client/infrastructure/local_tools/tool_approval_service.dart';
@@ -459,17 +458,6 @@ Future<void> configureDependencies({
       () => ProviderUsageCubit(
         client: getIt<ProviderSetupClient>(),
         localDeviceId: getIt<String>(instanceName: 'hardwareId'),
-      ),
-    );
-  }
-
-  // One chat picker catalog owner app-wide: it keeps the last answer read
-  // for each device, so a reopened window shows its rows at once.
-  if (!getIt.isRegistered<ProviderRuntimeCubit>()) {
-    getIt.registerLazySingleton<ProviderRuntimeCubit>(
-      () => ProviderRuntimeCubit(
-        client: getIt<ProviderSetupClient>(),
-        autoLoad: false,
       ),
     );
   }

@@ -1318,7 +1318,10 @@ class _StaticDeviceCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> impl
   Future<void> ensureFreshForAgent(DeviceConfig agent, {bool force = false}) async {}
 }
 
-class _FakeProviderClient extends Fake implements ProviderSetupClient {
+class _FakeProviderClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     return const ModelCacheSnapshotDto(

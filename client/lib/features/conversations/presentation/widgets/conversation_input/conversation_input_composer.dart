@@ -180,6 +180,8 @@ class ConversationInputComposer extends StatelessWidget {
         ? inputSlice.nextMessageModel?.trim()
         : selectedSession?.model?.trim();
     dismissComposerKeyboardForOverlay(context);
+    // Bind the save to the input owner and device this window opened for.
+    final inputCubit = context.read<ConversationInputCubit>();
     await showPickerWindow<void>(
       context,
       builder: (dialogContext, isSheet) => ModelPickerDialog(
@@ -189,7 +191,7 @@ class ConversationInputComposer extends StatelessWidget {
         activeModelId: activeModelId,
         onSelected: (providerId, modelId) async {
           unawaited(
-            context.read<ConversationInputCubit>().continueWithProvider(
+            inputCubit.continueWithProvider(
               providerInstanceId: providerId,
               modelId: modelId,
             ),

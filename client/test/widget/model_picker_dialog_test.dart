@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -15,7 +16,6 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_templa
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/credential_summary_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
-import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart';
@@ -30,10 +30,15 @@ class _FakeProviderSetupClient extends ProviderSetupClient {
   ProviderUsageSupportDto usageSupportResult = const ProviderUsageSupportDto(support: {});
   ProviderUsageResultDto usageGetResult = const ProviderUsageResultDto(status: 'unsupported');
   Completer<ModelCacheSnapshotDto>? snapshotGate;
+  Completer<void>? refreshGate;
   Object? snapshotError;
+  int snapshotCalls = 0;
+  final List<({String providerInstanceId, bool manual, DeviceConfig? agent})> refreshCalls = [];
+  final List<({String providerInstanceId, String modelId, DeviceConfig? agent})> recentRecords = [];
 
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    snapshotCalls++;
     final gate = snapshotGate;
     if (gate != null) return gate.future;
     if (snapshotError != null) throw snapshotError!;
@@ -60,14 +65,20 @@ class _FakeProviderSetupClient extends ProviderSetupClient {
     required String providerInstanceId,
     bool manual = false,
     DeviceConfig? agent,
-  }) async {}
+  }) async {
+    refreshCalls.add((providerInstanceId: providerInstanceId, manual: manual, agent: agent));
+    final gate = refreshGate;
+    if (gate != null) await gate.future;
+  }
 
   @override
   Future<void> modelRecentRecord({
     required String providerInstanceId,
     required String modelId,
     DeviceConfig? agent,
-  }) async {}
+  }) async {
+    recentRecords.add((providerInstanceId: providerInstanceId, modelId: modelId, agent: agent));
+  }
 
   @override
   Future<ProviderReadinessDto> setupStatus({DeviceConfig? agent}) async =>
@@ -173,10 +184,12 @@ Future<void> _openPicker(
   WidgetTester tester, {
   required Future<bool> Function(String providerId, String modelId) onSelected,
   DeviceConfig? agent,
+  ValueListenable<DeviceConfig?>? deviceScope,
   String? activeProviderId,
   String? activeModelId,
-  ProviderRuntimeCubit? runtimeCubit,
+  ProviderSetupClient? client,
   List<String>? providerOrder,
+  bool settle = true,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -192,9 +205,10 @@ Future<void> _openPicker(
                   builder: (pickerContext, isSheet) => ModelPickerDialog(
                     isSheet: isSheet,
                     agent: agent,
+                    deviceScope: deviceScope,
+                    client: client,
                     activeProviderId: activeProviderId,
                     activeModelId: activeModelId,
-                    runtimeCubit: runtimeCubit,
                     providerOrder: providerOrder,
                     onSelected: onSelected,
                   ),
@@ -208,7 +222,11 @@ Future<void> _openPicker(
     ),
   );
   await tester.tap(find.text('Open'));
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
 }
 
 int _scrollOffsetOfPicker(WidgetTester tester) {
@@ -687,10 +705,6 @@ void main() {
       ],
       recent: [],
     );
-    getIt.registerSingleton<ProviderRuntimeCubit>(
-      ProviderRuntimeCubit(client: fakeClient, autoLoad: false),
-    );
-
     await _openPicker(tester, onSelected: (_, __) async => true);
     expect(find.text('old-model'), findsOneWidget);
 
@@ -758,9 +772,6 @@ void main() {
       ],
       recent: const [],
     );
-    final shared = ProviderRuntimeCubit(client: fakeClient, autoLoad: false);
-    getIt.registerSingleton<ProviderRuntimeCubit>(shared);
-
     await _openPicker(tester, onSelected: (_, __) async => true);
 
     // Open the group and scroll down.
@@ -810,7 +821,7 @@ void main() {
 
     final secondGate = Completer<ModelCacheSnapshotDto>();
     fakeClient.snapshotGate = secondGate;
-    unawaited(shared.refreshModels());
+    await tester.tap(find.byKey(const Key('model_picker_refresh_btn')));
     await tester.pump();
     secondGate.complete(refreshed);
     await tester.pumpAndSettle();
@@ -834,10 +845,6 @@ void main() {
       ],
       recent: [],
     );
-    getIt.registerSingleton<ProviderRuntimeCubit>(
-      ProviderRuntimeCubit(client: fakeClient, autoLoad: false),
-    );
-
     await _openPicker(tester, onSelected: (_, __) async => true);
     expect(find.text('kept-model'), findsOneWidget);
     await tester.tap(find.byKey(const Key('model_picker_close_btn')));
@@ -899,5 +906,267 @@ void main() {
 
     expect(find.byKey(const Key('model_picker_loading')), findsNothing);
     expect(find.text('first-model'), findsOneWidget);
+  });
+
+  testWidgets('changing the bound device closes the window; a late old answer and a tap do nothing', (
+    tester,
+  ) async {
+    final deviceA = DeviceConfig(id: 'dev-a', name: 'Device A');
+    final deviceB = DeviceConfig(id: 'dev-b', name: 'Device B');
+    final scope = ValueNotifier<DeviceConfig?>(deviceA);
+    addTearDown(scope.dispose);
+    ModelCacheSnapshotDto snapshotOf(String model) => ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: model)],
+        ),
+      ],
+      recent: const [],
+    );
+    fakeClient.snapshotResult = snapshotOf('a-old');
+    final picks = <String>[];
+    await _openPicker(
+      tester,
+      agent: deviceA,
+      deviceScope: scope,
+      onSelected: (_, model) async {
+        picks.add(model);
+        return true;
+      },
+    );
+    expect(find.text('a-old'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('model_picker_close_btn')));
+    await tester.pumpAndSettle();
+
+    final gate = Completer<ModelCacheSnapshotDto>();
+    fakeClient.snapshotGate = gate;
+    fakeClient.snapshotResult = snapshotOf('a-late');
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+    expect(find.text('a-old'), findsOneWidget);
+
+    scope.value = deviceB;
+    await tester.pump();
+    final oldOption = find.byKey(const Key('model_option_a-old'));
+    if (oldOption.evaluate().isNotEmpty) {
+      await tester.tap(oldOption, warnIfMissed: false);
+      await tester.pump();
+    }
+    expect(picks, isEmpty);
+
+    gate.complete(snapshotOf('a-late'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ModelPickerDialog), findsNothing);
+    expect(find.text('a-late'), findsNothing);
+  });
+
+  testWidgets('two mounted windows keep their own device catalogs', (tester) async {
+    ModelCacheSnapshotDto snapshotOf(String model) => ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-$model',
+          displayName: 'Provider $model',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: model)],
+        ),
+      ],
+      recent: const [],
+    );
+    final clientA = _FakeProviderSetupClient();
+    final clientB = _FakeProviderSetupClient();
+    final gateA = Completer<ModelCacheSnapshotDto>();
+    clientA.snapshotGate = gateA;
+    clientB.snapshotResult = snapshotOf('b-model');
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Column(
+            children: [
+              Expanded(
+                child: ModelPickerDialog(
+                  agent: DeviceConfig(id: 'dev-a', name: 'Device A'),
+                  client: clientA,
+                  onSelected: (_, __) async => true,
+                ),
+              ),
+              Expanded(
+                child: ModelPickerDialog(
+                  agent: DeviceConfig(id: 'dev-b', name: 'Device B'),
+                  client: clientB,
+                  onSelected: (_, __) async => true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('b-model'), findsOneWidget);
+    expect(find.text('a-model'), findsNothing);
+
+    gateA.complete(snapshotOf('a-late'));
+    await tester.pumpAndSettle();
+    expect(find.text('a-late'), findsOneWidget);
+    expect(find.text('b-model'), findsOneWidget);
+    expect(find.text('a-model'), findsNothing);
+  });
+
+  testWidgets('reopening during a slow refresh joins the same read', (tester) async {
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'start-model')],
+        ),
+      ],
+      recent: [],
+    );
+    await _openPicker(tester, onSelected: (_, __) async => true);
+    expect(find.text('start-model'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('model_picker_close_btn')));
+    await tester.pumpAndSettle();
+
+    final gate = Completer<void>();
+    fakeClient.refreshGate = gate;
+    final snapshotsBefore = fakeClient.snapshotCalls;
+    final refreshesBefore = fakeClient.refreshCalls.length;
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+    expect(find.text('start-model'), findsOneWidget);
+    expect(tester.widget<PickerWindow>(find.byType(PickerWindow)).isUpdating, isTrue);
+    expect(fakeClient.refreshCalls.length, refreshesBefore + 1);
+    expect(fakeClient.snapshotCalls, snapshotsBefore, reason: 'no snapshot before the quiet refresh');
+
+    await tester.tap(find.byKey(const Key('model_picker_close_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+    expect(find.text('start-model'), findsOneWidget);
+    expect(fakeClient.refreshCalls.length, refreshesBefore + 1, reason: 'the pending refresh is joined');
+    expect(fakeClient.snapshotCalls, snapshotsBefore);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(fakeClient.refreshCalls.length, refreshesBefore + 1);
+    expect(fakeClient.snapshotCalls, snapshotsBefore + 1, reason: 'one fresh snapshot for the joined read');
+    expect(find.text('start-model'), findsOneWidget);
+  });
+
+  testWidgets('a known empty list stays empty when the quiet read fails offline', (tester) async {
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
+    await _openPicker(tester, onSelected: (_, __) async => true);
+    final l10n = AppLocalizations.of(tester.element(find.byType(ModelPickerDialog)))!;
+    expect(find.text(l10n.noConfiguredProviders), findsOneWidget);
+    await tester.tap(find.byKey(const Key('model_picker_close_btn')));
+    await tester.pumpAndSettle();
+
+    fakeClient.snapshotError = StateError('offline');
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('model_picker_loading')), findsNothing);
+    expect(find.byKey(const Key('model_picker_retry_btn')), findsNothing);
+    expect(find.text(l10n.modelsChangeLoadError), findsNothing);
+    expect(find.text(l10n.noConfiguredProviders), findsOneWidget);
+  });
+
+  testWidgets('removing a device drops its remembered answer and a re-added device opens fresh', (
+    tester,
+  ) async {
+    final deviceA = DeviceConfig(id: 'dev-a', name: 'Device A');
+    ModelCacheSnapshotDto snapshotOf(String model) => ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: model)],
+        ),
+      ],
+      recent: const [],
+    );
+    fakeClient.snapshotResult = snapshotOf('old-a');
+    await _openPicker(tester, agent: deviceA, onSelected: (_, __) async => true);
+    expect(find.text('old-a'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('model_picker_close_btn')));
+    await tester.pumpAndSettle();
+
+    fakeClient.retainPickerDevices({});
+    expect(fakeClient.cachedPickerCatalog(agent: deviceA), isNull);
+    fakeClient.retainPickerDevices({'dev-a'});
+    final gate = Completer<ModelCacheSnapshotDto>();
+    fakeClient.snapshotGate = gate;
+    fakeClient.snapshotResult = snapshotOf('new-a');
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+
+    expect(find.text('old-a'), findsNothing);
+    expect(find.byKey(const Key('model_picker_loading')), findsOneWidget);
+    gate.complete(snapshotOf('new-a'));
+    await tester.pumpAndSettle();
+    expect(find.text('new-a'), findsOneWidget);
+  });
+
+  testWidgets('sign-out drops retained answers and a late read never re-remembers them', (tester) async {
+    final deviceA = DeviceConfig(id: 'dev-a', name: 'Device A');
+    ModelCacheSnapshotDto snapshotOf(String model) => ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: model)],
+        ),
+      ],
+      recent: const [],
+    );
+    fakeClient.snapshotResult = snapshotOf('old-a');
+    await _openPicker(tester, agent: deviceA, onSelected: (_, __) async => true);
+    expect(find.text('old-a'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('model_picker_close_btn')));
+    await tester.pumpAndSettle();
+
+    final gate = Completer<void>();
+    fakeClient.refreshGate = gate;
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+    expect(find.text('old-a'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('model_picker_close_btn')));
+    await tester.pumpAndSettle();
+
+    fakeClient.retainPickerDevices({'dev-a'}, reset: true);
+    expect(fakeClient.cachedPickerCatalog(agent: deviceA), isNull);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(fakeClient.cachedPickerCatalog(agent: deviceA), isNull);
+
+    fakeClient.refreshGate = null;
+    final freshGate = Completer<ModelCacheSnapshotDto>();
+    fakeClient.snapshotGate = freshGate;
+    fakeClient.snapshotResult = snapshotOf('fresh-a');
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+    expect(find.text('old-a'), findsNothing);
+    expect(find.byKey(const Key('model_picker_loading')), findsOneWidget);
+    freshGate.complete(snapshotOf('fresh-a'));
+    await tester.pumpAndSettle();
+    expect(find.text('fresh-a'), findsOneWidget);
   });
 }
