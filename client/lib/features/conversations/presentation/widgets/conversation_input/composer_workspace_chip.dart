@@ -4,6 +4,8 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 /// Workspace selector chip: the active workspace label, its loading or locked
@@ -55,6 +57,9 @@ class ComposerWorkspaceChip extends StatelessWidget {
   /// Opens the caller's create-workspace flow for its active device.
   final VoidCallback onAddNewWorkspace;
 
+  /// Session, workspace and device the menu belongs to.
+  final Object? menuScope;
+
   const ComposerWorkspaceChip({
     super.key,
     required this.availableWorkspaces,
@@ -71,6 +76,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
     required this.onWorkspaceCleared,
     required this.onAddNewWorkspace,
     this.dismissComposerKeyboardOnOpen = false,
+    this.menuScope,
   });
 
   @override
@@ -80,24 +86,51 @@ class ComposerWorkspaceChip extends StatelessWidget {
         ? Theme.of(context).colorScheme.error.withValues(alpha: 0.9)
         : dimTextColor;
 
-    return PopupMenuButton<String>(
+    return AppMenuButton<String>(
       key: const Key('workspace_selector_btn'),
       requestFocus: AppPlatform.isMobile ? false : null,
       tooltip: isLocked
           ? AppLocalizations.of(context)!.workspaceLockedForSession
           : AppLocalizations.of(context)!.selectWorkspace,
       enabled: !isLocked && hasActiveAgent,
+      scope: menuScope,
       offset: const Offset(0, 32),
-      color: Theme.of(context).colorScheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: borderColor),
-      ),
       onOpened: () {
         if (dismissComposerKeyboardOnOpen) dismissComposerKeyboardForOverlay(context);
         if (availableWorkspaces.isEmpty && !isLoadingWorkspaces) {
           onRefreshWorkspaces();
         }
+      },
+      menuBuilder: (context) {
+        final l10n = AppLocalizations.of(context)!;
+        final muted = AppGlass.mutedInk(context);
+        return AppMenu<String>(
+          showCheckSlot: true,
+          entries: [
+            for (final workspace in availableWorkspaces)
+              AppMenuItem<String>(
+                key: Key('workspace_item_${workspace.id}'),
+                value: workspace.id,
+                label: workspace.name,
+                leading: Icon(Icons.folder_outlined, size: 20, color: muted),
+                details: [AppMenuDetail(workspace.path)],
+                selected: workspace.id == selectedWorkspace?.id,
+              ),
+            if (!requiresWorkspace && selectedWorkspace != null) ...[
+              AppMenuItem<String>(
+                value: clearWorkspaceMenuValue,
+                label: l10n.noWorkspace,
+                leading: Icon(Icons.close, size: 20, color: muted),
+              ),
+              const AppMenuDivider<String>(),
+            ],
+            AppMenuItem<String>(
+              value: addNewWorkspaceMenuValue,
+              label: l10n.addNewWorkspace,
+              leading: Icon(Icons.create_new_folder_outlined, size: 20, color: muted),
+            ),
+          ],
+        );
       },
       onSelected: (value) {
         if (value == addNewWorkspaceMenuValue) {
@@ -139,86 +172,6 @@ class ComposerWorkspaceChip extends StatelessWidget {
                 child: Icon(Icons.keyboard_arrow_down, size: 12, color: dimTextColor),
               ),
       ),
-      itemBuilder: (context) => [
-        ...availableWorkspaces.map((workspace) {
-          final isSelected = workspace.id == selectedWorkspace?.id;
-          return PopupMenuItem<String>(
-            key: Key('workspace_item_${workspace.id}'),
-            value: workspace.id,
-            height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                Icon(Icons.folder_outlined, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        workspace.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: isSelected
-                              ? Theme.of(context).colorScheme.onSurface
-                              : Theme.of(context).colorScheme.onSurfaceVariant,
-                          fontSize: 12,
-                          fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                        ),
-                      ),
-                      Text(
-                        workspace.path,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (isSelected) Icon(Icons.check, size: 12, color: Theme.of(context).colorScheme.primary),
-              ],
-            ),
-          );
-        }),
-        if (!requiresWorkspace && selectedWorkspace != null) ...[
-          PopupMenuItem<String>(
-            value: clearWorkspaceMenuValue,
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                Icon(Icons.close, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                const SizedBox(width: 8),
-                Text(
-                  AppLocalizations.of(context)!.noWorkspace,
-                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          PopupMenuDivider(height: 1, color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.1)),
-        ],
-        PopupMenuItem<String>(
-          value: addNewWorkspaceMenuValue,
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              Icon(Icons.create_new_folder_outlined, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
-              const SizedBox(width: 8),
-              Text(
-                AppLocalizations.of(context)!.addNewWorkspace,
-                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 

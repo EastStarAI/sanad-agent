@@ -1256,7 +1256,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
         name: name,
         description: description,
       );
-
+  Object get workspacePermissionTarget => _workspaceCoordinator.permissionTarget(agentCubit.state);
   Future<WorkspacePolicyChangeFailure?> setWorkspacePermissionMode(WorkspacePermissionMode permissionMode) =>
       _workspaceCoordinator.setWorkspacePermissionMode(permissionMode);
 

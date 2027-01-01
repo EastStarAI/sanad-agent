@@ -10,6 +10,7 @@ import 'package:sanad_client/features/notifications/presentation/bloc/notificati
 import 'package:sanad_client/features/notifications/presentation/bloc/notification_settings_state.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_copy_source.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 import '../settings_widgets.dart';
@@ -340,25 +341,30 @@ class _UrgencyControl extends StatelessWidget {
     // stored ceiling: the subtitle next to it is what reports the block.
     final light = !interactive;
 
-    return PopupMenuButton<NotificationUrgency>(
+    return AppMenuButton<NotificationUrgency>(
       key: ValueKey('notification_kind_${kind.wire}_urgency'),
       enabled: interactive,
       tooltip: l10n.notificationsUrgencyChange,
       onSelected: (value) => unawaited(cubit.setKindUrgency(kind, value)),
-      itemBuilder: (context) => [
-        _urgencyItem(
-          context,
-          NotificationUrgency.high,
-          name: l10n.notificationsUrgencyAlert,
-          detail: l10n.notificationsUrgencyAlertHint,
-        ),
-        _urgencyItem(
-          context,
-          NotificationUrgency.normal,
-          name: l10n.notificationsUrgencyBannerOnly,
-          detail: l10n.notificationsUrgencyBannerOnlyHint,
-        ),
-      ],
+      menuBuilder: (context) => AppMenu<NotificationUrgency>(
+        showCheckSlot: true,
+        entries: [
+          AppMenuItem<NotificationUrgency>(
+            key: ValueKey('notification_kind_${kind.wire}_urgency_${NotificationUrgency.high.wire}'),
+            value: NotificationUrgency.high,
+            label: l10n.notificationsUrgencyAlert,
+            details: [AppMenuDetail(l10n.notificationsUrgencyAlertHint)],
+            selected: ceiling == NotificationUrgency.high,
+          ),
+          AppMenuItem<NotificationUrgency>(
+            key: ValueKey('notification_kind_${kind.wire}_urgency_${NotificationUrgency.normal.wire}'),
+            value: NotificationUrgency.normal,
+            label: l10n.notificationsUrgencyBannerOnly,
+            details: [AppMenuDetail(l10n.notificationsUrgencyBannerOnlyHint)],
+            selected: ceiling == NotificationUrgency.normal,
+          ),
+        ],
+      ),
       // `PopupMenuButton.child` drops the `button: true` role the icon form
       // emitted through `IconButton`, so the pill states it: a screen reader must
       // hear a control, not a decorative label.
@@ -406,48 +412,6 @@ class _UrgencyControl extends StatelessWidget {
     if (!enabled || state.unavailable) return Icons.notifications_off_outlined;
     if (!state.permission.canDisplay) return Icons.notifications_paused_outlined;
     return ceiling.isInterruptive ? Icons.notifications_active_outlined : Icons.volume_off_outlined;
-  }
-
-  /// One menu row: the setting's name plus the delivery it produces.
-  ///
-  /// The check slot is reserved for both items, so an unselected row starts at
-  /// the same offset as the selected one instead of shifting by a glyph width.
-  PopupMenuItem<NotificationUrgency> _urgencyItem(
-    BuildContext context,
-    NotificationUrgency value, {
-    required String name,
-    required String detail,
-  }) {
-    final theme = Theme.of(context);
-    return PopupMenuItem<NotificationUrgency>(
-      key: ValueKey('notification_kind_${kind.wire}_urgency_${value.wire}'),
-      value: value,
-      height: 56,
-      child: Row(
-        children: [
-          SizedBox(
-            width: 24,
-            child: ceiling == value ? const Icon(Icons.check, size: 16) : null,
-          ),
-          Flexible(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(name, style: theme.textTheme.bodyMedium, overflow: TextOverflow.ellipsis),
-                Text(
-                  detail,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 

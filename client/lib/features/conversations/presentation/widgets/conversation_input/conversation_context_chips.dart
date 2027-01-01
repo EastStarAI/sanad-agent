@@ -11,6 +11,8 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_cu
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_workspace_chip.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -68,6 +70,12 @@ class ConversationContextChips extends StatelessWidget {
               borderColor: borderColor,
               dimTextColor: dimTextColor,
               dismissComposerKeyboardOnOpen: true,
+              menuScope: (
+                agentSlice.activeAgent?.id,
+                sessionId,
+                inputSlice.selectedWorkspace?.id,
+                inputSlice.selectedWorkspace?.path,
+              ),
               onRefreshWorkspaces: () => unawaited(context.read<ConversationInputCubit>().refreshWorkspaces()),
               onWorkspaceSelected: (workspace) => context.read<ConversationInputCubit>().selectWorkspace(workspace),
               onWorkspaceCleared: () => context.read<ConversationInputCubit>().clearWorkspace(),
@@ -161,17 +169,74 @@ class ConversationContextChips extends StatelessWidget {
     final activeAgent = agentSlice.activeAgent;
     final agents = agentSlice.agents;
 
-    return PopupMenuButton<String>(
+    return AppMenuButton<String>(
       key: agentSelectorKey,
       requestFocus: AppPlatform.isMobile ? false : null,
       onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
       tooltip: AppLocalizations.of(context)!.selectDevice,
-      offset: const Offset(0, 32),
-      color: Theme.of(context).colorScheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: borderColor),
+      scope: (
+        agentSlice.activeAgent?.id,
+        sessionId,
+        inputSlice.selectedWorkspace?.id,
+        inputSlice.selectedWorkspace?.path,
       ),
+      offset: const Offset(0, 32),
+      menuBuilder: (context) {
+        final l10n = AppLocalizations.of(context)!;
+        final scheme = Theme.of(context).colorScheme;
+        final muted = AppGlass.mutedInk(context);
+        return AppMenu<String>(
+          showCheckSlot: true,
+          entries: [
+            for (final agent in agents)
+              AppMenuItem<String>(
+                value: agent.id,
+                label: agent.name,
+                leading: agent.buildIcon(context, size: 20),
+                trailing: agent.isOnline || agent.isLocalReachable
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (agent.isOnline)
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: const BoxDecoration(
+                                color: Colors.green,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          if (agent.isOnline && agent.isLocalReachable) const SizedBox(width: 6),
+                          if (agent.isLocalReachable)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: scheme.secondary.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                l10n.localBadge,
+                                style: AppTypography.text(context,
+                                  color: scheme.secondary,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                        ],
+                      )
+                    : null,
+                selected: agent.id == activeAgent?.id,
+              ),
+            const AppMenuDivider<String>(),
+            AppMenuItem<String>(
+              value: 'manage',
+              label: l10n.manageAgents,
+              leading: Icon(Icons.settings_outlined, size: 20, color: muted),
+            ),
+          ],
+        );
+      },
       onSelected: (value) {
         if (value == 'manage') {
           unawaited(context.push(AppRoutes.settings));
@@ -237,85 +302,6 @@ class ConversationContextChips extends StatelessWidget {
           ],
         ),
       ),
-      itemBuilder: (context) {
-        return [
-          ...agents.map((agent) {
-            final isSelected = agent.id == activeAgent?.id;
-            return PopupMenuItem<String>(
-              value: agent.id,
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                children: [
-                  agent.buildIcon(context, size: 14),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      agent.name,
-                      style: TextStyle(
-                        color: isSelected
-                            ? Theme.of(context).colorScheme.onSurface
-                            : Theme.of(context).colorScheme.onSurfaceVariant,
-                        fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                      ),
-                    ),
-                  ),
-                  if (agent.isOnline) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: const BoxDecoration(
-                        color: Colors.green,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ],
-                  if (agent.isLocalReachable) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.secondary.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        AppLocalizations.of(context)!.localBadge,
-                        style: AppTypography.text(context,
-                          color: Theme.of(context).colorScheme.secondary,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (isSelected) ...[
-                    const SizedBox(width: 8),
-                    Icon(Icons.check, size: 12, color: Theme.of(context).colorScheme.primary),
-                  ],
-                ],
-              ),
-            );
-          }),
-          PopupMenuDivider(height: 1, color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.1)),
-          PopupMenuItem<String>(
-            value: 'manage',
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                Icon(Icons.settings_outlined, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                const SizedBox(width: 8),
-                Text(
-                  AppLocalizations.of(context)!.manageAgents,
-                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-        ];
-      },
     );
   }
 

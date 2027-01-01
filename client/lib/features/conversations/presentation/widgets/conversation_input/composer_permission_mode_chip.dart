@@ -7,6 +7,8 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_wo
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
@@ -20,6 +22,12 @@ class ComposerPermissionModeChip extends StatelessWidget {
   final Future<bool> Function() onConfirmFullAccess;
   final String? workspacePath;
 
+  /// The target this menu acts on; it closes and the confirmation writes
+  /// nothing when any of them changes.
+  final String? deviceId;
+  final String? sessionId;
+  final String? workspaceId;
+
   /// Narrow rows show only the shield; the menu and wide rows keep the words.
   final bool iconOnly;
 
@@ -31,8 +39,13 @@ class ComposerPermissionModeChip extends StatelessWidget {
     required this.borderColor,
     required this.onConfirmFullAccess,
     this.workspacePath,
+    this.deviceId,
+    this.sessionId,
+    this.workspaceId,
     this.iconOnly = false,
   });
+
+  Object get _target => (deviceId, sessionId, workspaceId, workspacePath?.trim());
 
   @override
   Widget build(BuildContext context) {
@@ -52,37 +65,59 @@ class ComposerPermissionModeChip extends StatelessWidget {
               ? [_modeLabel(permissionMode, l10n), l10n.workspacePermissionModeTooltip].join(' — ')
               : 'Select Permission Mode');
 
-    return PopupMenuButton<WorkspacePermissionMode>(
+    Object? permissionTarget;
+    return AppMenuButton<WorkspacePermissionMode>(
       key: const Key('permission_mode_selector_button'),
       requestFocus: AppPlatform.isMobile ? false : null,
       onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
       tooltip: tooltipText,
       enabled: !isLoadingPermissionMode,
-      child: _buildChip(context, label, tooltipText),
-      itemBuilder: (context) => WorkspacePermissionMode.values
-          .map(
-            (mode) => PopupMenuItem<WorkspacePermissionMode>(
-              key: Key('composer_permission_mode_${mode.value}'),
-              value: mode,
-              height: 40,
-              child: Row(
-                children: [
-                  Icon(
-                    permissionMode == mode ? Icons.check : Icons.shield_outlined,
-                    size: 16,
-                    color: permissionMode == mode ? Theme.of(context).colorScheme.primary : dimTextColor,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    l10n != null ? _modeLabel(mode, l10n) : mode.value,
-                    style: const TextStyle(fontSize: 12),
-                  ),
+      scope: _target,
+      openAboveAnchorKey: AppMenuAnchorScope.maybeOf(context)?.anchorKey,
+      openAboveAlign: AppMenuAlign.screenStart,
+      menuBuilder: (context) {
+        permissionTarget = context.read<ConversationInputCubit?>()?.messagesCubit.workspacePermissionTarget;
+        final l10n = AppLocalizations.of(context);
+        final muted = AppGlass.mutedInk(context);
+        return AppMenu<WorkspacePermissionMode>(
+          title: l10n?.workspacePermissionModeMenuTitle,
+          titleKey: const Key('composer_permission_menu_title'),
+          width: 250,
+          showCheckSlot: true,
+          entries: [
+            for (final mode in WorkspacePermissionMode.values)
+              AppMenuItem<WorkspacePermissionMode>(
+                key: Key('composer_permission_mode_${mode.value}'),
+                value: mode,
+                label: l10n != null ? _modeLabel(mode, l10n) : mode.value,
+                labelKey: Key('composer_permission_mode_label_${mode.value}'),
+                details: [
+                  if (l10n != null)
+                    AppMenuDetail(
+                      mode == WorkspacePermissionMode.fullAccess
+                          ? l10n.workspacePermissionModeFullAccessHint
+                          : l10n.workspacePermissionModeDefaultHint,
+                      key: Key('composer_permission_mode_detail_${mode.value}'),
+                    ),
                 ],
+                leading: Icon(
+                  Icons.shield_outlined,
+                  size: 20,
+                  color: mode == WorkspacePermissionMode.fullAccess
+                      ? Theme.of(context).colorScheme.warningColor
+                      : muted,
+                ),
+                selected: permissionMode == mode,
+                checkKey: Key('composer_permission_mode_check_${mode.value}'),
               ),
-            ),
-          )
-          .toList(),
+          ],
+        );
+      },
+      child: _buildChip(context, label, tooltipText),
       onSelected: (mode) async {
+        final target = _target;
+        final input = context.read<ConversationInputCubit?>();
+        if (input == null || input.messagesCubit.workspacePermissionTarget != permissionTarget) return;
         // The local copy of the mode can be stale (a session event may describe
         // an older authority than the Agent enforces), so a selection always
         // sends the command: the Agent applies it idempotently and answers with
@@ -93,7 +128,11 @@ class ComposerPermissionModeChip extends StatelessWidget {
           if (!context.mounted || !confirmed) return;
         }
         if (!context.mounted) return;
-        final failure = await context.read<ConversationInputCubit>().setWorkspacePermissionMode(mode);
+        // The confirmation may have taken a while: only the session, workspace
+        // and device the menu was opened for may be written.
+        if ((context.widget as ComposerPermissionModeChip)._target != target) return;
+        if (input.messagesCubit.workspacePermissionTarget != permissionTarget) return;
+        final failure = await input.setWorkspacePermissionMode(mode);
         if (failure != null && context.mounted) {
           final l10n = AppLocalizations.of(context)!;
           ToastUtils.showError(
@@ -172,4 +211,3 @@ class ComposerPermissionModeChip extends StatelessWidget {
     );
   }
 }
-
