@@ -122,7 +122,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   StoredReadAloudChoice? _choice;
 
   /// The last choice this device's Agent stated, learned when the voice
-  /// sheet opens or after it stores a new one; null until then.
+  /// window opens or after it stores a new one; null until then.
   StoredReadAloudChoice? get storedChoice => _choice;
 
   /// Asks the Agent for its stored choice now and remembers the answer
