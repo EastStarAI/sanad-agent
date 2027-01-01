@@ -31,6 +31,11 @@ Components bundled into the frozen helper, with author and licence:
    - Licence: GPL-3.0 (GPL version 3 or later). The fork binary and its
      `espeak-ng-data`, including `arz_dict`, and the `tools-arz` lexicon data
      are included in the frozen helper.
+   - Sanad patch `windows_espeak_has_include_next.patch` (this folder,
+     GPL-3.0-only): a build-time modified work over the fork's compat shims,
+     giving them a `__has_include_next` fallback for MSVC versions without
+     the directive. Applied by `build_helper.ps1` only; the pinned fork
+     archive itself is unchanged.
 5. ONNX Runtime — Microsoft Corporation, MIT licence.
 6. NumPy — The NumPy developers, BSD-3-Clause licence.
 7. Python — Python Software Foundation License.
