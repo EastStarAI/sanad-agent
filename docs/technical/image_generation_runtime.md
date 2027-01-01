@@ -1,6 +1,6 @@
 ---
 title: "Image Generation Runtime"
-description: "Agent-only Codex and OpenAI API-key image bindings, the stored image provider choice, and the off-by-default generate_image trial tool: transport, permission, media, safe failures, recovery, and the owner live trial."
+description: "Agent-only Codex and API-key image bindings (OpenAI, Gemini, xAI, OpenRouter, OpenCode Zen), the stored image provider choice, and the off-by-default generate_image trial tool: transport, permission, media, safe failures, recovery, and the owner live trial."
 ---
 
 # Image Generation Runtime
@@ -12,7 +12,9 @@ Card 823 card 1 adds one Agent-only image-generation binding and the
 842) adds the OpenAI API-key binding, the stored image provider choice, the
 Agent page task row, and provider-scoped permission wording. Task 1386 (card
 843) adds a Gemini API-key binding and an xAI API-key binding as further
-candidates in the same stored choice. This Agent part
+candidates in the same stored choice. Task 1395 (card 844) adds an OpenRouter
+API-key binding and an OpenCode Zen API-key binding as further candidates in
+the same choice. This Agent part
 does not add Client UI (the models-page change sheet and its strings are the
 Client remainder); the trial switch, image editing, a hosted relay, and a
 declared executable `image_generation` provider ability are unchanged.
@@ -33,9 +35,10 @@ only letters, digits, hyphens and underscores are accepted; empty clears it), an
 a signed-in `openai-codex` provider instance (OAuth record that is not
 `relogin_required` and still carries an access token) comes first, then an
 `openai` connection whose API key exists and whose effective base URL is the
-fixed OpenAI address. A stored choice of any of the four image templates
-(`openai-codex`, `openai`, `gemini`, `xai`) resolves to that connection; Gemini
-and xAI are never picked without a stored choice. An expired or nearly expired ChatGPT default remains
+fixed OpenAI address. A stored choice of any of the six image templates
+(`openai-codex`, `openai`, `gemini`, `xai`, `openrouter`, `opencode-zen`)
+resolves to that connection; Gemini, xAI, OpenRouter, and OpenCode Zen are
+never picked without a stored choice. An expired or nearly expired ChatGPT default remains
 selected but not ready; it does not switch to the paid API key. An unavailable
 stored choice likewise never switches providers. A not-ready selection or a
 disabled trial adds no image tool to the turn.
@@ -209,26 +212,103 @@ including an empty `data` list or an entry that carries only a `url`, fails as
 address" for a URL-only answer). No field is invented for a moderation signal,
 the address is never downloaded, and no second request is sent.
 
-All four real bindings expose non-secret provider facts through
+## OpenRouter API-key image binding
+
+`OpenRouterImageBinding` (`openrouter_image_binding.dart`) sends the same
+one-image request through the OpenRouter Image API. The official Image
+Generation page, its per-model endpoint records, and the public
+`GET https://openrouter.ai/api/v1/images/models` list were read on 2027-01-01
+(`openrouter.ai/docs/guides/overview/multimodal/image-generation`).
+
+| Field | Value |
+|---|---|
+| endpoint | `POST https://openrouter.ai/api/v1/images` (the only address called) |
+| model | `openai/gpt-image-2` (supports `quality`, `aspect_ratio`, `n`, and inline base64; $0.00003 per output image token plus $0.000005 per prompt token. There is no flat per-image price; the documented high-quality 1536×864 example costs $0.13.) |
+| body | `{model, prompt, n: 1, quality, aspect_ratio, response_format: "b64_json"}` |
+| quality, size | the same three qualities as the Codex binding; `square` → `1:1`, `portrait` → `2:3`, `landscape` → `3:2` |
+| response | `data[0].b64_json` only; inline base64 is the documented default and a URL-only row is no picture, never downloaded |
+| headers | `Authorization: Bearer <API key>`, `Content-Type: application/json`, `Accept: application/json`, `User-Agent: SanadAgent/<version>` |
+| redirects, retries | never followed; one POST per call |
+
+The connection address is fixed: a connection whose effective base URL is not
+`https://openrouter.ai/api/v1` (trailing slash ignored) is refused before the
+key is read or anything is sent. The API key is read at request time from the
+instance credential and only enters the `Authorization` header; the URL never
+carries it and it never appears in a failure message, log, or tool result. A
+missing key returns an authentication failure naming OpenRouter. HTTP 401, 402,
+403, and 429 map to fixed OpenRouter-worded messages and other non-200 statuses
+report only the status code; raw provider text never enters an error.
+
+The page documents no refusal field on a successful answer, so OpenRouter never
+produces a refusal outcome: every answer without inline data, including an
+empty `data` list or a row that carries only a `url`, fails as `emptyData` with
+"OpenRouter returned no picture" ("OpenRouter returned no picture, only an
+address" for a URL-only row). The address is never downloaded, no second
+request is sent, and the 402/403 billing-error `error.metadata.limit_source`
+values are not copied into any message.
+
+## OpenCode Zen API-key image binding
+
+`OpenCodeZenImageBinding` (`opencode_zen_image_binding.dart`) sends the same
+one-image request through the OpenCode Zen console's OpenAI-compatible Images
+path. The official Console models page, the Images API page, and the public
+`GET https://opencode.ai/inference/v1/models` list were read on 2027-01-01
+(`opencode.ai/docs/zen/`, `opencode.ai/docs/console/api/images`).
+
+| Field | Value |
+|---|---|
+| endpoint | `POST https://opencode.ai/inference/openai/v1/images/generations` (the only address called) |
+| model | `muse-image-2.0` (Muse Image 2; the public catalog lists it under `api.images` on this OpenAI Images base URL at $0.01 per output image) |
+| body | `{model, prompt, n: 1, quality, size}` |
+| quality, size | the same three qualities as the Codex binding; the three pixel sizes `1024x1024`, `1024x1536`, `1536x1024` (the page documents `auto` or an exact `WIDTHxHEIGHT`) |
+| response | `data[0].b64_json` only; the console never returns an image URL, and a URL-only row is reported as no picture, never downloaded |
+| headers | `Authorization: Bearer <API key>`, `Content-Type: application/json`, `Accept: application/json`, `User-Agent: SanadAgent/<version>` |
+| redirects, retries | never followed; one POST per call |
+
+The connection address is fixed: a connection whose effective base URL is not
+`https://opencode.ai/inference/openai/v1` (trailing slash ignored) is refused
+before the key is read for dispatch or anything is sent. Zen's Images API
+specifies the same OpenAI Images request and reply for models on this catalog
+route. Its example uses `gpt-image-2.5-sunburst`, which the pricing page lists
+at $1.00 per image plus token charges; Sanad uses the cheaper Muse entry from
+the live catalog. The API key is read at request time from
+the instance credential and only enters the `Authorization` header; the URL
+never carries it and it never appears in a failure message, log, or tool
+result. A missing key returns an authentication failure naming OpenCode Zen.
+HTTP 401, 402, 403, and 429 map to fixed OpenCode Zen-worded messages and other
+non-200 statuses report only the status code; raw provider text never enters an
+error.
+
+The Zen Images page documents no refusal field for OpenAI image models, so
+OpenCode Zen never produces a refusal outcome: every answer without inline
+data, including an empty `data` list or a row that carries only a `url`, fails
+as `emptyData` with "OpenCode Zen returned no picture" ("OpenCode Zen returned
+no picture, only an address" for a URL-only row). A failed or withheld row is
+not parsed for provider text, the address is never downloaded, and no second
+request is sent.
+
+All six real bindings expose non-secret provider facts through
 `ImageGenerationProviderInfo`: `providerIdentity` (`openai-codex:<instance id>`,
-`openai:<instance id>`, `gemini:<instance id>`, or `xai:<instance id>`),
+`openai:<instance id>`, `gemini:<instance id>`, `xai:<instance id>`,
+`openrouter:<instance id>`, or `opencode-zen:<instance id>`),
 `providerName` (the connection's display name),
-`providerPlace` (`cloud`), the wire model, and `isPaid` (true only for the three API-key bindings).
+`providerPlace` (`cloud`), the wire model, and `isPaid` (true only for the five API-key bindings).
 The models-page task row in `ProviderPageProjection` stays non-executable
 and `not_ready` while the trial is off. With the trial on, it uses the same
 selection: a ready choice is `chosen`, `executable: true` with
 `provider_instance_id`, `provider_name`, `place`, and `model`; a stored choice
 or expired ChatGPT default that cannot run is `not_ready` with its `reason`
 when the connection still exists; without a selection the row is `not_chosen`. While the trial is on the row also reports
-`candidates`: every connected `openai-codex`/`openai`/`gemini`/`xai` instance with
+`candidates`: every connected `openai-codex`/`openai`/`gemini`/`xai`/`openrouter`/`opencode-zen` instance with
 `provider_instance_id`, `provider_name`, `template_id`, `place`, `model`,
 `ready`, optional `reason` (`sign_in_required`, `sign_in_expired`,
 `key_missing`, `address_changed`), and `selected` for the connection the
-selection resolves. Candidates from all four templates use the same preflight as their bindings: the
+selection resolves. Candidates from all six templates use the same preflight as their bindings: the
 ChatGPT token rule, the key-must-exist rule, and the fixed connection address;
 `reason` is `sign_in_required`, `sign_in_expired`, `key_missing`, or
-`address_changed`. A Gemini or xAI connection is offered as a candidate and can
-be chosen, but is never picked without a stored choice. A ChatGPT token expiring within 60 seconds is `sign_in_expired` and not ready,
+`address_changed`. A Gemini, xAI, OpenRouter, or OpenCode Zen connection is
+offered as a candidate and can be chosen, but is never picked without a stored
+choice. A ChatGPT token expiring within 60 seconds is `sign_in_expired` and not ready,
 and a stale ChatGPT choice stays visible as not ready without switching to the
 paid OpenAI connection, whether the choice was stored or implicit.
 

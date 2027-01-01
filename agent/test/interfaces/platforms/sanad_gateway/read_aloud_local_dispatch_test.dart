@@ -70,10 +70,25 @@ void main() {
     getIt.registerSingleton(
       ReadAloudCommandHandler(
         sessions: ReadAloudSessionOwner(engine: () => engine),
+        available: () => true,
         source: source,
       ),
     );
   }
+
+  test('read_aloud.state answers the asking client', () async {
+    useFakeEngine();
+    final asking = await _Client.connect(port);
+    asking.send('read_aloud.state', {'request_id': 'state-1'});
+    final result = await asking.next();
+    expect(result['event'], 'read_aloud.state_result');
+    expect(result['payload'], {'request_id': 'state-1', 'available': true});
+    expect(result['delivery'], {'scope': 'origin', 'request_id': 'state-1'});
+
+    asking.send('read_aloud.state', {'request_id': 'state-2'});
+    expect((await asking.next())['payload'], {'request_id': 'state-2', 'available': true});
+    await asking.close();
+  });
 
   test('an Agent without the helper answers not_installed', () async {
     final client = await _Client.connect(port);
@@ -173,7 +188,7 @@ void main() {
       'voice': 'male',
     });
     final selected = await client.next();
-    expect(selected['event'], 'read_aloud.state');
+    expect(selected['event'], 'read_aloud.select_result');
     expect((selected['payload'] as Map)['provider_id'], 'local');
     expect((selected['payload'] as Map)['voice'], 'male');
     expect((selected['payload'] as Map)['ready'], isFalse);

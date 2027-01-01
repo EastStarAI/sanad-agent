@@ -440,6 +440,7 @@ stt:
       getIt.registerSingleton(
         ReadAloudCommandHandler(
           sessions: ReadAloudSessionOwner(engine: () => voice),
+          available: () => true,
           source: ReadAloudSourceStore(sanadHome: tempDir.path),
           localInstalled: () => true,
         ),
@@ -514,6 +515,21 @@ stt:
       expect(voice.cancelled, [voice.spoken.single.id]);
     });
 
+    test('read_aloud.state is answered back to the hosted client that asked', () async {
+      await socket.trigger('execute_command', {
+        'device_id': 'test-device-id',
+        'command': 'read_aloud.state',
+        'origin_client': {'version': 1, 'client_instance_id': first},
+        'payload': {'request_id': 'state-1'},
+      });
+      await settle();
+
+      final event = dictationEvents().single;
+      expect(event['event'], 'read_aloud.state_result');
+      expect(event['payload'], {'request_id': 'state-1', 'available': true});
+      expect(event['delivery'], {'scope': 'origin', 'request_id': 'state-1'});
+    });
+
     // Task 1384: the voice list commands ride the same hosted command path.
     test('the voice list commands ride the hosted command path', () async {
       Future<void> send(String command, String requestId, Map<String, dynamic> payload) =>
@@ -540,7 +556,7 @@ stt:
         'model': 'eghelper',
         'voice': 'female',
       });
-      final state = await waitEvent('read_aloud.state');
+      final state = await waitEvent('read_aloud.select_result');
       expect((state['payload'] as Map)['provider_id'], 'local');
       expect((state['payload'] as Map)['voice'], 'female');
       expect((state['payload'] as Map)['ready'], isTrue);

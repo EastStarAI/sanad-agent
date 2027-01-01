@@ -138,6 +138,7 @@ void main() {
   void rebuild([_Directory? selected]) {
     handler = ReadAloudCommandHandler(
       sessions: ReadAloudSessionOwner(engine: FakeTtsEngine.new),
+      available: () => installed,
       source: source,
       localInstalled: () => installed,
       instances: () => instances,
@@ -310,7 +311,7 @@ void main() {
         'voice': 'Puck',
       });
       final answer = await next(requestId: 's1');
-      expect(answer.event, CanonicalEventTypes.readAloudState);
+      expect(answer.event, CanonicalEventTypes.readAloudSelectResult);
       expect(answer.payload['provider_id'], _geminiId);
       expect(answer.payload['provider_name'], 'Gemini');
       expect(answer.payload['model'], kGeminiFlashTtsModel);
@@ -380,7 +381,7 @@ void main() {
           'voice': 'female',
         });
         final answer = await next(requestId: 's4');
-        expect(answer.event, CanonicalEventTypes.readAloudState);
+        expect(answer.event, CanonicalEventTypes.readAloudSelectResult);
         expect(answer.payload['provider_id'], 'local');
         expect(answer.payload['model'], 'eghelper');
         expect(answer.payload['model_name'], 'Egyptian Arabic');
@@ -464,10 +465,10 @@ void main() {
         });
         final first = await next(requestId: 'w1');
         final second = await next(requestId: 'w2');
-        expect(first.event, CanonicalEventTypes.readAloudState);
+        expect(first.event, CanonicalEventTypes.readAloudSelectResult);
         expect(first.payload['provider_id'], 'local');
         expect(first.payload['voice'], 'female');
-        expect(second.event, CanonicalEventTypes.readAloudState);
+        expect(second.event, CanonicalEventTypes.readAloudSelectResult);
         expect(second.payload['provider_id'], _geminiId);
         expect(second.payload['voice'], 'Kore');
         final stored = source.readState().choice!;
@@ -497,6 +498,7 @@ void main() {
           final answer = Completer<CloudTtsGetAnswer>();
           handler = ReadAloudCommandHandler(
             sessions: ReadAloudSessionOwner(engine: FakeTtsEngine.new),
+            available: () => true,
             source: source,
             providers: directory,
             getVoices: (_, _) {

@@ -36,6 +36,9 @@ class FakeSanadSocketService extends SanadSocketService {
   SocketLifecycleState _fakeLifecycleState = SocketLifecycleState.disconnected;
   Map<String, dynamic>? autoCapabilitiesPayload = const <String, dynamic>{};
 
+  /// Null leaves read-aloud state unanswered for tests that control this exchange.
+  bool? autoReadAloudAvailable = false;
+
   FakeSanadSocketService({
     String hardwareId = 'test-device-id',
     bool isLocalTransport = false,
@@ -124,6 +127,13 @@ class FakeSanadSocketService extends SanadSocketService {
       if (requestId != null) 'request_id': requestId,
       'payload': payload,
     });
+    if (command == 'read_aloud.state' && autoReadAloudAvailable != null) {
+      debugEmitEvent({
+        'device_id': deviceId,
+        'event': 'read_aloud.state_result',
+        'payload': {'request_id': payload?['request_id'], 'available': autoReadAloudAvailable},
+      });
+    }
   }
 
   /// Captures the call; does NOT actually emit to a socket.

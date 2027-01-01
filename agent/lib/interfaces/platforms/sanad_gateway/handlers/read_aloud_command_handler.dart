@@ -24,12 +24,14 @@ typedef _Emit = Future<void> Function(Map<String, dynamic> envelope);
 class ReadAloudCommandHandler {
   ReadAloudCommandHandler({
     required ReadAloudSessionOwner sessions,
+    required bool Function() available,
     ReadAloudSourceStore? source,
     bool Function()? localInstalled,
     List<ProviderInstance> Function()? instances,
     CloudProviderDirectory? providers,
     CloudTtsGet? getVoices,
   }) : _sessions = sessions,
+       _available = available,
        _source = source,
        _localInstalled = localInstalled,
        _instances = instances,
@@ -39,12 +41,16 @@ class ReadAloudCommandHandler {
   static const Set<String> commands = <String>{
     CanonicalEventTypes.readAloudSpeak,
     CanonicalEventTypes.readAloudCancel,
+    CanonicalEventTypes.readAloudState,
     CanonicalEventTypes.readAloudOptions,
     CanonicalEventTypes.readAloudVoices,
     CanonicalEventTypes.readAloudSelect,
   };
 
   final ReadAloudSessionOwner _sessions;
+
+  /// Whether this Agent can read aloud with its chosen voice right now.
+  final bool Function() _available;
   final ReadAloudSourceStore? _source;
   final bool Function()? _localInstalled;
   final List<ProviderInstance> Function()? _instances;
@@ -70,14 +76,38 @@ class ReadAloudCommandHandler {
       _logger.warning('Ignoring $command without a request id.');
       return;
     }
+    if (command == CanonicalEventTypes.readAloudState) {
+      unawaited(
+        emitEnvelope(
+          buildAgentEventEnvelope(
+            CanonicalEvent(
+              type: CanonicalEventTypes.readAloudStateResult,
+              payload: {'request_id': requestId, 'available': _available()},
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final readingId = payload['reading_id'] is String
+        ? payload['reading_id'] as String
+        : null;
+    final seq = payload['seq'] is int ? payload['seq'] as int : null;
     switch (command) {
       case CanonicalEventTypes.readAloudCancel:
-        _sessions.cancel(client: client, requestId: requestId);
+        _sessions.cancel(
+          client: client,
+          requestId: requestId,
+          readingId: readingId,
+          seq: seq,
+        );
       case CanonicalEventTypes.readAloudSpeak:
         final text = payload['text'];
         _sessions.speak(
           client: client,
           requestId: requestId,
+          readingId: readingId,
+          seq: seq,
           text: text is String ? text : '',
           voice: _voiceFor(payload['voice']),
           emit: (event, fields) => emitEnvelope(
@@ -197,7 +227,7 @@ class ReadAloudCommandHandler {
       return _fail(emit, requestId, 'failed');
     }
     await emit(
-      _event(CanonicalEventTypes.readAloudState, {
+      _event(CanonicalEventTypes.readAloudSelectResult, {
         'request_id': requestId,
         ...readAloudStatePayload(
           state: stored,

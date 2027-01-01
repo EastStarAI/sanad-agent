@@ -37,6 +37,22 @@ Map<String, dynamic>? readReadAloudSettingsSnapshot(GetIt getIt) {
   );
 }
 
+/// Whether this Agent can read aloud now with the chosen voice: the installed
+/// local helper, or the chosen cloud connection with a key and a bound voice.
+bool readAloudReady(GetIt getIt) {
+  final localInstalled =
+      getIt.isRegistered<EgyptianTtsWorker>() &&
+      getIt<EgyptianTtsWorker>().isInstalled;
+  final state = getIt.isRegistered<ReadAloudSourceStore>()
+      ? getIt<ReadAloudSourceStore>().readState()
+      : const ReadAloudSourceState(null);
+  return readAloudVoiceReady(
+    state: state,
+    localInstalled: localInstalled,
+    providers: readAloudCloudProviders(getIt),
+  );
+}
+
 /// Registers read-aloud: the voice worker, the stored voice choice and the one
 /// session owner that both gateway transports share.
 void registerReadAloudServices(GetIt getIt) {
@@ -71,6 +87,7 @@ void registerReadAloudServices(GetIt getIt) {
           providers: readAloudCloudProviders(getIt),
         ),
       ),
+      available: () => readAloudReady(getIt),
       source: getIt<ReadAloudSourceStore>(),
       localInstalled: () =>
           getIt.isRegistered<EgyptianTtsWorker>() &&

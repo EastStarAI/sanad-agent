@@ -20,6 +20,49 @@ const int imageGenerationMaxBase64Chars =
 const int imageGenerationMaxResponseBodyBytes =
     imageGenerationMaxBase64Chars + 65536;
 
+/// Check a configured connection address against the binding's fixed allowlist.
+bool isFixedImageAddress(String baseUrl, String official, [String? legacy]) {
+  final normalized = baseUrl
+      .trim()
+      .replaceFirst(RegExp(r'/+$'), '')
+      .toLowerCase();
+  return normalized == official || normalized == legacy;
+}
+
+/// Classify an API-key provider error without consuming untrusted error text.
+ImageGenerationFailure apiKeyImageFailureForStatus(
+  int statusCode,
+  String provider,
+) {
+  final (kind, message) = switch (statusCode) {
+    401 => (
+      ImageGenerationFailureKind.unauthorized,
+      '$provider did not accept the API key for image generation.',
+    ),
+    402 => (
+      ImageGenerationFailureKind.paymentRequired,
+      '$provider image generation requires paid credit on this API key.',
+    ),
+    403 => (
+      ImageGenerationFailureKind.forbidden,
+      '$provider refused image generation for this API key.',
+    ),
+    429 => (
+      ImageGenerationFailureKind.rateLimited,
+      '$provider rate limited the image request.',
+    ),
+    _ => (
+      ImageGenerationFailureKind.upstreamError,
+      '$provider image generation failed with HTTP $statusCode.',
+    ),
+  };
+  return ImageGenerationFailure(
+    kind: kind,
+    message: message,
+    statusCode: statusCode,
+  );
+}
+
 /// Headers and body prepared for one image request attempt.
 class PreparedImageRequest {
   const PreparedImageRequest({required this.headers, required this.body});
@@ -109,17 +152,26 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
   /// failure. The default reads `data[0].b64_json`, and any other shape is a
   /// reply without a picture. A binding whose wire documents a refusal or a
   /// failed status overrides this.
-  ImageReplyReading readReply(Map<String, dynamic> payload) {
+  ImageReplyReading readReply(Map<String, dynamic> payload) =>
+      readInlineImageReply(payload);
+
+  /// Read one inline image. An address is only reported, never fetched.
+  ImageReplyReading readInlineImageReply(
+    Map<String, dynamic> payload, {
+    String? provider,
+  }) {
     final data = payload['data'];
     final first = data is List && data.isNotEmpty ? data.first : null;
     final raw = first is Map ? first['b64_json'] : null;
     if (raw is String && raw.trim().isNotEmpty) return ImageReplyPicture(raw);
-    return const ImageReplyFailure(
-      ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.emptyData,
-        message: 'The image service returned no image data.',
-        statusCode: 200,
-      ),
+    if (provider == null) {
+      return returnedNoPicture('The image service returned no image data.');
+    }
+    final url = first is Map ? first['url'] : null;
+    return returnedNoPicture(
+      url is String && url.trim().isNotEmpty
+          ? '$provider returned no picture, only an address.'
+          : '$provider returned no picture.',
     );
   }
 
@@ -234,7 +286,8 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
       if (body.tooLarge) {
         return ImageGenerationFailure(
           kind: ImageGenerationFailureKind.tooLarge,
-          message: 'The image service response exceeded the 20 MiB image limit.',
+          message:
+              'The image service response exceeded the 20 MiB image limit.',
           statusCode: 200,
         );
       }

@@ -11,9 +11,19 @@ asks the Agent to speak them and plays the sound.
 
 ## Button and lifetime
 
-A final answer shows one icon beside Copy while the presented Agent declares
-the capability `read_aloud: true`, is online with a ready route, and no voice
-call is active; otherwise nothing is shown. The icon is a
+A final answer shows one icon beside Copy while the presented Agent is online
+with a ready route, no voice call is active, and either declares the capability
+`read_aloud: true` or answers `read_aloud.state {request_id}` with
+`read_aloud.state_result {request_id, available: true}`; otherwise nothing is
+shown. The Gateway's capability projection drops `read_aloud`, so a phone over
+the cloud relay asks the Agent over the generic device command. That answer
+counts only for the present device, wire target and connection: losing or
+changing the route drops it, and a late answer of an old connection is ignored.
+The question goes out when the route appears or changes and after each
+successful capability refresh, even one with unchanged values; triggers
+arriving together share one question, and the local route uses only the
+declared capability. An unanswered question clears the hosted answer at timeout,
+so an older Agent shows no button and no error. The icon is a
 speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
 and the speaker again at the end. It is the first footer action, followed by
 Copy, at the leading edge in either text direction.
@@ -31,16 +41,28 @@ current sentence.
 
 ## Wire and playback
 
-`ReadAloudClient` sends `read_aloud.speak {request_id, text, voice}` for one
-sentence and `read_aloud.cancel {request_id}` over the device's current
-connection. The Agent answers with `read_aloud.audio {request_id, seq,
-sample_rate, pcm}` (base64 of 16-bit little-endian mono) and exactly one
+`ReadAloudClient` sends `read_aloud.speak {request_id, reading_id, seq, text,
+voice}` for one sentence and `read_aloud.cancel {request_id, reading_id, seq}`
+over the device's current connection. One reading id is generated for each
+start and resume, and `seq` increases with each command of that reading. The
+Agent keeps per Client the highest accepted number of its last four readings
+and, for 30 s, up to 32 cancelled request ids: a command whose number is not
+newer is dropped, and a late `speak` of a cancelled request or of an older
+number is answered `read_aloud.done {cancelled: true}` and never queued. Thus a
+stop pressed right after a press stops the sound whichever command arrives
+first. A Client without these fields keeps the older behaviour.
+
+The Agent answers with `read_aloud.audio {request_id, seq, sample_rate, pcm}`
+(base64 of 16-bit little-endian mono) and exactly one
 `read_aloud.done {request_id, cancelled}` or `read_aloud.error {request_id,
 code}`, where the code is `not_installed`, `unsupported_language`,
 `missing_key`, `limit`, or `failed`.
 
-The next sentence is asked for when the present one starts to sound, never
-further ahead. Its sound waits in the Client until the present sentence ends;
+On the local connection the next sentence is asked for when the present one
+starts to sound, never further ahead. Over the cloud relay at most one sentence
+is in flight: the next one is asked 500 ms before the present sound ends (or at
+once when less time is left), so a silent disconnect wastes at most one
+sentence. The next sound waits in the Client until the present sentence ends;
 that moment comes from the number of samples, because the audio package reports
 no position. A heading is followed by a short pause, and after the last sentence
 the output stays open 200 ms so the sound still buffered in it is heard. The
@@ -513,7 +535,7 @@ so no Gateway change is needed.
   model and voice before writing (for an account provider, the voice must be in
   the provider's account list); an unusable connection is refused with
   `missing_key` or `sign_in_invalid` and never replaces the stored choice. It
-  writes through `ReadAloudSourceStore` and answers `read_aloud.state` built by
+  writes through `ReadAloudSourceStore` and answers `read_aloud.select_result` built by
   `read_aloud_state.dart` for its own write: `provider_id`, cloud
   `provider_name`, `model`, `model_name`, `voice`, `voice_name`, `ready` and
   `reason` (`invalid_choice`, `not_installed`, `provider_missing`,
