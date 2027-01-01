@@ -104,6 +104,12 @@ class _FakeImageBinding implements ImageGenerationBinding {
   final List<ImageGenerationRequest> requests = [];
 
   @override
+  bool get acceptsSourcePicture => false;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits => null;
+
+  @override
   Future<ImageGenerationOutcome> generateImage(
     ImageGenerationRequest request, {
     Future<void>? cancelSignal,

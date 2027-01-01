@@ -63,12 +63,18 @@ ImageGenerationFailure apiKeyImageFailureForStatus(
   );
 }
 
-/// Headers and body prepared for one image request attempt.
+/// Headers and body prepared for one image request attempt. [endpoint]
+/// overrides the binding's fixed address for an edit request.
 class PreparedImageRequest {
-  const PreparedImageRequest({required this.headers, required this.body});
+  const PreparedImageRequest({
+    required this.headers,
+    required this.body,
+    this.endpoint,
+  });
 
   final Map<String, String> headers;
   final Map<String, Object?> body;
+  final Uri? endpoint;
 }
 
 /// Outcome of preparing one attempt before anything is sent.
@@ -136,6 +142,13 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
   /// The only endpoint the single POST may be sent to.
   Uri get endpoint;
 
+  /// No API-key binding accepts a source picture until its provider does.
+  @override
+  bool get acceptsSourcePicture => false;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits => null;
+
   String get userAgent => _userAgent;
 
   /// Provider-specific copy and category for a non-200, non-redirect reply.
@@ -146,6 +159,7 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
     required String prompt,
     required ImageGenerationQuality quality,
     required ImageGenerationSize size,
+    ImageGenerationSourcePicture? sourcePicture,
   });
 
   /// Reads a decoded 200 body into the inline base64 picture or a classified
@@ -204,6 +218,12 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
         message: 'Image generation was cancelled before a request was sent.',
       );
     }
+    if (request.sourcePicture != null && !acceptsSourcePicture) {
+      return const ImageGenerationFailure(
+        kind: ImageGenerationFailureKind.invalidRequest,
+        message: 'The selected image provider does not accept a source picture.',
+      );
+    }
 
     // The client is opened and the credential is read at the last moment: a
     // sign-out or selection change before this synchronous sequence wins and
@@ -215,13 +235,17 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
         prompt: prompt,
         quality: request.quality,
         size: request.size,
+        sourcePicture: request.sourcePicture,
       );
       if (preparation is RefusedImageRequest) {
         client.close();
         return preparation.failure;
       }
       final ready = preparation as ReadyImageRequest;
-      final wireRequest = http.Request('POST', endpoint)
+      final wireRequest = http.Request(
+        'POST',
+        ready.request.endpoint ?? endpoint,
+      )
         ..followRedirects = false
         ..maxRedirects = 0
         ..persistentConnection = false;

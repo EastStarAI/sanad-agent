@@ -472,7 +472,7 @@ void main() {
     expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
     expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
     expect(find.byKey(ModelsChangeKeys.searchOptionSerper), findsOneWidget);
-    await tester.tap(find.byKey(const Key('models_change_close')));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
 

@@ -1284,9 +1284,10 @@ take exit (`stop`, `abort`, `cancel`, `reset`, `close`), so a new session's
 first chunk is never skipped and an old take's level never shows in a new one.
 
 Bars follow the approved design (`gen.py` `bars()`): a 30 px strip of 6.2 px
-slots travelling at 11 slots per second, each bar born as a 3 px tick, growing
-with the voice level captured when its slot was born, and shrinking through
-16% end envelopes before it vanishes. Bars are born beside the microphone and
+slots travelling at 13.5 slots per second, each bar born as a 3 px tick, growing
+with the voice level captured when its slot was born through a 5% birth
+envelope (full height within about 0.15 s at 250 px), and shrinking through
+the 16% leaving envelope before it vanishes. Bars are born beside the microphone and
 travel away from it — left to right in Arabic, mirrored right to left in
 English. The widget takes a 0..1 `progress` value (default 1) for the composer
 mode change, which scales heights and opacity; reduced motion snaps it and

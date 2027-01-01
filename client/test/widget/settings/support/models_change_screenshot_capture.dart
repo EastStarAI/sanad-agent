@@ -124,7 +124,13 @@ Future<void> captureModelsChangeSurface(
         find.byKey(ModelsChangeKeys.sheet('image_generation')),
         findsOneWidget,
       );
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.imageOption('codex-1')),
+          matching: find.byIcon(Icons.check_circle),
+        ),
+        findsOneWidget,
+      );
     case 'image-row':
       await tester.ensureVisible(
         find.byKey(ModelsPageKeys.taskRow('image_generation')),

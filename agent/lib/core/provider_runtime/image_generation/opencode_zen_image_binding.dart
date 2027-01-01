@@ -72,6 +72,7 @@ class OpenCodeZenImageBinding extends HttpImageGenerationBinding
     required String prompt,
     required ImageGenerationQuality quality,
     required ImageGenerationSize size,
+    ImageGenerationSourcePicture? sourcePicture,
   }) {
     final instance = _instances.findById(instanceId);
     if (!isOpenCodeZenImageAddress(instance?.effectiveBaseUrl ?? '')) {

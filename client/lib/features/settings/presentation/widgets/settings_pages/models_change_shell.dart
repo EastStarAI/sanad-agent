@@ -171,11 +171,13 @@ class ModelsChangeKeys {
     'models_change_transcription_deepgram_add_key',
   );
   static const Key readAloudLocalRow = Key('models_change_read_aloud_local');
+  static const Key readAloudSearchField = Key('models_change_read_aloud_search');
   static const Key readAloudAddProvider = Key('models_change_read_aloud_add_provider');
   static Key readAloudProvider(String id) => Key('models_change_read_aloud_provider_$id');
   static Key readAloudModel(String id) => Key('models_change_read_aloud_model_$id');
   static Key readAloudVoice(String id) => Key('models_change_read_aloud_voice_$id');
   static Key readAloudSample(String id) => Key('models_change_read_aloud_sample_$id');
+  static Key readAloudVoicesRetry(String model) => Key('models_change_read_aloud_voices_retry_$model');
   static Key sanadDelete(String id) => Key('models_sanad_delete_$id');
   static Key sanadUsed(String id) => Key('models_sanad_used_$id');
   static Key sanadRow(String id) => Key('models_sanad_row_$id');
