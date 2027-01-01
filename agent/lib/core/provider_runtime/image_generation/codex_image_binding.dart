@@ -13,6 +13,10 @@ import 'image_generation_http.dart';
 /// to any other host or path, and redirects are never followed.
 const String codexImageEndpoint =
     'https://chatgpt.com/backend-api/codex/images/generations';
+/// The open Codex source posts an edit to `images/edits` on the same provider
+/// base URL as generation, with the picture as a data URL in `images`.
+const String codexImageEditEndpoint =
+    'https://chatgpt.com/backend-api/codex/images/edits';
 const String codexImageModel = 'gpt-image-2';
 const String codexImageBackground = 'opaque';
 const Duration codexImageTimeout = Duration(seconds: 300);
@@ -75,6 +79,9 @@ class CodexImageBinding extends HttpImageGenerationBinding
   Uri get endpoint => Uri.parse(codexImageEndpoint);
 
   @override
+  bool get acceptsSourcePicture => true;
+
+  @override
   String get providerIdentity => 'openai-codex:$instanceId';
 
   @override
@@ -91,6 +98,7 @@ class CodexImageBinding extends HttpImageGenerationBinding
     required String prompt,
     required ImageGenerationQuality quality,
     required ImageGenerationSize size,
+    ImageGenerationSourcePicture? sourcePicture,
   }) {
     final record = _credentials.rawForResolver(instanceId);
     if (codexImageCredentialIssue(record, _now()) != null) {
@@ -105,6 +113,10 @@ class CodexImageBinding extends HttpImageGenerationBinding
     }
     return ReadyImageRequest(
       PreparedImageRequest(
+        endpoint:
+            sourcePicture == null
+                ? null
+                : Uri.parse(codexImageEditEndpoint),
         headers: buildCodexImageHeaders(
           accessToken: record!.accessToken!.trim(),
           turnId: _turnIdGenerator(),
@@ -117,6 +129,10 @@ class CodexImageBinding extends HttpImageGenerationBinding
           'quality': quality.name,
           'size': size.wirePixelSize,
           'background': codexImageBackground,
+          if (sourcePicture != null)
+            'images': [
+              {'image_url': sourcePicture.dataUri},
+            ],
         },
       ),
     );

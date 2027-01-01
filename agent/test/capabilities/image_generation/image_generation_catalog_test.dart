@@ -55,6 +55,9 @@ class _FakeSessionManager implements SessionManager {
 
 class _PngBinding implements ImageGenerationBinding {
   @override
+  bool get acceptsSourcePicture => false;
+
+  @override
   Future<ImageGenerationOutcome> generateImage(
     ImageGenerationRequest request, {
     Future<void>? cancelSignal,
@@ -69,6 +72,9 @@ class _PngBinding implements ImageGenerationBinding {
 }
 
 class _UnusedImageBinding implements ImageGenerationBinding {
+  @override
+  bool get acceptsSourcePicture => false;
+
   @override
   Future<ImageGenerationOutcome> generateImage(
     ImageGenerationRequest request, {

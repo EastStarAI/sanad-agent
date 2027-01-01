@@ -62,7 +62,7 @@ class _RecordingCheckpointStore extends NoopSuspendedCheckpointStore {
 }
 
 class _FakeImageBinding implements ImageGenerationBinding {
-  _FakeImageBinding(this._generate);
+  _FakeImageBinding(this._generate, {this.acceptsSourcePicture = false});
 
   final Future<ImageGenerationOutcome> Function(
     ImageGenerationRequest request, {
@@ -72,6 +72,8 @@ class _FakeImageBinding implements ImageGenerationBinding {
   })
   _generate;
 
+  @override
+  final bool acceptsSourcePicture;
   final List<ImageGenerationRequest> requests = [];
 
   @override
@@ -99,6 +101,7 @@ class _ProviderImageBinding extends _FakeImageBinding
     required this.providerName,
     required this.model,
     required this.isPaid,
+    super.acceptsSourcePicture,
   });
 
   @override
@@ -154,6 +157,26 @@ void main() {
     permissionManager: permissionManager,
     mediaStore: mediaStore,
   );
+
+  BaseTool buildSourceTool(
+    ImageGenerationBinding binding, {
+    String? workspacePath,
+    List<String> admittedAttachmentPaths = const [],
+    Future<void> Function(String, Map<String, dynamic>, ToolContext?)?
+    authorizeExternal,
+  }) => buildGenerateImageTool(
+    binding: binding,
+    permissionManager: permissionManager,
+    mediaStore: mediaStore,
+    workspacePath: workspacePath,
+    admittedAttachmentPaths: admittedAttachmentPaths,
+    authorizeExternal: authorizeExternal,
+  );
+
+  File writeSourcePng(String path) {
+    final file = File(path)..parent.createSync(recursive: true);
+    return file..writeAsBytesSync(base64.decode(fakeGeneratedPngBase64));
+  }
 
   ToolContext context({
     Map<String, dynamic> metadata = const {},
@@ -832,5 +855,198 @@ void main() {
     expect(message, contains('elapsed_ms='));
     expect(message, isNot(contains('PROMPT_SECRET_MARKER')));
     expect(message, isNot(contains(fakeGeneratedPngBase64)));
+  });
+
+  group('source picture', () {
+    _FakeImageBinding acceptingBinding() => _FakeImageBinding(
+      (request, {cancelSignal, isCancelled, onRequestSent}) async {
+        onRequestSent?.call();
+        return pngSuccess();
+      },
+      acceptsSourcePicture: true,
+    );
+
+    test('workspace picture is sent once and the result is stored', () async {
+      final source = writeSourcePng('${workspaceDir.path}/source.png');
+      final original = source.readAsBytesSync();
+      final binding = acceptingBinding();
+      final tool = buildSourceTool(binding, workspacePath: workspaceDir.path);
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': 'source.png',
+      }, context: context());
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      expect(binding.requests, hasLength(1));
+      final picture = binding.requests.single.sourcePicture;
+      expect(picture, isNotNull);
+      expect(picture!.dataUri, startsWith('data:image/png;base64,'));
+      final sent = base64.decode(picture.dataUri.split(',').last);
+      expect(ImagePolicy.sniffMimeType(sent), 'image/png');
+      expect(source.readAsBytesSync(), original);
+      final image = result.blocks.last as ToolImageBlock;
+      expect(image.dataBase64, fakeGeneratedPngBase64);
+      expect(bridge.requestCount, 1);
+      final note =
+          (bridge.lastPermissionPayload!['tool_input'] as Map)['note']
+              as String;
+      expect(note, contains('picture is sent'));
+    });
+
+    test('conversation attachment is accepted without a workspace', () async {
+      final attachment = writeSourcePng(
+        '${tempDir.path}/state/attachments/session-1/pic.png',
+      );
+      final binding = acceptingBinding();
+      final tool = buildSourceTool(
+        binding,
+        admittedAttachmentPaths: [attachment.path],
+      );
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': attachment.path,
+      }, context: context());
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      expect(binding.requests.single.sourcePicture, isNotNull);
+    });
+
+    test('each refused source fails before the paid permission', () async {
+      writeSourcePng('${workspaceDir.path}/ok.png');
+      File('${workspaceDir.path}/notes.txt').writeAsStringSync('not a picture');
+      final oversized = File('${workspaceDir.path}/big.png');
+      final handle = oversized.openSync(mode: FileMode.write);
+      handle.truncateSync(ImagePolicy.maxInputBytes + 1);
+      handle.closeSync();
+      expect(oversized.lengthSync(), ImagePolicy.maxInputBytes + 1);
+      final outside = writeSourcePng('${tempDir.path}/outside.png');
+      Directory('${workspaceDir.path}/folder').createSync();
+
+      final cases = <(String, String, ToolResultErrorCode)>[
+        ('missing', 'missing.png', ToolResultErrorCode.notFound),
+        ('directory', 'folder', ToolResultErrorCode.invalidInput),
+        ('non-image', 'notes.txt', ToolResultErrorCode.unsupportedFormat),
+        ('link', 'https://example.com/a.png', ToolResultErrorCode.invalidInput),
+        ('too large', 'big.png', ToolResultErrorCode.tooLarge),
+        ('outside', outside.path, ToolResultErrorCode.permissionDenied),
+      ];
+      for (final (label, path, code) in cases) {
+        final binding = acceptingBinding();
+        final tool = buildSourceTool(
+          binding,
+          workspacePath: workspaceDir.path,
+          authorizeExternal: (canonicalPath, arguments, context) async =>
+              throw StateError('denied'),
+        );
+        final result = await tool.executeResult({
+          'prompt': prompt,
+          'image_path': path,
+        }, context: context());
+        expect(result.isError, isTrue, reason: label);
+        expect(result.errorCode, code, reason: label);
+        expect(bridge.requestCount, 0, reason: label);
+        expect(binding.requests, isEmpty, reason: label);
+      }
+    });
+
+    test('an unavailable admitted attachment fails before permission', () async {
+      final missing =
+          '${tempDir.path}/state/attachments/session-1/missing.png';
+      final binding = acceptingBinding();
+      final tool = buildSourceTool(
+        binding,
+        admittedAttachmentPaths: [missing],
+      );
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': missing,
+      }, context: context());
+
+      expect(result.isError, isTrue);
+      expect(result.errorCode, ToolResultErrorCode.notFound);
+      expect(bridge.requestCount, 0);
+      expect(binding.requests, isEmpty);
+    });
+
+    test('provider without source-picture support refuses before asking', () async {
+      writeSourcePng('${workspaceDir.path}/source.png');
+      final binding = _FakeImageBinding(
+        (request, {cancelSignal, isCancelled, onRequestSent}) async =>
+            pngSuccess(),
+      );
+      final tool = buildSourceTool(binding, workspacePath: workspaceDir.path);
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': 'source.png',
+      }, context: context());
+
+      expect(result.isError, isTrue);
+      expect(result.errorCode, ToolResultErrorCode.invalidInput);
+      expect(result.displayText, contains('does not accept a source picture'));
+      expect(bridge.requestCount, 0);
+      expect(binding.requests, isEmpty);
+    });
+
+    test('source picture is offered only when the provider accepts it', () {
+      List<String> properties(ImageGenerationBinding binding) {
+        final spec =
+            (buildTool(binding) as ToolSpecProvider).toolSpec.inputSchema;
+        return ((spec['properties'] as Map).keys).cast<String>().toList();
+      }
+
+      expect(properties(_FakeImageBinding((_, {cancelSignal, isCancelled, onRequestSent}) async => pngSuccess())), [
+        'prompt',
+        'quality',
+        'size',
+      ]);
+      expect(properties(acceptingBinding()), contains('image_path'));
+    });
+
+    test('paid permission refusal with a picture sends nothing', () async {
+      writeSourcePng('${workspaceDir.path}/source.png');
+      bridge.nextDecision = const {'allowed': false, 'scope': 'once'};
+      final binding = acceptingBinding();
+      final tool = buildSourceTool(binding, workspacePath: workspaceDir.path);
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': 'source.png',
+      }, context: context());
+
+      expect(result.errorCode, ToolResultErrorCode.permissionDenied);
+      expect(bridge.requestCount, 1);
+      expect(binding.requests, isEmpty);
+    });
+
+    test('paid permission names the provider the picture is sent to', () async {
+      writeSourcePng('${workspaceDir.path}/source.png');
+      final binding = _ProviderImageBinding(
+        (request, {cancelSignal, isCancelled, onRequestSent}) async {
+          onRequestSent?.call();
+          return pngSuccess();
+        },
+        acceptsSourcePicture: true,
+        providerIdentity: 'openai:openai-inst-1',
+        providerName: 'My OpenAI',
+        model: 'gpt-image-2.6-flare',
+        isPaid: true,
+      );
+      final tool = buildSourceTool(binding, workspacePath: workspaceDir.path);
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': 'source.png',
+      }, context: context());
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      final input = bridge.lastPermissionPayload!['tool_input'] as Map;
+      expect(input['provider'], 'My OpenAI');
+      expect(input['note'], contains('One paid image on your API key.'));
+      expect(input['note'], contains('picture is sent to My OpenAI'));
+    });
   });
 }

@@ -8,6 +8,12 @@ import 'image_generation_http.dart';
 const String openAiImageEndpoint =
     'https://api.openai.com/v1/images/generations';
 
+/// The only OpenAI image edit endpoint Sanad calls (`POST /images/edits`,
+/// JSON body with `images: [{image_url: data URL}]`; official reference read
+/// 2027-01-01). The key is never sent to any other host or path.
+const String openAiImageEditEndpoint =
+    'https://api.openai.com/v1/images/edits';
+
 /// The one connection address accepted for OpenAI image generation. A
 /// connection with a changed address is refused before anything is sent.
 const String openAiImageBaseUrl = 'https://api.openai.com/v1';
@@ -52,6 +58,9 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
   Uri get endpoint => Uri.parse(openAiImageEndpoint);
 
   @override
+  bool get acceptsSourcePicture => true;
+
+  @override
   String get providerIdentity => 'openai:$instanceId';
 
   @override
@@ -68,6 +77,7 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
     required String prompt,
     required ImageGenerationQuality quality,
     required ImageGenerationSize size,
+    ImageGenerationSourcePicture? sourcePicture,
   }) {
     final instance = _instances.findById(instanceId);
     if (!isOpenAiImageAddress(instance?.effectiveBaseUrl ?? '')) {
@@ -91,6 +101,10 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
     }
     return ReadyImageRequest(
       PreparedImageRequest(
+        endpoint:
+            sourcePicture == null
+                ? null
+                : Uri.parse(openAiImageEditEndpoint),
         headers: {
           'Authorization': 'Bearer $key',
           'Content-Type': 'application/json',
@@ -103,6 +117,10 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
           'n': 1,
           'quality': quality.name,
           'size': size.wirePixelSize,
+          if (sourcePicture != null)
+            'images': [
+              {'image_url': sourcePicture.dataUri},
+            ],
         },
       ),
     );

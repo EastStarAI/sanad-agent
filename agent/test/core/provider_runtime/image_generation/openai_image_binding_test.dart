@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -239,4 +240,93 @@ void main() {
     expect(rejectedFailure.kind, ImageGenerationFailureKind.unauthorized);
     expect(rejectedFailure.message, isNot(contains(apiKey)));
   });
+
+  test('a source picture posts the exact edit body to a local server', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    String? path;
+    Map<String, String>? headers;
+    String? body;
+    server.listen((request) async {
+      path = request.uri.path;
+      final received = <String, String>{};
+      request.headers.forEach((name, values) {
+        received[name.toLowerCase()] = values.join(',');
+      });
+      headers = received;
+      body = await utf8.decoder.bind(request).join();
+      request.response
+        ..headers.contentType = ContentType.json
+        ..write(
+          jsonEncode({
+            'data': [
+              {'b64_json': fakeGeneratedPngBase64},
+            ],
+            'quality': 'low',
+            'size': '1024x1024',
+          }),
+        );
+      await request.response.close();
+    });
+    final client = _LoopbackClient(server.port);
+    final outcome = await OpenAiImageBinding(
+      instanceId: instanceId,
+      credentials: credentials,
+      instances: repo,
+      clientFactory: () => client,
+      userAgent: 'SanadAgent/9.9.9-test',
+    ).generateImage(
+      const ImageGenerationRequest(
+        prompt: 'Make the background lighter',
+        quality: ImageGenerationQuality.low,
+        size: ImageGenerationSize.square,
+        sourcePicture: ImageGenerationSourcePicture(
+          dataUri: 'data:image/png;base64,SOURCE_PICTURE_BASE64',
+        ),
+      ),
+    );
+
+    expect(outcome, isA<ImageGenerationSuccess>());
+    expect(path, '/v1/images/edits');
+    expect(headers!['authorization'], 'Bearer $apiKey');
+    expect(headers!['content-type'], 'application/json');
+    expect(headers!['accept'], 'application/json');
+    expect(jsonDecode(body!), {
+      'prompt': 'Make the background lighter',
+      'model': openAiImageModel,
+      'n': 1,
+      'quality': 'low',
+      'size': '1024x1024',
+      'images': [
+        {'image_url': 'data:image/png;base64,SOURCE_PICTURE_BASE64'},
+      ],
+    });
+    expect(body, isNot(contains(apiKey)));
+  });
+}
+
+/// Sends a fixed-address request to a loopback test server with its original
+/// path, method, headers, and body, so the wire body is read over real HTTP.
+class _LoopbackClient extends http.BaseClient {
+  _LoopbackClient(this._port);
+
+  final int _port;
+  final http.Client _inner = http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final bytes = await request.finalize().toBytes();
+    final forwarded = http.Request(
+      request.method,
+      Uri.parse('http://127.0.0.1:$_port${request.url.path}'),
+    )
+      ..headers.addAll(request.headers)
+      ..followRedirects = false
+      ..maxRedirects = 0
+      ..bodyBytes = bytes;
+    return _inner.send(forwarded);
+  }
+
+  @override
+  void close() => _inner.close();
 }
