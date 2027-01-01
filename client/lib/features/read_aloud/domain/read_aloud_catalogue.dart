@@ -30,11 +30,44 @@ class ReadAloudModel {
   final String name;
 }
 
+/// One live install snapshot of the local voice package, as the Agent
+/// states it in `local_models[0].install` and in package progress ticks.
+class ReadAloudInstall {
+  const ReadAloudInstall({
+    required this.receivedBytes,
+    required this.totalBytes,
+    this.phase,
+  });
+
+  final int receivedBytes;
+  final int totalBytes;
+
+  /// `downloading`, `verifying`, `extracting` or `activating`, when stated.
+  final String? phase;
+
+  double? get progress => totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0) : null;
+}
+
+/// Parses one install snapshot map; null when it states no totals.
+ReadAloudInstall? parseReadAloudInstall(Object? raw) {
+  if (raw is! Map) return null;
+  final received = raw['received_bytes'];
+  final total = raw['total_bytes'];
+  if (received is! int || total is! int) return null;
+  return ReadAloudInstall(
+    receivedBytes: received,
+    totalBytes: total,
+    phase: _text(raw['phase']),
+  );
+}
+
 /// The built-in Sanad (local) read-aloud package as the Agent states it.
 class ReadAloudLocal {
   const ReadAloudLocal({
     required this.installed,
     this.downloadBytes,
+    this.installedBytes,
+    this.install,
     required this.models,
     required this.voices,
     this.defaultVoice,
@@ -42,6 +75,10 @@ class ReadAloudLocal {
 
   final bool installed;
   final int? downloadBytes;
+  final int? installedBytes;
+
+  /// The running install snapshot, when the Agent states one.
+  final ReadAloudInstall? install;
   final List<ReadAloudModel> models;
   final List<ReadAloudVoice> voices;
   final String? defaultVoice;
@@ -128,9 +165,9 @@ ReadAloudCatalogue parseReadAloudCatalogue(Map<String, dynamic> payload) {
     final id = _text(row['id']) ?? 'eghelper';
     local = ReadAloudLocal(
       installed: row['installed'] == true,
-      downloadBytes: row['download_bytes'] is int
-          ? row['download_bytes'] as int
-          : null,
+      downloadBytes: row['download_bytes'] is int ? row['download_bytes'] as int : null,
+      installedBytes: row['installed_bytes'] is int ? row['installed_bytes'] as int : null,
+      install: parseReadAloudInstall(row['install']),
       models: [ReadAloudModel(id: id, name: _text(row['name']) ?? id)],
       voices: parseReadAloudVoices(row['voices']),
       defaultVoice: _text(row['default_voice']),
