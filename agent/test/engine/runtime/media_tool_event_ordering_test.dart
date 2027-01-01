@@ -226,6 +226,8 @@ void main() {
               String? errorCode,
               Map<String, dynamic>? background,
               bool? backgroundMove,
+              String? displayError,
+              bool? executionStarted,
             }) async {
               observations.add((
                 toolName: toolName,
@@ -349,6 +351,8 @@ void main() {
               String? errorCode,
               Map<String, dynamic>? background,
               bool? backgroundMove,
+              String? displayError,
+              bool? executionStarted,
             }) async {
               observations.add((
                 toolName: toolName,
@@ -400,6 +404,8 @@ void main() {
             String? errorCode,
             Map<String, dynamic>? background,
             bool? backgroundMove,
+            String? displayError,
+            bool? executionStarted,
           }) async {
             if (!isStart) codes.add(errorCode);
           },
@@ -435,6 +441,8 @@ void main() {
             String? errorCode,
             Map<String, dynamic>? background,
             bool? backgroundMove,
+            String? displayError,
+            bool? executionStarted,
           }) async {
             if (!isStart) codes.add(errorCode);
           },

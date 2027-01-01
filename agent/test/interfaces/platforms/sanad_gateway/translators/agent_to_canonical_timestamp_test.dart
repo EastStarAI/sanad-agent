@@ -183,6 +183,7 @@ void main() {
       final startedLocal = DateTime(2026, 11, 13, 14, 50, 21);
       final terminalLocal = DateTime(2026, 11, 13, 14, 50, 26);
       final metadata = {
+        'display_error': 'quota reached',
         'started_at': startedLocal.toIso8601String(),
         'terminal_at': terminalLocal.toIso8601String(),
         'runtime_ms': 5000,
@@ -193,7 +194,7 @@ void main() {
           sessionId: 'session-1',
           message: Message(
             role: MessageRole.tool,
-            content: 'ok',
+            content: 'quota reached Ask the user to resolve this before trying again.',
             toolCallId: 'call-1',
             metadata: metadata,
           ),
@@ -213,6 +214,11 @@ void main() {
         expectedUtc: terminalLocal.toUtc(),
       );
       expect(canonical.payload['runtime_ms'], 5000);
+      expect(canonical.payload['displayError'], 'quota reached');
+      expect(
+        canonical.payload['output'],
+        'quota reached Ask the user to resolve this before trying again.',
+      );
     });
 
     test('tool_use carries the Agent-resolved workspace path additively', () {

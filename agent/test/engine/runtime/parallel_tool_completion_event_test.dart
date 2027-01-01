@@ -239,6 +239,8 @@ void main() {
               String? errorCode,
               Map<String, dynamic>? background,
               bool? backgroundMove,
+              String? displayError,
+              bool? executionStarted,
             }) async {
               if (isStart) return;
               completions.add(toolRunId!);
@@ -340,6 +342,8 @@ void main() {
               String? errorCode,
               Map<String, dynamic>? background,
               bool? backgroundMove,
+              String? displayError,
+              bool? executionStarted,
             }) async {
               if (isStart) return;
               eventOutput = output;
@@ -412,6 +416,8 @@ void main() {
                 String? errorCode,
                 Map<String, dynamic>? background,
                 bool? backgroundMove,
+                String? displayError,
+                bool? executionStarted,
               }) async {
                 if (isStart) return;
                 completionInvocations++;
@@ -502,6 +508,8 @@ void main() {
               String? errorCode,
               Map<String, dynamic>? background,
               bool? backgroundMove,
+              String? displayError,
+              bool? executionStarted,
             }) async {
               if (!isStart) completions.add(toolRunId!);
             },
@@ -582,6 +590,8 @@ void main() {
               String? errorCode,
               Map<String, dynamic>? background,
               bool? backgroundMove,
+              String? displayError,
+              bool? executionStarted,
             }) async {
               if (!isStart) completions.add(toolRunId!);
             },
@@ -672,6 +682,8 @@ void main() {
                   String? errorCode,
                   Map<String, dynamic>? background,
                   bool? backgroundMove,
+                  String? displayError,
+                  bool? executionStarted,
                 }) async {
                   if (isStart) starts.add(toolRunId!);
                 },
@@ -746,6 +758,8 @@ void main() {
                   String? errorCode,
                   Map<String, dynamic>? background,
                   bool? backgroundMove,
+                  String? displayError,
+                  bool? executionStarted,
                 }) async {
                   events.add((
                     id: toolRunId!,

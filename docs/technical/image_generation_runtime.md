@@ -418,6 +418,18 @@ Provider failover and resumed history never re-dispatch `generate_image`; a
 completed result resolves from its durable media reference and history, never by
 generating again.
 
+## Client presentation of generated pictures
+
+`GeneratedPicturesTile` (`client/lib/features/conversations/presentation/widgets/tools/picture_result_tile.dart`) draws a `generate_image` picture at its own timeline place outside every tool group: no 72 pt group thumbnail, no group-title count, one picture at reply width, several two in a row in call order. The ordinary tools of a turn group exactly as if the generated calls were absent (title, count, thumbnails, no automatic opening), and the generated calls of the same turn collect in call order in one outside item, even when other tools interleave them. One generated call is drawn by `GeneratedPictureSlot`/`GeneratedPictureFailureTile` (`widgets/tools/picture_result_slot.dart`) and its waiting frame by `GeneratedPictureLoadingFrame` (`widgets/tools/picture_result_loading_frame.dart`).
+
+Positive execution evidence reserves the frame: the Agent emits the additive `tool_execution_started` event (and the same `execution_started` marker on the running history row from its checkpoint progress) at the moment the call really begins after its own permission gate, and a call with no ask emits it too. A running call without that evidence stays in the tool group as today, so a call that will be denied never flashes a frame and an older Agent keeps today's row in the group until the picture arrives. A cancelled call stays outside with no spinner and uses the failure card style with a short localized status; its raw result stays in details.
+
+The finished picture and its unavailable/failed states hydrate through the shared `MediaHydration` (`widgets/media/media_hydration.dart`) that `ViewImageToolCard` (`widgets/tools/view_image_tool_card.dart`) also uses, so a gone descriptor shows the unavailable answer with no fetch, a cold fetch failure shows the temporary failure surface and the single user-initiated `Retry` (key `generated_picture_retry_<id>`), and the slot never collapses to zero height. `MediaHydration` reuses the `UnavailableViewImage` and `TemporaryMediaSurface` owners (`widgets/media/media_failure_surface.dart`).
+
+Failure copy is split on the Agent side: a provider refusal result keeps the model-directed `'Ask the user to resolve this before trying again.'` sentence in its result text and carries the user-facing message apart in `ToolExecutionResult.displayError`, persisted as metadata `display_error`; the live translator and the history projector forward it additively as `displayError`. The Client shows `displayError` under the localized failure title and never edits the result text, so an older result without `displayError` shows its text unchanged. Every generated call (picture, failure, cancelled) keeps its whole tool output reachable through a details chevron (`generated_picture_details_<id>`) that reveals the present `GenericToolTile`.
+
+The projection marks these items `isGeneratedPictures` and reuses the existing media loader and conversation image catalog.
+
 Inside one user turn, a call id repeated with the same arguments reaches the
 binding at most once, also when a later provider request or a fallback provider
 emits it: the result already in the turn's history answers the repeat (errors and

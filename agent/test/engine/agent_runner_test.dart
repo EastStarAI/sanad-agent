@@ -1040,6 +1040,10 @@ class _FailOnceThenSucceedAdapter implements LLMAdapter {
 }
 
 class _PreviewTool extends MockTool {
+  _PreviewTool({this.refusal});
+
+  final ToolExecutionResult? refusal;
+
   @override
   ToolSchema get schema =>
       ToolSchema(name: 'view_image', description: 'fixture', parameters: {});
@@ -1048,7 +1052,7 @@ class _PreviewTool extends MockTool {
   Future<ToolExecutionResult> executeResult(
     Map<String, dynamic> args, {
     ToolContext? context,
-  }) async => ToolExecutionResult(
+  }) async => refusal ?? ToolExecutionResult(
     blocks: [
       ToolTextBlock(text: 'Image loaded (1×1, image/png, auto).'),
       ToolImageBlock(
@@ -1360,6 +1364,8 @@ void main() {
                 errorCode,
                 background,
                 backgroundMove,
+                displayError,
+                executionStarted,
               }) async {
                 if (isStart) {
                   inputs.add(input ?? '');
@@ -1424,6 +1430,8 @@ void main() {
                     errorCode,
                     background,
                     backgroundMove,
+                    displayError,
+                    executionStarted,
                   }) async {
                     if (!isStart) {
                       descriptor = media;
@@ -1540,6 +1548,8 @@ void main() {
                     errorCode,
                     background,
                     backgroundMove,
+                    displayError,
+                    executionStarted,
                   }) async {
                     if (!isStart && !drainStarted.isCompleted) {
                       runner.beginControlledRestartDrain();
@@ -1673,6 +1683,27 @@ void main() {
         expect(assistant.metadata?['model_step_id'], isNotEmpty);
       },
     );
+
+    test('resumed tool forwards display error separately from full output', () async {
+      registry.registerTool(_PreviewTool(refusal: ToolExecutionResult.text(
+        'Quota reached. Model-only instruction.',
+        displayError: 'Quota reached.',
+        isError: true,
+      )));
+      final runner = AgentRunner(MockAdapter([
+        AgentResponse(message: Message(role: MessageRole.assistant, content: 'Done')),
+      ]), registry, sessionManager);
+      final results = <(String?, String?)>[];
+      await runner.resumeAfterToolCall(
+        toolCallId: 'call-preview', toolName: 'view_image', arguments: const {},
+        onToolEvent: ({required toolName, required isError, required isStart,
+          input, output, media, toolRunId, startedAt, terminalAt, runtimeMs,
+          errorCode, displayError, background, backgroundMove, executionStarted}) async {
+          if (isError && !isStart) results.add((output, displayError));
+        },
+      ).drain<void>();
+      expect(results, [('Quota reached. Model-only instruction.', 'Quota reached.')]);
+    });
 
     test(
       'preserves provider state across suspended tool continuation',
@@ -3058,6 +3089,8 @@ void main() {
                   errorCode,
                   background,
                   backgroundMove,
+                  displayError,
+                  executionStarted,
                 }) async {
                   events.add({
                     'tool_name': toolName,
