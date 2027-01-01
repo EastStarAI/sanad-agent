@@ -22,6 +22,18 @@ const int kReadAloudMaxTextLength = 2000;
 /// cuts a 16-bit sample.
 const int kReadAloudMaxPcmBytes = 48 * 1024;
 
+/// How many readings of one Client keep their highest accepted number.
+const int kReadAloudMaxReadingsPerClient = 4;
+
+/// How long a Client's cancelled request ids stay remembered.
+const Duration kReadAloudCancelledTtl = Duration(seconds: 30);
+
+/// Most cancelled request ids remembered for one Client.
+const int kReadAloudMaxCancelledRequests = 32;
+
+/// Most Clients whose command numbers are remembered.
+const int _kReadAloudMaxOrderedClients = 64;
+
 /// Stable `read_aloud.error` codes.
 abstract final class ReadAloudErrorCodes {
   static const String notInstalled = 'not_installed';
@@ -52,32 +64,103 @@ class _Request {
   final Completer<bool> ended = Completer<bool>();
 }
 
+/// The command numbers of one Client: the highest accepted number of its last
+/// readings, and a short memory of the requests it cancelled.
+class _ClientOrder {
+  _ClientOrder(this._now);
+
+  final DateTime Function() _now;
+
+  /// Highest accepted number per reading; the oldest reading is evicted first.
+  final Map<String, int> _highest = <String, int>{};
+  final Map<String, DateTime> _cancelled = <String, DateTime>{};
+
+  bool isCancelled(String requestId) {
+    _prune();
+    return _cancelled.containsKey(requestId);
+  }
+
+  /// A number not newer than the reading's highest accepted one is stale.
+  bool isStale(String readingId, int seq) {
+    final highest = _highest[readingId];
+    return highest != null && seq <= highest;
+  }
+
+  void acceptReading(String readingId, int seq) {
+    _highest.remove(readingId);
+    _highest[readingId] = seq;
+    while (_highest.length > kReadAloudMaxReadingsPerClient) {
+      _highest.remove(_highest.keys.first);
+    }
+  }
+
+  /// False when the cancel itself is stale; a stale cancel changes nothing.
+  bool acceptCancel(String readingId, int seq) {
+    if (isStale(readingId, seq)) return false;
+    acceptReading(readingId, seq);
+    return true;
+  }
+
+  void rememberCancelled(String requestId) {
+    _prune();
+    _cancelled.remove(requestId);
+    _cancelled[requestId] = _now().add(kReadAloudCancelledTtl);
+    while (_cancelled.length > kReadAloudMaxCancelledRequests) {
+      _cancelled.remove(_cancelled.keys.first);
+    }
+  }
+
+  void _prune() {
+    final now = _now();
+    _cancelled.removeWhere((_, expires) => !expires.isAfter(now));
+  }
+}
+
 class ReadAloudSessionOwner {
   /// [engine] is resolved for each sentence, so nothing is built or started
   /// before the first request.
-  ReadAloudSessionOwner({required TtsEngine Function() engine})
-    : _engine = engine;
+  ReadAloudSessionOwner({
+    required TtsEngine Function() engine,
+    DateTime Function()? now,
+  }) : _engine = engine,
+       _now = now ?? DateTime.now;
 
   final TtsEngine Function() _engine;
+  final DateTime Function() _now;
   final _logger = Logger('ReadAloudSessionOwner');
 
   /// Waiting requests of all Clients; the first one is speaking.
   static const _maxRequests = 16;
   static const _maxRequestsPerClient = 4;
   final List<_Request> _queue = <_Request>[];
+  final Map<Object, _ClientOrder> _orders = <Object, _ClientOrder>{};
   bool _running = false;
   int _utterances = 0;
 
   /// Queues one sentence. A repeated id of a live request is ignored, because
-  /// that request already owns its one end.
+  /// that request already owns its one end. With a reading id and a number, a
+  /// stale or cancelled command never starts.
   void speak({
     required Object client,
     required String requestId,
+    String? readingId,
+    int? seq,
     required String text,
     required TtsVoice? voice,
     required ReadAloudEmit emit,
   }) {
     if (_live(client, requestId) != null) return;
+    final ordered = _ordered(readingId, seq);
+    if (ordered) {
+      final order = _orderFor(client);
+      if (order.isCancelled(requestId) || order.isStale(readingId!, seq!)) {
+        _reply(emit, requestId, CanonicalEventTypes.readAloudDone, {
+          'cancelled': true,
+        });
+        return;
+      }
+      order.acceptReading(readingId, seq);
+    }
     final request = _Request(client, requestId, text, voice, emit);
     if (voice == null ||
         text.length > kReadAloudMaxTextLength ||
@@ -92,8 +175,26 @@ class ReadAloudSessionOwner {
     if (!_running) unawaited(_drain());
   }
 
-  /// Ends one request of [client]; an unknown or finished id is a no-op.
-  void cancel({required Object client, required String requestId}) {
+  /// Ends one request of [client]; an unknown or finished id is a no-op. With
+  /// a reading id and a number, a stale cancel changes nothing and a cancel of
+  /// an unknown request is remembered so a late speak never starts.
+  void cancel({
+    required Object client,
+    required String requestId,
+    String? readingId,
+    int? seq,
+  }) {
+    if (_ordered(readingId, seq)) {
+      final order = _orderFor(client);
+      if (!order.acceptCancel(readingId!, seq!)) return;
+      final request = _live(client, requestId);
+      if (request != null) {
+        _cancel(request, answer: true);
+      } else {
+        order.rememberCancelled(requestId);
+      }
+      return;
+    }
     final request = _live(client, requestId);
     if (request != null) _cancel(request, answer: true);
   }
@@ -107,6 +208,21 @@ class ReadAloudSessionOwner {
     for (final request in _queue.toList()) {
       if (test(request.client)) _cancel(request, answer: answer);
     }
+    _orders.removeWhere((client, _) => test(client));
+  }
+
+  bool _ordered(String? readingId, int? seq) =>
+      readingId != null && readingId.isNotEmpty && seq != null;
+
+  _ClientOrder _orderFor(Object client) {
+    final existing = _orders.remove(client);
+    if (existing != null) return _orders[client] = existing;
+    final order = _ClientOrder(_now);
+    _orders[client] = order;
+    while (_orders.length > _kReadAloudMaxOrderedClients) {
+      _orders.remove(_orders.keys.first);
+    }
+    return order;
   }
 
   _Request? _live(Object client, String requestId) {
@@ -227,9 +343,18 @@ class ReadAloudSessionOwner {
   }
 
   void _emit(_Request request, String event, Map<String, dynamic> fields) {
+    _reply(request.emit, request.requestId, event, fields);
+  }
+
+  void _reply(
+    ReadAloudEmit emit,
+    String requestId,
+    String event,
+    Map<String, dynamic> fields,
+  ) {
     unawaited(
       Future<void>.sync(
-        () => request.emit(event, {'request_id': request.requestId, ...fields}),
+        () => emit(event, {'request_id': requestId, ...fields}),
       ).catchError((Object error) {
         _logger.warning('Read aloud event not sent: ${error.runtimeType}');
       }),

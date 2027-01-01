@@ -571,6 +571,8 @@ class CanonicalEventTypes {
   // ── Task 1348: read aloud ────────────────────────────────────────────
   static const String readAloudSpeak = 'read_aloud.speak';
   static const String readAloudCancel = 'read_aloud.cancel';
+  static const String readAloudState = 'read_aloud.state';
+  static const String readAloudStateResult = 'read_aloud.state_result';
   static const String readAloudAudio = 'read_aloud.audio';
   static const String readAloudDone = 'read_aloud.done';
   static const String readAloudError = 'read_aloud.error';

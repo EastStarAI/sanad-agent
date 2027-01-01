@@ -67,6 +67,11 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   static const _drainTime = Duration(milliseconds: 200);
   static const _responseTimeout = Duration(seconds: 30);
 
+  /// Over the cloud the next sentence is asked this long before the present
+  /// sound ends, keeping the pause small while at most one sentence is in
+  /// flight.
+  static const _cloudAskLead = Duration(milliseconds: 500);
+
   final ReadAloudClient _client;
   final ReadAloudPlayer _player;
   final ReadAloudAudioSession _session;
@@ -85,9 +90,18 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   bool _playing = false;
   bool _playAgain = false;
   Timer? _sentenceEnd;
+  Timer? _nextAsk;
   Timer? _responseDeadline;
 
   Stream<void> get connectionChanges => _client.connectionChanges;
+
+  /// Identity of the live cloud route to [device] (device, wire target and
+  /// connection epoch), or null when the route is local or not connected.
+  Object? cloudRoute(DeviceConfig device) => _client.cloudRoute(device);
+
+  /// Asks the Agent on [device] whether it can read aloud now; null when it
+  /// does not answer (an older Agent has no such command).
+  Future<bool?> askState(DeviceConfig device) => _client.state(device);
 
   /// [capable] is the Agent's declaration; the button also needs a live route.
   void setDevice(DeviceConfig? device, {required bool capable}) {
@@ -105,6 +119,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
     _sentences = spokenSentencesFromBlocks(blocks);
     if (device == null || _sentences.isEmpty) return;
     if (!_client.open(device, onEvent: _onEvent, onLost: stop)) return _fail('failed');
+    _client.beginReading();
     _answerId = answerId;
     _blockTexts = [for (final block in blocks) spokenTextOfBlock(block).text];
     _begin(0);
@@ -118,7 +133,9 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   /// Starts again at the beginning of the sentence that was paused.
   void resume() {
-    if (state.status == ReadAloudStatus.paused) _begin(_index);
+    if (state.status != ReadAloudStatus.paused) return;
+    _client.beginReading();
+    _begin(_index);
   }
 
   void stop() {
@@ -135,6 +152,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   void _silence() {
     _playGeneration++;
     _sentenceEnd?.cancel();
+    _nextAsk?.cancel();
     _responseDeadline?.cancel();
     _player.stop();
     for (final request in [_current, _next]) {
@@ -165,12 +183,32 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   void _begin(int index) {
     if (index >= _sentences.length) return stop();
+    _nextAsk?.cancel();
     _index = index;
     _current = _next ?? _ask(index);
     _next = null;
     _soundEndsAt = null;
     if (_current!.audio.isEmpty) _emit(ReadAloudStatus.loading);
     unawaited(_play());
+  }
+
+  /// Over the cloud at most one sentence is in flight: the next is asked a
+  /// short lead before the present sound ends, so a silent disconnect wastes
+  /// one sentence at most. The local connection keeps asking one ahead.
+  void _askNextNearEnd(_Request request, DateTime soundEnd) {
+    if (_next != null || _index + 1 >= _sentences.length) return;
+    _nextAsk?.cancel();
+    void ask() {
+      if (!identical(_current, request) || _next != null || _index + 1 >= _sentences.length) return;
+      _next = _ask(_index + 1);
+    }
+
+    final delay = soundEnd.subtract(_cloudAskLead).difference(_now());
+    if (delay <= Duration.zero) {
+      ask();
+    } else {
+      _nextAsk = Timer(delay, ask);
+    }
   }
 
   /// Plays what has arrived of the current sentence and, once it is complete,
@@ -225,7 +263,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
         if (pushedAny) {
           if (_soundEndsAt == null) {
             _emit(ReadAloudStatus.playing);
-            if (_index + 1 < _sentences.length) _next = _ask(_index + 1);
+            if (!_client.isCloudConnected && _index + 1 < _sentences.length) _next = _ask(_index + 1);
           }
           _soundEndsAt = end;
         }
@@ -233,6 +271,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
         if (!request.done) {
           _responseDeadline = Timer(_responseTimeout, () => _fail('failed'));
         } else {
+          if (_client.isCloudConnected) _askNextNearEnd(request, end);
           if (_sentences[_index].pauseAfter) end = end.add(_headingPause);
           if (_index == _sentences.length - 1) end = end.add(_drainTime);
           _sentenceEnd?.cancel();

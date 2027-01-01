@@ -36,7 +36,9 @@ const _threeSentences = 'First one. Second one. Third one.';
 
 /// The Agent side of the wire: reads the captured commands, answers events.
 class _FakeAgent {
-  final cloud = FakeSanadSocketService(hardwareId: 'client')..setConnected(true);
+  final cloud = FakeSanadSocketService(hardwareId: 'client')
+    ..autoReadAloudAvailable = null
+    ..setConnected(true);
   final local = FakeSanadSocketService(hardwareId: 'client', isLocalTransport: true);
   late final coordinator = DeviceConnectionCoordinator(
     cloudSocketService: cloud,
@@ -44,19 +46,40 @@ class _FakeAgent {
     currentDeviceId: 'client',
   );
 
+  /// The device reaches its Agent over the local socket.
+  bool localDevice = false;
+
+  /// The socket the presented device's commands travel on.
+  FakeSanadSocketService get wire => localDevice ? local : cloud;
+
   List<Map<String, dynamic>> _payloads(String command) => [
-    for (final sent in cloud.capturedCommands)
+    for (final sent in wire.capturedCommands)
       if (sent['command'] == command) sent['payload'] as Map<String, dynamic>,
   ];
 
   List<Map<String, dynamic>> get speaks => _payloads('read_aloud.speak');
+  List<Map<String, dynamic>> get cancels => _payloads('read_aloud.cancel');
+  List<Map<String, dynamic>> get stateCommands => [
+    for (final sent in wire.capturedCommands)
+      if (sent['command'] == 'read_aloud.state') sent,
+  ];
+  List<Map<String, dynamic>> get stateAsks => [
+    for (final sent in stateCommands) sent['payload'] as Map<String, dynamic>,
+  ];
   List<Object?> get asked => [for (final speak in speaks) speak['text']];
-  List<Object?> get cancelled => [for (final cancel in _payloads('read_aloud.cancel')) cancel['request_id']];
+  List<Object?> get cancelled => [for (final cancel in cancels) cancel['request_id']];
 
-  void _answer(String event, int request, Map<String, dynamic> fields) => cloud.debugEmitEvent({
+  void _answer(String event, int request, Map<String, dynamic> fields) => wire.debugEmitEvent({
     'event': event,
     'device_id': _deviceId,
     'payload': {'request_id': speaks[request]['request_id'], ...fields},
+  });
+
+  /// Answers one `read_aloud.state` question as the Agent's state result.
+  void stateResult(String requestId, {required bool available, String deviceId = _deviceId}) => wire.debugEmitEvent({
+    'event': 'read_aloud.state_result',
+    'device_id': deviceId,
+    'payload': {'request_id': requestId, 'available': available},
   });
 
   void audio(int request, {int seq = 0, int milliseconds = 1000}) => _answer('read_aloud.audio', request, {
@@ -91,7 +114,6 @@ class _FakePlayer implements ReadAloudPlayer {
 
   @override
   void stop() => silent = true;
-
 }
 
 /// Records session calls; [activate] futures are completed by hand.
@@ -196,9 +218,19 @@ class _FakeDevices extends Cubit<DeviceState> implements DeviceCubit {
   _FakeDevices(DeviceConfig device) : super(DeviceActive(activeAgent: device, agents: [device]));
 
   void presence(bool online) {
-    final device = DeviceConfig(id: _deviceId, name: 'Agent', isOnline: online);
-    emit(DeviceActive(activeAgent: device, agents: [device]));
+    final device = _current.first.copyWith(isOnline: online);
+    emit(DeviceActive(activeAgent: device, agents: [_current.first, ..._current.skip(1)]));
   }
+
+  void setAgents(DeviceConfig active, List<DeviceConfig> agents) {
+    emit(DeviceActive(activeAgent: active, agents: agents));
+  }
+
+  List<DeviceConfig> get _current => switch (state) {
+    DeviceActive(:final agents) => agents,
+    DeviceNoActive(:final agents) => agents,
+    _ => const <DeviceConfig>[],
+  };
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -207,6 +239,20 @@ class _FakeDevices extends Cubit<DeviceState> implements DeviceCubit {
 class _FakeCapabilities extends Cubit<DeviceCapabilitiesState> implements DeviceCapabilitiesCubit {
   _FakeCapabilities(Map<String, dynamic> declared)
     : super(DeviceCapabilitiesState(capabilitiesByAgentId: {_deviceId: Capability.fromJson(declared)}));
+
+  final _refreshes = StreamController<String>.broadcast();
+
+  @override
+  Stream<String> get refreshedDevices => _refreshes.stream;
+
+  /// Emits the new capabilities as a successful refresh of the presented device.
+  void refresh(Map<String, dynamic> declared) {
+    emit(DeviceCapabilitiesState(capabilitiesByAgentId: {_deviceId: Capability.fromJson(declared)}));
+    _refreshes.add(_deviceId);
+  }
+
+  /// A successful refresh that brought the same projection.
+  void refreshEqual() => _refreshes.add(_deviceId);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -229,6 +275,7 @@ void main() {
   ReadAloudAudioSession? session;
   late _FakeVoice voice;
   late _FakeDevices devices;
+  late _FakeCapabilities capabilities;
   ReadAloudPlayer? realPlayer;
 
   /// Created inside the test body, so streams and timers use the test clock.
@@ -254,15 +301,31 @@ void main() {
     String sessionId = 's1',
     Locale locale = const Locale('en'),
     bool canFork = false,
-  }) {
+    bool? localDevice,
+    String deviceId = _deviceId,
+    List<DeviceConfig> extraAgents = const [],
+  }) async {
+    final firstBuild = !created;
     create(tester);
-    final device = DeviceConfig(id: _deviceId, name: 'Agent', isOnline: true);
-    return tester.pumpWidget(
+    if (localDevice != null) agent.localDevice = localDevice;
+    if (agent.localDevice) agent.local.setConnected(true);
+    final device = DeviceConfig(
+      id: _deviceId,
+      name: 'Agent',
+      isOnline: true,
+      hardwareId: agent.localDevice ? 'client' : null,
+    );
+    final agents = [device, ...extraAgents];
+    await tester.pumpWidget(
       MultiBlocProvider(
         providers: [
-          BlocProvider<DeviceCubit>(create: (_) => devices = _FakeDevices(device)),
+          BlocProvider<DeviceCubit>(
+            create: (_) => (devices = _FakeDevices(device))..setAgents(agents.first, agents),
+          ),
           BlocProvider<VoiceStreamCubit>.value(value: voice),
-          BlocProvider<DeviceCapabilitiesCubit>(create: (_) => _FakeCapabilities(declared)),
+          BlocProvider<DeviceCapabilitiesCubit>(
+            create: (_) => capabilities = _FakeCapabilities(declared),
+          ),
         ],
         child: MaterialApp(
           locale: locale,
@@ -270,7 +333,7 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: ReadAloudScope(
-              deviceId: _deviceId,
+              deviceId: deviceId,
               sessionId: sessionId,
               cubit: cubit,
               child: MarkdownRenderScope(
@@ -290,6 +353,7 @@ void main() {
         ),
       ),
     );
+    if (!firstBuild) devices.setAgents(agents.first, agents);
   }
 
   /// Delivers pending events and draws the frame they ask for.
@@ -339,6 +403,9 @@ void main() {
   testWidgets('no button without the read_aloud flag', (tester) async {
     await pump(tester, declared: const {});
     expect(button, findsNothing);
+    // An unanswered read_aloud.state question times out without a word.
+    await tester.pump(const Duration(seconds: 4));
+    expect(button, findsNothing);
   });
 
   for (final language in ['en', 'ar']) {
@@ -370,7 +437,13 @@ void main() {
     );
     expect(spinner.color, accent);
     expect(highlighted(tester), isEmpty, reason: 'loading does not highlight a sentence before it plays');
-    expect(agent.speaks.single, {'request_id': isNotEmpty, 'text': 'Only one.', 'voice': 'male'});
+    expect(agent.speaks.single, {
+      'request_id': isNotEmpty,
+      'reading_id': isNotEmpty,
+      'seq': 1,
+      'text': 'Only one.',
+      'voice': 'male',
+    });
 
     agent.audio(0);
     await settle(tester);
@@ -396,48 +469,51 @@ void main() {
     expect(highlighted(tester), isEmpty);
   });
 
-  testWidgets('sentences sound in order, asked one ahead, and the highlight follows without a rebuild', (
-    tester,
-  ) async {
-    await pump(tester);
-    final parsed = probe.parseCalls;
-    final built = probe.buildCalls;
-    await tap(tester);
-    expect(agent.asked, ['First one.']);
+  testWidgets(
+    'on the local connection sentences sound in order, asked one ahead, and the highlight follows without a rebuild',
+    (
+      tester,
+    ) async {
+      await pump(tester, localDevice: true);
+      final parsed = probe.parseCalls;
+      final built = probe.buildCalls;
+      await tap(tester);
+      expect(agent.asked, ['First one.']);
 
-    agent.sentence(0);
-    await settle(tester);
-    expect(agent.asked, ['First one.', 'Second one.']);
-    expect(highlighted(tester), ['First one.']);
+      agent.sentence(0);
+      await settle(tester);
+      expect(agent.asked, ['First one.', 'Second one.']);
+      expect(highlighted(tester), ['First one.']);
 
-    // The next sentence arrives early: it waits and nothing further is asked.
-    agent.sentence(1);
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(player.played, [1]);
-    expect(agent.asked, hasLength(2));
+      // The next sentence arrives early: it waits and nothing further is asked.
+      agent.sentence(1);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(player.played, [1]);
+      expect(agent.asked, hasLength(2));
 
-    await tester.pump(const Duration(milliseconds: 500));
-    await settle(tester);
-    expect(player.played, [1, 2]);
-    expect(agent.asked, ['First one.', 'Second one.', 'Third one.']);
-    expect(highlighted(tester), ['Second one.']);
+      await tester.pump(const Duration(milliseconds: 500));
+      await settle(tester);
+      expect(player.played, [1, 2]);
+      expect(agent.asked, ['First one.', 'Second one.', 'Third one.']);
+      expect(highlighted(tester), ['Second one.']);
 
-    // The last sentence is late: loading until its sound arrives.
-    await tester.pump(const Duration(seconds: 1));
-    await settle(tester);
-    expect(tooltip(tester), 'Preparing the voice');
-    agent.sentence(2);
-    await settle(tester);
-    expect(highlighted(tester), ['Third one.']);
-    expect((probe.parseCalls, probe.buildCalls), (parsed, built));
+      // The last sentence is late: loading until its sound arrives.
+      await tester.pump(const Duration(seconds: 1));
+      await settle(tester);
+      expect(tooltip(tester), 'Preparing the voice');
+      agent.sentence(2);
+      await settle(tester);
+      expect(highlighted(tester), ['Third one.']);
+      expect((probe.parseCalls, probe.buildCalls), (parsed, built));
 
-    await tester.pump(const Duration(milliseconds: 1200));
-    await settle(tester);
-    expect(tooltip(tester), 'Read aloud');
-  });
+      await tester.pump(const Duration(milliseconds: 1200));
+      await settle(tester);
+      expect(tooltip(tester), 'Read aloud');
+    },
+  );
 
   testWidgets('pause cancels what was not played and resume repeats the sentence', (tester) async {
-    await pump(tester);
+    await pump(tester, localDevice: true);
     await tap(tester);
     agent.sentence(0);
     await tester.pump(const Duration(seconds: 1));
@@ -549,10 +625,10 @@ void main() {
     await pump(tester, sessionId: 's2');
     await settle(tester);
     expect((tooltip(tester), player.silent), ('Read aloud', true));
-    expect(agent.cancelled, hasLength(2));
+    expect(agent.cancelled, hasLength(1));
 
     await tap(tester);
-    agent.audio(2);
+    agent.audio(1);
     await settle(tester);
     agent.cloud.setConnected(false);
     await settle(tester);
@@ -563,7 +639,7 @@ void main() {
     await settle(tester);
     await settle(tester);
     await tap(tester);
-    agent.audio(4);
+    agent.audio(2);
     await settle(tester);
     expect(player.silent, isFalse);
     await tester.pumpWidget(const SizedBox());
@@ -920,5 +996,273 @@ void main() {
     await pump(tester, answers: const []);
     await pump(tester);
     expect(highlighted(tester), ['First one.']);
+  });
+
+  testWidgets('the cloud button follows the Agent read_aloud.state answer', (tester) async {
+    // The Gateway's capability projection drops read_aloud, so the cloud
+    // Client asks the Agent over the generic device command.
+    await pump(tester, declared: const {});
+    await settle(tester);
+    expect(button, findsNothing);
+    expect(agent.stateCommands.single['device_id'], _deviceId);
+
+    agent.stateResult(agent.stateAsks.single['request_id'] as String, available: false);
+    await settle(tester);
+    await settle(tester);
+    expect(button, findsNothing);
+
+    capabilities.refresh(const {'supports_model_change': true});
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(2));
+    agent.stateResult(agent.stateAsks.last['request_id'] as String, available: true);
+    await settle(tester);
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+  });
+
+  testWidgets('an old Agent without read_aloud.state shows no button and no error', (tester) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    await pump(tester, declared: const {});
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(1));
+
+    await tester.pump(const Duration(seconds: 4));
+    await settle(tester);
+    expect(button, findsNothing);
+    expect(shown, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('read_aloud.state is asked again on capability refresh, reconnect and device change', (
+    tester,
+  ) async {
+    await pump(tester, declared: const {});
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(1));
+    agent.stateResult(agent.stateAsks.single['request_id'] as String, available: false);
+    await settle(tester);
+
+    capabilities.refresh(const {'supports_model_change': true});
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(2));
+
+    agent.cloud.setConnected(false);
+    await settle(tester);
+    agent.cloud.setConnected(true);
+    await settle(tester);
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(3));
+
+    await pump(
+      tester,
+      declared: const {},
+      deviceId: 'agent-2',
+      extraAgents: [DeviceConfig(id: 'agent-2', name: 'Agent 2', isOnline: true)],
+    );
+    await settle(tester);
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(4));
+    expect(agent.stateCommands.last['device_id'], 'agent-2');
+
+    // The unanswered questions of the old Agent time out silently.
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('a refresh with the same capability values asks read_aloud.state again', (tester) async {
+    await pump(tester, declared: const {});
+    await settle(tester);
+    agent.stateResult(agent.stateAsks.single['request_id'] as String, available: false);
+    await settle(tester);
+    expect(button, findsNothing);
+
+    capabilities.refreshEqual();
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(2));
+    agent.stateResult(agent.stateAsks.last['request_id'] as String, available: true);
+    await settle(tester);
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+  });
+
+  testWidgets('an unanswered refresh retires the previous hosted answer', (tester) async {
+    await pump(tester, declared: const {});
+    await settle(tester);
+    agent.stateResult(agent.stateAsks.single['request_id'] as String, available: true);
+    await settle(tester);
+    await settle(tester);
+    expect(button, findsOneWidget);
+
+    capabilities.refreshEqual();
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(2));
+    await tester.pump(ReadAloudClient.stateTimeout);
+    await settle(tester);
+    expect(button, findsNothing);
+  });
+
+  testWidgets('a reconnect retires the hosted answer until the Agent answers again', (tester) async {
+    final shown = <String>[];
+    ToastUtils.debugOnShowError = shown.add;
+    await pump(tester, declared: const {});
+    await settle(tester);
+    final firstAsk = agent.stateAsks.single['request_id'] as String;
+    agent.stateResult(firstAsk, available: true);
+    await settle(tester);
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+
+    agent.cloud.setConnected(false);
+    await settle(tester);
+    await settle(tester);
+    expect(button, findsNothing, reason: 'the answer goes with the connection');
+
+    // The same Agent reconnects after a rollback to an older Agent: no answer
+    // returns before a fresh one, and a late answer of the old connection is
+    // ignored.
+    agent.cloud.setConnected(true);
+    await settle(tester);
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(2));
+    agent.stateResult(firstAsk, available: true);
+    await settle(tester);
+    await settle(tester);
+    expect(button, findsNothing);
+
+    await tester.pump(const Duration(seconds: 4));
+    await settle(tester);
+    expect(button, findsNothing, reason: 'the old Agent times out without a word');
+    expect(shown, isEmpty);
+  });
+
+  testWidgets('an unrelated socket change asks no read_aloud.state again', (tester) async {
+    await pump(tester, declared: const {});
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(1));
+
+    agent.local.setConnected(true);
+    await settle(tester);
+    agent.local.setConnected(false);
+    await settle(tester);
+    expect(agent.stateAsks, hasLength(1), reason: 'the presented route did not change');
+
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('the local route uses only the declared capability', (tester) async {
+    await pump(tester, declared: const {});
+    await settle(tester);
+    agent.stateResult(agent.stateAsks.single['request_id'] as String, available: true);
+    await settle(tester);
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+
+    await pump(tester, declared: const {}, localDevice: true);
+    await settle(tester);
+    await settle(tester);
+    expect(button, findsNothing);
+  });
+
+  testWidgets('the answer of another device never shows', (tester) async {
+    await pump(tester, declared: const {});
+    await settle(tester);
+    final firstAsk = agent.stateAsks.single['request_id'] as String;
+
+    await pump(
+      tester,
+      declared: const {},
+      deviceId: 'agent-2',
+      extraAgents: [DeviceConfig(id: 'agent-2', name: 'Agent 2', isOnline: true)],
+    );
+    await settle(tester);
+    await settle(tester);
+    final secondAsk = agent.stateAsks.last['request_id'] as String;
+    expect(secondAsk, isNot(firstAsk));
+
+    agent.stateResult(firstAsk, available: true, deviceId: _deviceId);
+    await settle(tester);
+    await settle(tester);
+    expect(button, findsNothing, reason: 'the first device answer cannot show on the second');
+
+    agent.stateResult(secondAsk, available: true, deviceId: 'agent-2');
+    await settle(tester);
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+  });
+
+  testWidgets('over the cloud one sentence is in flight and the next is asked shortly before its end', (
+    tester,
+  ) async {
+    await pump(tester);
+    await tap(tester);
+    expect(agent.asked, ['First one.']);
+
+    agent.sentence(0);
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(agent.asked, ['First one.'], reason: 'nothing is asked while the sentence sounds');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(agent.asked, ['First one.', 'Second one.'], reason: 'asked a short lead before its end');
+
+    agent.sentence(1);
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(agent.asked, hasLength(2));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(highlighted(tester), ['Second one.']);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(agent.asked, ['First one.', 'Second one.', 'Third one.']);
+
+    agent.sentence(2);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 2));
+    await settle(tester);
+    expect(tooltip(tester), 'Read aloud');
+  });
+
+  testWidgets('a disconnect in a cloud sentence wastes at most the next sentence', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.sentence(0);
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(agent.asked, ['First one.', 'Second one.']);
+
+    agent.cloud.setConnected(false);
+    await settle(tester);
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 5));
+    expect(agent.asked, ['First one.', 'Second one.']);
+    expect(player.silent, isTrue);
+  });
+
+  testWidgets('every reading carries one id with increasing numbers on speak and cancel', (tester) async {
+    await pump(tester, answers: ['Only one.']);
+    await tap(tester);
+    final first = agent.speaks.single;
+    expect(first['reading_id'], isNotEmpty);
+    expect(first['seq'], 1);
+
+    await tap(tester);
+    expect(agent.cancels.single, {
+      'request_id': first['request_id'],
+      'reading_id': first['reading_id'],
+      'seq': 2,
+    });
+
+    await tap(tester);
+    final second = agent.speaks[1];
+    expect(second['reading_id'], isNot(first['reading_id']));
+    expect(second['seq'], 1);
+    agent.sentence(1);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('the local connection asks no read_aloud.state', (tester) async {
+    await pump(tester, declared: const {}, localDevice: true);
+    await settle(tester);
+    expect(agent.stateAsks, isEmpty);
+    expect(button, findsNothing);
   });
 }
