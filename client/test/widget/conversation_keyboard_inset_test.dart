@@ -382,10 +382,12 @@ void main() {
     final inputHeight = tester.getSize(find.byKey(const Key('chat_input'))).height;
 
     // At an intermediate IME frame Flutter still reports part of the inset.
+    // The card already sits at its 28 pt rest distance from the screen
+    // bottom, so only 18 pt of it remains above the keyboard's top edge.
     tester.view.padding = const FakeViewPadding(bottom: 24);
     tester.view.viewInsets = const FakeViewPadding(bottom: 10);
     await _pumpFrames(tester, 8);
-    expect(844 - 10 - tester.getRect(surface).bottom, closeTo(32, 0.01));
+    expect(844 - 10 - tester.getRect(surface).bottom, closeTo(18, 0.01));
 
     // Keyboard opens: the home-indicator area drops out, the body shrinks, and
     // the frame leaves the same 8 pt above the keyboard.
@@ -427,6 +429,57 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('closing the keyboard settles the composer in one motion at dpr 3', (tester) async {
+    _configureTestView(tester);
+    const dpr = 3.0;
+    const logicalWidth = 390.0;
+    const logicalHeight = 844.0;
+    const safeArea = 34.0;
+    tester.view.devicePixelRatio = dpr;
+    tester.view.physicalSize = const Size(logicalWidth * dpr, logicalHeight * dpr);
+    tester.view.viewPadding = const FakeViewPadding(bottom: safeArea * dpr);
+    tester.view.padding = const FakeViewPadding(bottom: safeArea * dpr);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    final messages = _conversation(3);
+    await _pumpTimeline(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: messages,
+      width: logicalWidth,
+      height: logicalHeight,
+    );
+    await _pumpFrames(tester, 3);
+    final surface = find.byKey(const Key('composer_surface'));
+
+    final distances = <double>[];
+    for (final inset in [336.0, 300, 250, 100, 60, 34, 28, 20, 12, 5, 1, 0]) {
+      // iOS keeps viewPadding at the home-indicator inset while padding is
+      // what the keyboard has not yet covered: max(0, safeArea - inset).
+      tester.view.viewInsets = FakeViewPadding(bottom: inset * dpr);
+      tester.view.padding = FakeViewPadding(bottom: (safeArea - inset > 0 ? safeArea - inset : 0) * dpr);
+      await _pumpFrames(tester, 8);
+      expect(tester.takeException(), isNull);
+      final distance = logicalHeight - tester.getRect(surface).bottom;
+      distances.add(distance);
+      expect(
+        distance,
+        closeTo(inset > 20 ? inset + 8 : 28, 0.01),
+        reason: 'at inset $inset the composer is ${inset > 20 ? '8 pt above the keyboard' : 'at its 28 pt rest place'}',
+      );
+    }
+    for (var index = 1; index < distances.length; index += 1) {
+      expect(distances[index], lessThanOrEqualTo(distances[index - 1] + 0.01), reason: 'composer rises while closing');
+      expect(distances[index], greaterThanOrEqualTo(28 - 0.01), reason: 'composer overshoots its rest place');
+    }
+    expect(distances.last, closeTo(28, 0.01));
+    expect(distances[distances.length - 2] - distances.last, lessThanOrEqualTo(1.01), reason: 'no jump at inset 0');
   });
 }
 

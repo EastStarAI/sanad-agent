@@ -52,6 +52,17 @@ class ComposerSurface extends StatelessWidget {
   static double bottomGapFor(double bottomInset) =>
       bottomInset == 34 ? bottomInset - _gestureInsetReclaim : math.max(edgeGap, bottomInset);
 
+  /// The gap above the body's bottom edge while the keyboard inset is
+  /// [keyboardInset] logical px and the view's unconsumed bottom safe area is
+  /// [bottomSafeArea] logical px. One continuous rule for every inset: the
+  /// card stays `max(keyboardInset + edgeGap, rest)` from the screen bottom,
+  /// where [rest] is [bottomGapFor] of the safe area, so closing the keyboard
+  /// settles the card onto its rest place with no branch and no jump.
+  static double bottomGapForKeyboard({required double keyboardInset, required double bottomSafeArea}) {
+    final distance = math.max(keyboardInset + edgeGap, bottomGapFor(bottomSafeArea));
+    return distance - keyboardInset;
+  }
+
   /// The card follows the display's own corner radius below the frame inset,
   /// so the corners stay concentric instead of cutting across the display curve.
   ///
