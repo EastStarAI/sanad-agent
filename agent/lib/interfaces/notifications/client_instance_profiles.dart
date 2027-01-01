@@ -1,5 +1,6 @@
 /// Plan 174 — the Client-side facts the Agent needs to render and target one
-/// notification: the interface locale and whether the instance can notify.
+/// notification: the interface locale, whether the instance can notify, its
+/// notification choices, and its platform family.
 ///
 /// Both routes register here. A local Client sends them in its authenticated
 /// `client.hello`; a cloud Client's connection carries no locale today, so an
@@ -12,6 +13,49 @@ import 'notification_copy.dart';
 import 'notification_kind.dart';
 import 'notification_preferences.dart';
 
+/// The device platform the Agent learned for one Client instance.
+///
+/// Two facts decide it: the interface platform family a Client announces in
+/// its hello or authenticated origin, and the coarse client kind. A desktop
+/// receives no system push, so an account-wide step cannot ring it a second
+/// time; a phone or the web can, so their escalation names the other devices.
+enum ClientDevicePlatform {
+  desktop,
+  phone,
+  web,
+  unknown;
+
+  /// Whether this device can receive a system push while its app is closed.
+  bool get usesSystemPush => this == phone || this == web;
+
+  /// Resolves the platform from any known fact; null when none is recognized.
+  static ClientDevicePlatform? tryResolve({
+    Object? clientKind,
+    Object? platformFamily,
+  }) {
+    switch (_token(platformFamily)) {
+      case 'web':
+        return web;
+      case 'macos' || 'windows' || 'linux':
+        return desktop;
+      case 'ios' || 'android':
+        return phone;
+    }
+    switch (_token(clientKind)) {
+      case 'web':
+        return web;
+      case 'desktop':
+        return desktop;
+      case 'mobile':
+        return phone;
+    }
+    return null;
+  }
+
+  static String _token(Object? value) =>
+      value?.toString().trim().toLowerCase() ?? '';
+}
+
 /// One registered Client instance.
 final class ClientInstanceProfile {
   const ClientInstanceProfile({
@@ -20,6 +64,7 @@ final class ClientInstanceProfile {
     required this.canNotify,
     this.notificationPolicy = false,
     this.preferences = ClientNotificationPreferences.productDefault,
+    this.platform = ClientDevicePlatform.unknown,
   });
 
   final String clientInstanceId;
@@ -44,6 +89,9 @@ final class ClientInstanceProfile {
   /// A device that declared nothing holds the product default, which is the
   /// same answer as a device the Agent has never met.
   final ClientNotificationPreferences preferences;
+
+  /// The device platform learned from its hello or authenticated origin.
+  final ClientDevicePlatform platform;
 }
 
 /// Bounded, in-memory registry of per-instance display facts.
@@ -55,9 +103,10 @@ final class ClientInstanceProfile {
 ///
 /// Registration is scoped to the connection that announced it, because instance
 /// identity outlives one socket: a Client that reconnects, or two Clients that
-/// report the same instance id, hold the same registration. Forgetting one
-/// connection therefore drops only that connection's claim and keeps the facts
-/// for as long as another connection still holds the instance.
+/// report the same instance id, share one remembered entry. Releasing a
+/// connection's claim keeps the facts: a device that disconnected must still be
+/// nameable by the 90-second step, and a later hello replaces the facts. Only
+/// the bounded capacity evicts an entry.
 class ClientInstanceProfiles {
   ClientInstanceProfiles({this.capacity = defaultCapacity}) {
     if (capacity <= 0) {
@@ -94,9 +143,17 @@ class ClientInstanceProfiles {
     if (instanceId is! String || instanceId.trim().isEmpty) return null;
     final metadata = hello['metadata'];
     final nestedLocale = metadata is Map ? metadata['locale'] : null;
+    final nestedClientKind = metadata is Map ? metadata['client_kind'] : null;
+    final nestedPlatform = metadata is Map ? metadata['platform_family'] : null;
     return register(
       clientInstanceId: instanceId,
       locale: hello['locale'] ?? nestedLocale,
+      clientKind: hello['client_kind'] ?? nestedClientKind,
+      platformFamily:
+          hello['platform_family'] ??
+          nestedPlatform ??
+          hello['platform'] ??
+          (metadata is Map ? metadata['platform'] : null),
       canNotify:
           hello['notification_capable'] ??
           (metadata is Map ? metadata['notification_capable'] : null),
@@ -129,6 +186,8 @@ class ClientInstanceProfiles {
     Object? canNotify,
     Object? notifications,
     Object? capabilities,
+    Object? clientKind,
+    Object? platformFamily,
     Object? connectionKey,
   }) {
     final normalizedId = _normalize(clientInstanceId);
@@ -137,6 +196,10 @@ class ClientInstanceProfiles {
     final parsedLocale = NotificationLocale.tryParse(locale);
     final parsedCapability = _parseBool(canNotify);
     final parsedPolicy = _declaresNotificationPolicy(capabilities);
+    final parsedPlatform = ClientDevicePlatform.tryResolve(
+      clientKind: clientKind,
+      platformFamily: platformFamily,
+    );
     final profile = ClientInstanceProfile(
       clientInstanceId: normalizedId,
       locale: parsedLocale ?? previous?.locale ?? NotificationLocale.fallback,
@@ -146,6 +209,8 @@ class ClientInstanceProfiles {
       preferences: ClientNotificationPreferences.tryParse(notifications) ??
           previous?.preferences ??
           ClientNotificationPreferences.productDefault,
+      platform:
+          parsedPlatform ?? previous?.platform ?? ClientDevicePlatform.unknown,
     );
     _profiles.remove(normalizedId);
     _profiles[normalizedId] = profile;
@@ -194,6 +259,49 @@ class ClientInstanceProfiles {
       if (entry.value.notificationPolicy) entry.key,
   ]..sort();
 
+  /// Every registered instance, whether or not it declared the policy reports.
+  ///
+  /// The registry is in memory only: an instance is known after it announced
+  /// itself or sent a policy report and stays remembered after its last
+  /// connection closes, until the bounded capacity evicts it. A named step can
+  /// address only these instances.
+  List<String> get registeredInstanceIds => _profiles.keys.toList()
+    ..sort();
+
+  /// The device platform remembered for [clientInstanceId]; unknown when the
+  /// instance was never seen or announced no recognizable platform.
+  ClientDevicePlatform platformFor(String? clientInstanceId) =>
+      profileFor(clientInstanceId)?.platform ?? ClientDevicePlatform.unknown;
+
+  /// Replaces the remembered platform of a known instance with newer origin
+  /// facts. Returns false for an unknown instance or an unrecognized fact, so
+  /// an origin fact never invents a device the Agent has not met.
+  bool rememberPlatform(
+    String? clientInstanceId, {
+    Object? clientKind,
+    Object? platformFamily,
+  }) {
+    final parsed = ClientDevicePlatform.tryResolve(
+      clientKind: clientKind,
+      platformFamily: platformFamily,
+    );
+    if (parsed == null) return false;
+    final id = _normalize(clientInstanceId);
+    if (id == null) return false;
+    final previous = _profiles[id];
+    if (previous == null) return false;
+    _profiles.remove(id);
+    _profiles[id] = ClientInstanceProfile(
+      clientInstanceId: id,
+      locale: previous.locale,
+      canNotify: previous.canNotify,
+      notificationPolicy: previous.notificationPolicy,
+      preferences: previous.preferences,
+      platform: parsed,
+    );
+    return true;
+  }
+
   /// Records that [clientInstanceId] sent a policy report or capability, so
   /// the Agent knows it speaks the report path even when the registration
   /// envelope did not carry a capabilities list.
@@ -210,6 +318,7 @@ class ClientInstanceProfiles {
       notificationPolicy: true,
       preferences:
           previous?.preferences ?? ClientNotificationPreferences.productDefault,
+      platform: previous?.platform ?? ClientDevicePlatform.unknown,
     );
     while (_profiles.length > capacity) {
       final evicted = _profiles.keys.first;
@@ -279,25 +388,19 @@ class ClientInstanceProfiles {
     return profile.preferences.urgencyFor(kind, fromAgent);
   }
 
-  /// Forgets [clientInstanceId] for one connection, or for every connection.
+  /// Releases the connection claim held for [clientInstanceId].
   ///
   /// When [connectionKey] is supplied, only that connection's claim is
-  /// released: the registration survives while another live connection still
-  /// holds the same instance id, because a reconnect or a second window with
-  /// the same identity is the same Client and its locale and capability are
-  /// still true. Without a key the call cannot prove the instance is gone, so
-  /// it erases nothing while a connection still holds it; [clear] is the
-  /// explicit "forget everything" path.
+  /// released. The remembered facts survive a disconnect on purpose: the
+  /// 90-second step must still be able to name a device whose app is closed.
+  /// A later hello replaces them, and only the bounded capacity evicts an entry.
   void forget(String? clientInstanceId, {Object? connectionKey}) {
     final normalizedId = _normalize(clientInstanceId);
     if (normalizedId == null) return;
     final holders = _connections[normalizedId];
-    if (holders != null && connectionKey != null) {
-      holders.remove(connectionKey);
-    }
-    if (holders != null && holders.isNotEmpty) return;
-    _connections.remove(normalizedId);
-    _profiles.remove(normalizedId);
+    if (holders == null) return;
+    if (connectionKey != null) holders.remove(connectionKey);
+    if (holders.isEmpty) _connections.remove(normalizedId);
   }
 
   static String? _normalize(String? value) {

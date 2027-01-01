@@ -805,6 +805,11 @@ void setupDI() {
           getIt<ToolBackgroundRegistry>().hasRunningTasksFor(sessionId),
       hasPendingBackgroundDelivery:
           getIt<BackgroundResultDeliveryService>().hasPendingDelivery,
+      // Card 871: a completed turn stays silent while any question,
+      // permission, or secret request of the conversation is still open; the
+      // open ask's own notification is enough. Failed turns still notify.
+      hasOpenUserRequest: (sessionId) =>
+          getIt<SessionManager>().hasOpenRequest(sessionId),
       sessionOrigin: (sessionId) => getIt.isRegistered<PlatformRuntimeBridge>()
           ? getIt<PlatformRuntimeBridge>().sessionOrigin(sessionId)
           : null,

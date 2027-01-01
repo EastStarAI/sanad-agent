@@ -24,14 +24,17 @@ import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_payload.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_presence.dart';
+import 'package:sanad_agent/interfaces/notifications/work_notification_producer.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:test/test.dart';
 
 const _desktopInstance = '11111111-1111-4111-8111-111111111111';
+const _phoneInstance = '22222222-2222-4222-8222-222222222222';
 
 final class _RecordingTimer implements NotificationTimer {
   _RecordingTimer(this.delay, this.onFire);
@@ -79,6 +82,14 @@ void main() {
   late GatewayManager gateway;
   late _Timers timers;
   late List<NotificationInstructionMessage> instructions;
+  late WorkNotificationProducer producer;
+  const origin = OriginContext(
+    platformFamily: PlatformFamily.sanadClient,
+    transport: PlatformTransport.local,
+    platformId: 'local-daemon',
+    sessionId: sessionId,
+    clientInstanceId: _desktopInstance,
+  );
 
   setUp(() async {
     state = AgentStateDatabase.inMemory();
@@ -100,7 +111,8 @@ void main() {
     timers = _Timers();
     instructions = [];
     final profiles = ClientInstanceProfiles()
-      ..register(clientInstanceId: _desktopInstance);
+      ..register(clientInstanceId: _desktopInstance)
+      ..register(clientInstanceId: _phoneInstance);
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: _Presence(),
@@ -122,6 +134,14 @@ void main() {
     );
     GetIt.instance.registerSingleton<PlatformRuntimeBridge>(bridge);
     gateway = GatewayManager()..attachOrchestrator();
+    producer = WorkNotificationProducer(
+      dispatcher: dispatcher,
+      hasQueuedEvents: (_) => false,
+      isSessionBusy: (_) => false,
+      hasRunningBackgroundTasks: (_) => false,
+      hasPendingBackgroundDelivery: (_) => false,
+      hasOpenUserRequest: sessions.hasOpenRequest,
+    );
   });
 
   tearDown(() async {
@@ -400,6 +420,173 @@ void main() {
       expect(sessions.isRequestOpen(sessionId, requestId), isFalse);
       await publishSnapshot(SessionExecutionState.idle, revision: 3);
       expect(withdrawals(), hasLength(1));
+    },
+  );
+
+  test(
+    'a moved question withholds the completed alert until its answer',
+    () async {
+      bridge.registerSessionOrigin(sessionId, origin);
+      bridge.registerSessionHandlers(sessionId, responseEmitter: (_) async {});
+      final task = registry.register(
+        sessionId: sessionId,
+        toolCall: ToolCall(
+          id: 'call-871',
+          name: 'system_ask_user',
+          arguments: const {
+            'questions': [
+              {'question': 'Which branch?'},
+            ],
+          },
+        ),
+        runId: 'run-871',
+        generation: 1,
+      );
+      final answer = InteractiveUserInput(
+        bridge: bridge,
+        checkpointStore: () => checkpoints,
+        backgroundTasks: registry,
+      ).request(
+        toolName: 'system_ask_user',
+        checkpointPrefix: 'question',
+        context: ToolContext(
+          sessionId: sessionId,
+          toolCallId: 'call-871',
+          runId: 'run-871',
+          generation: 1,
+          cancellationScope: task.cancellationScope,
+        ),
+        args: const {
+          'questions': [
+            {'question': 'Which branch?'},
+          ],
+        },
+        fields: const {
+          'questions': [
+            {'question': 'Which branch?'},
+          ],
+        },
+      );
+      await Future<void>.delayed(Duration.zero);
+      final requestId = bridge.pendingPermissionRequestIdsForSession(
+        sessionId,
+      ).single;
+      registry.move(
+        task,
+        future: answer.then(
+          (decision) => ToolExecutionResult.text(
+            jsonEncode(decision['answer'] ?? ''),
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(dispatches(), hasLength(1));
+
+      // The turn that moved the question to the background ends with a reply:
+      // the open ask's own notification is the only alert.
+      producer.onTurnEnded(
+        sessionId: sessionId,
+        requestId: 'turn-871-first',
+        outcome: WorkNotificationOutcome.completed,
+        origin: origin,
+      );
+      expect(dispatches(), hasLength(1));
+
+      final outcome = await bridge.handlePermissionResponse(
+        CanonicalEvent(
+          type: CanonicalEventTypes.toolPermissionResponse,
+          sessionId: sessionId,
+          payload: {
+            'session_id': sessionId,
+            'request_id': requestId,
+            'answer': 'main',
+          },
+        ),
+      );
+      expect(outcome.isSuccess, isTrue, reason: outcome.errorMessage);
+      await answer;
+      await Future<void>.delayed(Duration.zero);
+      expect(withdrawals(), hasLength(1));
+
+      // After the answer the turn that follows notifies as usual.
+      producer.onTurnEnded(
+        sessionId: sessionId,
+        requestId: 'turn-871-next',
+        outcome: WorkNotificationOutcome.completed,
+        origin: origin,
+      );
+      expect(dispatches(), hasLength(2));
+      expect(
+        notificationOf(dispatches().last)['kind'],
+        NotificationKind.completed.value,
+      );
+    },
+  );
+
+  test(
+    'a failed turn notifies while its question is open',
+    () async {
+      bridge.registerSessionOrigin(sessionId, origin);
+      bridge.registerSessionHandlers(sessionId, responseEmitter: (_) async {});
+      final task = registry.register(
+        sessionId: sessionId,
+        toolCall: ToolCall(
+          id: 'call-871-failed',
+          name: 'system_ask_user',
+          arguments: const {
+            'questions': [
+              {'question': 'Which file?'},
+            ],
+          },
+        ),
+        runId: 'run-871-failed',
+        generation: 1,
+      );
+      final question = InteractiveUserInput(
+        bridge: bridge,
+        checkpointStore: () => checkpoints,
+        backgroundTasks: registry,
+      ).request(
+        toolName: 'system_ask_user',
+        checkpointPrefix: 'question',
+        context: ToolContext(
+          sessionId: sessionId,
+          toolCallId: 'call-871-failed',
+          runId: 'run-871-failed',
+          generation: 1,
+          cancellationScope: task.cancellationScope,
+        ),
+        args: const {
+          'questions': [
+            {'question': 'Which file?'},
+          ],
+        },
+        fields: const {
+          'questions': [
+            {'question': 'Which file?'},
+          ],
+        },
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(dispatches(), hasLength(1));
+
+      producer.onTurnEnded(
+        sessionId: sessionId,
+        requestId: 'turn-871-failed',
+        outcome: WorkNotificationOutcome.failed,
+        origin: origin,
+      );
+      expect(dispatches(), hasLength(2));
+      expect(
+        notificationOf(dispatches().last)['kind'],
+        NotificationKind.failed.value,
+      );
+
+      await bridge.cancelPendingPermissionRequests(sessionId: sessionId);
+      await question.then<Object?>(
+        (value) => value,
+        onError: (Object error) => error,
+      );
     },
   );
 }

@@ -17,7 +17,14 @@ Sanad asks: **is the user present and seeing it right now?**
 
 - **Yes:** no notification on any device.
 - **No:** notify the *first device* at once. If the user has not reacted after 90 seconds,
-  notify all other devices.
+  the other devices follow. When the first device is a desktop, that step is account-wide
+  (a desktop gets no system push and drops an item it already showed, so it does not
+  ring twice); when it is a phone or the web, each other known device is notified
+  individually and the first device is never repeated. For a named 90-second alert,
+  the Agent applies the device's mute and urgency choices only while it is connected.
+  A disconnected device gets the alert at the Agent's urgency, using its remembered
+  locale; it applies its own choices where the platform allows. A kind that requires
+  explicit opt-in still needs a known opt-in.
 
 Replies, questions, and permission requests follow this one path. They differ only in what
 ends it (section 4).
@@ -95,6 +102,7 @@ disconnects, the user counts as having left.
 | Sent from the phone, sitting at the desktop without using Sanad there | the phone first; the desktop after 90 s |
 | Last used device is closed or disconnected | all devices at once |
 | Question seen, not answered, user leaves | first device then; others 90 s later |
+| Turn completes while a question, permission, or secret request of the same conversation is still open (also one moved to the background) | no finished-work notification; the open request's own notification is enough. After the answer, the next turn notifies as usual; a failed turn still notifies |
 
 ## 7. Decisions and reasons
 
@@ -111,6 +119,7 @@ disconnects, the user counts as having left.
 | The others follow after 90 s | They are a fallback for a user who left, not a second alarm | All devices at once |
 | First sentence as the body | A fixed "reply ready" says nothing; the first sentence tells whether to come back now. The owner accepts that it shows on the lock screen | Fixed text |
 | Wait up to 3 s for the title | A quick reply went out 0.75 s before its title existed and showed the user's own message as title | Send at once with the provisional title |
+| No finished-work alert while an open question, permission, or secret request waits | The open request already says the work waits on the user; a second alert for the same blocked conversation arrives with it and adds nothing. A failed turn still alerts so a broken run is never hidden | A finished-work alert beside the open request |
 
 ## 8. Known limits
 
@@ -123,6 +132,11 @@ disconnects, the user counts as having left.
 - Sitting down at another device without using Sanad there is invisible to Sanad.
 - An Agent restart between the first alert and the 90-second step loses that pending step;
   the other devices are not reminded until a new item is raised.
+- Device facts (locale, preferences, platform family) live in the Agent's memory and
+  survive a disconnect, so a later 90-second step can still name a closed phone; an
+  Agent restart or the bounded registry capacity forgets them. After a restart with a
+  phone first and another phone never seen, that other phone is not reached by the
+  90-second step.
 
 ## 9. Constants
 
