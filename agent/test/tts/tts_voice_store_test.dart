@@ -450,6 +450,25 @@ void main() {
       );
     });
 
+    test('installs an archive that wraps its members in eghelper/', () async {
+      server.bytes = await buildArchive(
+        {
+          'eghelper/eghelper': _helperScript,
+          'eghelper/_internal/data.txt': 'wrapped',
+        },
+        executables: {'eghelper/eghelper': _helperScript},
+      );
+      final package = packageFor(server.bytes);
+      final store = storeWith();
+
+      await store.install(package);
+
+      final dir = store.installDir(package);
+      expect(store.isInstalled(package), isTrue);
+      expect(File('$dir/_internal/data.txt').readAsStringSync(), 'wrapped');
+      expect(Directory('$dir/eghelper').existsSync(), isFalse);
+    });
+
     test('a non-https address outside loopback is refused', () async {
       server.bytes = await goodArchive();
       final package = packageFor(

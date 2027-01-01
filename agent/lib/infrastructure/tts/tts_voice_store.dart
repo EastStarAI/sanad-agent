@@ -231,10 +231,10 @@ class TtsVoiceStore {
     await stageRoot.create(recursive: true);
     try {
       final staging = await stageRoot.createTemp('unpack-');
-      await _extract(package, partial, staging);
+      final unpacked = await _extract(package, partial, staging);
       _checkCancelled(isCancelled);
       onPhase?.call(TtsVoiceInstallPhase.activating);
-      await _activate(staging, target, rollback, isCancelled);
+      await _activate(unpacked, target, rollback, isCancelled);
     } finally {
       await stageRoot.delete(recursive: true);
     }
@@ -299,7 +299,12 @@ class TtsVoiceStore {
   }
 
   /// Unpacks [archive] into the private [into] folder and verifies the result.
-  Future<void> _extract(
+  ///
+  /// Returns the folder that holds the package: the release archive wraps its
+  /// members in one `eghelper/` folder (the build writes `tar -czf ... -C dist
+  /// eghelper`), so the unpacked package root is that folder when the
+  /// executables live there and not directly in [into].
+  Future<Directory> _extract(
     TtsVoicePackage package,
     File archive,
     Directory into,
@@ -326,7 +331,15 @@ class TtsVoiceStore {
         'could not extract the voice package archive',
       );
     }
-    await _verifyExtracted(package, into);
+    final nested = Directory(p.join(into.path, TtsVoicePackage.id));
+    final first = package.executables.first;
+    final root =
+        !File(p.join(into.path, first)).existsSync() &&
+            File(p.join(nested.path, first)).existsSync()
+        ? nested
+        : into;
+    await _verifyExtracted(package, root);
+    return root;
   }
 
   /// Checks the unpacked tree: only files and folders, no link leaving the
