@@ -4,6 +4,7 @@ import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/devices/domain/device_client_registry.dart';
 import 'package:sanad_client/features/devices/domain/device_repository.dart';
 import 'package:sanad_client/core/interfaces/socket_service.dart';
@@ -256,6 +257,9 @@ class DeviceCubit extends Cubit<DeviceState> {
     }
     if (getIt.isRegistered<ProviderPageClient>()) {
       getIt<ProviderPageClient>().retainDevices(liveIds);
+    }
+    if (getIt.isRegistered<ProviderSetupClient>()) {
+      getIt<ProviderSetupClient>().retainPickerDevices(liveIds, reset: logout);
     }
   }
 

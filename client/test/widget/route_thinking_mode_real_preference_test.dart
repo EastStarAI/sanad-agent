@@ -61,7 +61,10 @@ const maxDefaultDescriptor = ThinkingControlDescriptorDto(
   ],
 );
 
-class _StubProviderSetupClient extends Fake implements ProviderSetupClient {
+class _StubProviderSetupClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(
     instances: [],
     recent: [],

@@ -8,7 +8,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/turn_replay_confirmation_dialog.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
-import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 const String _unconfirmedReplayError =
     'Replay outcome could not be confirmed. Check conversation history before retrying.';
@@ -282,15 +282,16 @@ class TurnReplayActions {
     final activeModelId =
         nonEmpty(messagesCubit.state.nextMessageModel) ?? nonEmpty(selectedSession?.model) ?? event.failedTurnModel;
     ({String providerId, String modelId})? selection;
-    await showDialog<void>(
-      context: context,
-      requestFocus: !AppPlatform.isMobile,
-      builder: (dialogContext) => ModelPickerDialog(
+    await showPickerWindow<void>(
+      context,
+      builder: (dialogContext, isSheet) => ModelPickerDialog(
+        isSheet: isSheet,
         agent: activeAgent,
         activeProviderId: activeProviderId,
         activeModelId: activeModelId,
-        onSelected: (providerId, modelId) {
+        onSelected: (providerId, modelId) async {
           selection = (providerId: providerId, modelId: modelId);
+          return true;
         },
       ),
     );

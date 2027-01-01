@@ -157,7 +157,7 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
   }
 }
 
-class FakeProviderSetup extends Fake implements ProviderSetupClient {
+class FakeProviderSetup extends ProviderSetupClient {
   FakeProviderSetup({
     required this.instances,
     this.templates = const [],
@@ -167,6 +167,9 @@ class FakeProviderSetup extends Fake implements ProviderSetupClient {
     this.chatDefaultGate,
     this.chatDefaultError,
   });
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 
   final List<Map<String, dynamic>> instances;
   final List<ProviderTemplateDto> templates;
