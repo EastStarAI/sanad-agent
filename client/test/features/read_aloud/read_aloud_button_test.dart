@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mp_audio_stream/mp_audio_stream.dart';
@@ -22,7 +24,10 @@ import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
 import 'package:sanad_client/features/read_aloud/data/read_aloud_player.dart';
 import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
 import 'package:sanad_client/features/read_aloud/presentation/read_aloud_highlight.dart';
+import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/read_aloud/presentation/read_aloud_scope.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -35,9 +40,39 @@ const _deviceId = 'agent-1';
 const _threeSentences = 'First one. Second one. Third one.';
 
 /// The Agent side of the wire: reads the captured commands, answers events.
+class _FakeSetupClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
 class _FakeAgent {
   final cloud = FakeSanadSocketService(hardwareId: 'client')
     ..autoReadAloudAvailable = null
+    ..autoReadAloudOptions = {
+      'local_models': [
+        {
+          'id': 'eghelper',
+          'name': 'Egyptian Arabic',
+          'installed': true,
+          'download_bytes': 1024,
+          'voices': [
+            {'id': 'male', 'name': 'Egyptian Male', 'gender': 'male'},
+          ],
+        },
+      ],
+      'providers': [
+        {
+          'provider_id': 'gemini-1',
+          'name': 'Gemini',
+          'default_model': 'flash-lite',
+          'default_voice': 'Kore',
+          'models': [
+            {'id': 'flash-lite', 'name': 'Flash-Lite'},
+          ],
+          'voice_count': 2,
+        },
+      ],
+    }
     ..setConnected(true);
   final local = FakeSanadSocketService(hardwareId: 'client', isLocalTransport: true);
   late final coordinator = DeviceConnectionCoordinator(
@@ -1264,5 +1299,82 @@ void main() {
     await settle(tester);
     expect(agent.stateAsks, isEmpty);
     expect(button, findsNothing);
+  });
+
+  final voiceSheet = find.byKey(const Key('models_change_sheet_read_aloud'));
+
+  Future<void> longPress(WidgetTester tester, {PointerDeviceKind kind = PointerDeviceKind.touch}) async {
+    await tester.ensureVisible(button);
+    await settle(tester);
+    await tester.longPress(button, kind: kind);
+    await settle(tester);
+    await settle(tester);
+  }
+
+  Future<void> closeSheet(WidgetTester tester) async {
+    Navigator.of(tester.element(voiceSheet)).pop();
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+  }
+
+  testWidgets('a long press in idle opens the voice sheet and starts nothing', (tester) async {
+    await pump(tester);
+    expect(tester.widget<IconButton>(button).onLongPress, isNotNull);
+    expect(tester.getSemantics(button).getSemanticsData().hasAction(SemanticsAction.longPress), isTrue);
+    await longPress(tester);
+    expect(voiceSheet, findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.readAloudLocalRow), findsOneWidget);
+    expect(agent.speaks, isEmpty);
+    expect(tooltip(tester), 'Read aloud');
+    await closeSheet(tester);
+    expect(voiceSheet, findsNothing);
+    // A tap after the long press still starts the reading.
+    await tap(tester);
+    expect(agent.asked, ['First one.']);
+  });
+
+  testWidgets('a long press while playing opens the sheet and the reading goes on', (tester) async {
+    await pump(tester, answers: ['Only one.']);
+    await tap(tester);
+    expect(tester.widget<IconButton>(button).onLongPress, isNotNull, reason: 'loading keeps the long press');
+    agent.audio(0);
+    await settle(tester);
+    expect(tooltip(tester), 'Pause reading');
+    await longPress(tester);
+    expect(voiceSheet, findsOneWidget);
+    expect(player.silent, isFalse, reason: 'opening the sheet never silences a running reading');
+    expect(agent.cancels, isEmpty);
+    expect(tooltip(tester), 'Pause reading');
+    await closeSheet(tester);
+    // A tap while playing still pauses.
+    await tap(tester);
+    expect(tooltip(tester), 'Resume reading');
+    expect(tester.widget<IconButton>(button).onLongPress, isNotNull, reason: 'paused keeps the long press');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a mouse long press opens the voice sheet too', (tester) async {
+    await pump(tester);
+    await longPress(tester, kind: PointerDeviceKind.mouse);
+    expect(voiceSheet, findsOneWidget);
+    expect(agent.speaks, isEmpty);
+  });
+
+  testWidgets('add provider inside the voice sheet opens the add provider flow', (tester) async {
+    getIt.registerLazySingleton<ProviderSetupClient>(() => _FakeSetupClient());
+    addTearDown(() => getIt.unregister<ProviderSetupClient>());
+    await pump(tester);
+    await longPress(tester);
+    expect(voiceSheet, findsOneWidget);
+    final addProvider = find.byKey(ModelsChangeKeys.readAloudAddProvider);
+    expect(addProvider, findsOneWidget);
+    await tester.tap(addProvider);
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    expect(voiceSheet, findsNothing);
+    expect(find.byKey(const Key('add_provider_dialog')), findsOneWidget);
   });
 }

@@ -39,6 +39,10 @@ class FakeSanadSocketService extends SanadSocketService {
   /// Null leaves read-aloud state unanswered for tests that control this exchange.
   bool? autoReadAloudAvailable = false;
 
+  /// Null leaves the voice catalogue unanswered; set to answer
+  /// `read_aloud.options` with these fields.
+  Map<String, dynamic>? autoReadAloudOptions;
+
   FakeSanadSocketService({
     String hardwareId = 'test-device-id',
     bool isLocalTransport = false,
@@ -132,6 +136,13 @@ class FakeSanadSocketService extends SanadSocketService {
         'device_id': deviceId,
         'event': 'read_aloud.state_result',
         'payload': {'request_id': payload?['request_id'], 'available': autoReadAloudAvailable},
+      });
+    }
+    if (command == 'read_aloud.options' && autoReadAloudOptions != null) {
+      debugEmitEvent({
+        'device_id': deviceId,
+        'event': 'read_aloud.options_result',
+        'payload': {'request_id': payload?['request_id'], ...?autoReadAloudOptions},
       });
     }
   }

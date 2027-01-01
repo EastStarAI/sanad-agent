@@ -113,6 +113,12 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   Stream<void> get connectionChanges => _client.connectionChanges;
 
+  /// The device readings are addressed to, as last set by the scope.
+  DeviceConfig? get device => _device;
+
+  /// The wire client behind this cubit, for the voice catalogue commands.
+  ReadAloudClient get client => _client;
+
   /// Identity of the live cloud route to [device] (device, wire target and
   /// connection epoch), or null when the route is local or not connected.
   Object? cloudRoute(DeviceConfig device) => _client.cloudRoute(device);
