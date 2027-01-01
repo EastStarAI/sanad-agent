@@ -64,9 +64,10 @@ void main() {
             rowId: 3,
             message: Message(
               role: MessageRole.tool,
-              content: 'ok',
+              content: 'quota reached Ask the user to resolve this before trying again.',
               toolCallId: 'call-1',
               metadata: {
+                'display_error': 'quota reached',
                 'started_at': startedLocal.toIso8601String(),
                 'terminal_at': terminalLocal.toIso8601String(),
                 'runtime_ms': 5000,
@@ -150,6 +151,8 @@ void main() {
         expectedUtc: terminalLocal.toUtc(),
       );
       expect(toolResult['runtime_ms'], 5000);
+      expect(toolResult['displayError'], 'quota reached');
+      expect(toolResult['output'], contains('Ask the user to resolve this'));
 
       final thought = rows.firstWhere((row) => row['type'] == 'thought');
       expectUtcWireInstant(

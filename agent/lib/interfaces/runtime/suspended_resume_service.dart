@@ -422,6 +422,7 @@ class SuspendedResumeService {
               DateTime? terminalAt,
               int? runtimeMs,
               String? errorCode,
+              String? displayError,
               Map<String, dynamic>? background,
               bool? backgroundMove,
               bool? executionStarted,
@@ -466,6 +467,7 @@ class SuspendedResumeService {
                       'terminal_at': ?terminalAt?.toIso8601String(),
                       'runtime_ms': ?runtimeMs,
                       if (!isStart) 'error_code': ?errorCode,
+                      if (!isStart) 'display_error': ?displayError,
                       if (isStart) 'background_move': ?backgroundMove,
                       if (!isStart)
                         'background':

@@ -339,24 +339,36 @@ no action. An attached image follows the same three states.
 
 A generated picture (`generate_image`) never sits inside a tool group, has no 72
 pt thumbnail under a group, and is not counted in a group's title; it stands at
-its own place in the timeline outside every group. While the call runs after its
-permission is granted, an empty frame of the shape its `size` argument promised
-(square, portrait or landscape) shows the app's loading ring over a faint border
-with a moving light, and the finished picture replaces it in the same place,
-changing the frame at most once if the result's shape differs. One picture takes
-the width of the reply; several of a run sit together two in a row in call
-order, each appearing when it is ready, and a tap opens the viewer at that
-picture. A failed call shows the localized failure title (`imageGenerationFailed`)
-then its error message outside, with no frame, and under the pictures when
-several share the run; the model-directed 'Ask the user to resolve this
-before trying again.' sentence is not shown as user copy. A call still waiting for
-permission keeps today's tool group presentation and shows no frame. Live and
-history rows look the same.
-
-A `generate_image` picture stands outside every tool group at its own timeline place (`GeneratedPicturesTile` in `client/lib/features/conversations/presentation/widgets/tools/picture_result_tile.dart`): no 72 pt group thumbnail, no group-title count, one picture at reply width and several two in a row in call order, an empty frame of the `size` argument's shape with the app's loading ring only once the call really runs after its permission gate, the present error message under the pictures with no frame when it fails (with the localized `imageGenerationFailed` title above it and the model-directed follow-up sentence stripped), a cancelled call outside with no spinner and its present cancelled text, and the unchanged tool group while permission waits. The turn's ordinary tools group exactly as if the generated calls were absent, and the turn's generated pictures collect together in call order. `view_image`, its group and its thumbnails are untouched.
+its own place in the timeline outside every group, while the turn's ordinary
+tools group exactly as if the generated calls were absent. The generated calls
+of one turn collect together in call order, even when ordinary calls interleave
+them. A call keeps today's tool group row until the Agent reports that execution
+really started (an older Agent keeps it until the picture arrives); the loading
+frame appears only then, never while permission waits. While the call runs, an
+empty frame of the shape its `size` argument promised (square, portrait or
+landscape) shows the app's loading ring over a faint border with a moving light,
+and the finished picture replaces it in the same place, changing the frame at
+most once if the result's shape differs. One picture takes the width of the
+reply; several sit two in a row in call order, each appearing when it is ready,
+and a tap opens the viewer at that picture. A picture whose descriptor is known
+gone or whose load fails keeps its place and shows the same states as `view_image`
+through the shared hydration owner: gone reads `Image no longer available` with
+no action, a temporary failure reads that it could not be loaded right now and
+offers `Retry`, and any other failure reads `Image unavailable`; the slot never
+collapses to zero height. A cancelled call keeps its outside place with no
+spinner and its present cancelled text, and the other pictures do not move, also
+after reopening. A failed call shows the localized failure title
+(`imageGenerationFailed`) above its display error outside, with no frame, and
+under the pictures when several share the run. The Agent hands the display error
+and the model-directed 'Ask the user to resolve this before trying again.'
+sentence apart, so no text is edited in the Client and an older result shows its
+text unchanged; every generated call (picture, failure or cancelled) keeps its
+whole tool output reachable through a details chevron like other tool rows. Live
+and history rows look the same.
 
 Activating any picture in a conversation — a `view_image` or screenshot result,
-or an image attached to a message — opens the viewer over the whole window on
+a generated picture, or an image attached to a message — opens the viewer over
+the whole window on
 the app's glass background, with the picture fitted to the screen and its
 controls inside the safe area. The viewer walks every picture the conversation
 holds, in conversation order, so it reaches pictures farther along the timeline

@@ -17,6 +17,9 @@ typedef ToolEventCallback =
       int? runtimeMs,
       // Typed outcome wire value (for example `permission_denied`).
       String? errorCode,
+      // User-facing failure text when the result also carries model-directed
+      // instructions; additive, older consumers keep the result text.
+      String? displayError,
       // Additive background state of a call that moved out of the turn. An
       // older consumer ignores the unknown key.
       Map<String, dynamic>? background,

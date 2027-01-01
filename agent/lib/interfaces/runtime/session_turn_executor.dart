@@ -1,4 +1,3 @@
-import '../../core/models/view_image_media_metadata.dart';
 import 'dart:async';
 
 import 'active_run.dart';
@@ -363,44 +362,13 @@ class SessionTurnExecutor {
         });
       }
 
-      Future<void> onToolEvent({
-        required String toolName,
-        String? input,
-        String? output,
-        ViewImageMediaMetadata? media,
-        required bool isError,
-        required bool isStart,
-        String? toolRunId,
-        DateTime? startedAt,
-        DateTime? terminalAt,
-        int? runtimeMs,
-        String? errorCode,
-        Map<String, dynamic>? background,
-        bool? backgroundMove,
-        bool? executionStarted,
-      }) async {
-        await _events.emitToolEvent(
-          owner: owner,
-          event: event,
-          runId: runId,
-          toolName: toolName,
-          input: input,
-          output: output,
-          media: media,
-          isError: isError,
-          isStart: isStart,
-          toolRunId: toolRunId,
-          startedAt: startedAt,
-          terminalAt: terminalAt,
-          runtimeMs: runtimeMs,
-          errorCode: errorCode,
-          background: background,
-          backgroundMove: backgroundMove,
-          executionStarted: executionStarted,
-          onResetFullContent: fullContent.clear,
-        );
-        startTitleOnce();
-      }
+      final onToolEvent = _events.toolEventCallback(
+        owner: owner,
+        event: event,
+        runId: runId,
+        onResetFullContent: fullContent.clear,
+        onAfterEmit: startTitleOnce,
+      );
 
       void onSteerContinuation() {
         if (!ownsRun(owner)) return;

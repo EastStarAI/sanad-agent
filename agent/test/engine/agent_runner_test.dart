@@ -1360,6 +1360,8 @@ void main() {
                 errorCode,
                 background,
                 backgroundMove,
+                displayError,
+                executionStarted,
               }) async {
                 if (isStart) {
                   inputs.add(input ?? '');
@@ -1424,6 +1426,8 @@ void main() {
                     errorCode,
                     background,
                     backgroundMove,
+                    displayError,
+                    executionStarted,
                   }) async {
                     if (!isStart) {
                       descriptor = media;
@@ -1540,6 +1544,8 @@ void main() {
                     errorCode,
                     background,
                     backgroundMove,
+                    displayError,
+                    executionStarted,
                   }) async {
                     if (!isStart && !drainStarted.isCompleted) {
                       runner.beginControlledRestartDrain();
@@ -3058,6 +3064,8 @@ void main() {
                   errorCode,
                   background,
                   backgroundMove,
+                  displayError,
+                  executionStarted,
                 }) async {
                   events.add({
                     'tool_name': toolName,

@@ -165,6 +165,7 @@ class GenerateImageHandler {
         ImageGenerationFailureKind.rateLimited => _failure(
           code,
           '$message Ask the user to resolve this before trying again.',
+          displayError: message,
         ),
         _ =>
           requestSent || outcome.statusCode == 200
@@ -357,12 +358,16 @@ class GenerateImageHandler {
     };
   }
 
-  ToolExecutionResult _failure(ToolResultErrorCode code, String message) =>
-      ToolExecutionResult.text(
-        message,
-        isError: true,
-        errorCode: code,
-      );
+  ToolExecutionResult _failure(
+    ToolResultErrorCode code,
+    String message, {
+    String? displayError,
+  }) => ToolExecutionResult.text(
+    message,
+    isError: true,
+    errorCode: code,
+    displayError: displayError,
+  );
 
   _ParsedArguments _parse(Map<String, dynamic> arguments) {
     const allowed = {'prompt', 'quality', 'size'};

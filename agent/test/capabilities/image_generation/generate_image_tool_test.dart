@@ -656,9 +656,16 @@ void main() {
           reason: label,
         );
         expect(result.displayText, contains('may be charged'), reason: label);
+        expect(result.displayError, isNull, reason: label);
       } else {
         expect(result.displayText, isNot(contains('charged')), reason: label);
         expect(result.displayText, contains('user'), reason: label);
+        // The model sentence stays in the tool text; the display error is
+        // handed over apart so the Client never edits that text.
+        expect(result.displayText, contains('Ask the user to resolve this'), reason: label);
+        expect(result.displayError, isNotNull, reason: label);
+        expect(result.displayError, isNot(contains('Ask the user')), reason: label);
+        expect(result.displayError, isNot(contains('user')), reason: label);
       }
       expect(
         result.displayText,

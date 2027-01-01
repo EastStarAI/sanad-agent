@@ -327,6 +327,8 @@ class SessionHistoryProjector {
           // Same key as the live tool_result: the typed outcome (for example
           // permission_denied) so a reopened conversation shows "Not run".
           'errorCode': ?message.toolResult?.errorCodeWire,
+          'displayError': ?(message.toolResult?.displayError ??
+              message.metadata?['display_error'] as String?),
           'status':
               message.metadata?['status']?.toString() ??
               (isError ? 'error' : 'done'),

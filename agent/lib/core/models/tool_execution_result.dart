@@ -163,6 +163,7 @@ final class ToolExecutionResult {
     required List<ToolResultBlock> blocks,
     this.isError = false,
     this.errorCode,
+    this.displayError,
   }) : blocks = List<ToolResultBlock>.unmodifiable(blocks) {
     _validate();
   }
@@ -171,11 +172,13 @@ final class ToolExecutionResult {
     String text, {
     bool isError = false,
     ToolResultErrorCode? errorCode,
+    String? displayError,
   }) {
     return ToolExecutionResult(
       blocks: [ToolTextBlock(text: text)],
       isError: isError,
       errorCode: errorCode,
+      displayError: displayError,
     );
   }
 
@@ -184,8 +187,12 @@ final class ToolExecutionResult {
     final rawBlocks = json['blocks'];
     final isError = json['isError'];
     final rawErrorCode = json['errorCode'];
+    final rawDisplayError = json['displayError'];
     if (schemaVersion is! int || rawBlocks is! List || isError is! bool) {
       throw const FormatException('Invalid tool execution result shape.');
+    }
+    if (rawDisplayError != null && rawDisplayError is! String) {
+      throw const FormatException('Invalid tool result display error.');
     }
     if (rawErrorCode != null && rawErrorCode is! String) {
       throw const FormatException('Invalid tool result error code.');
@@ -215,6 +222,7 @@ final class ToolExecutionResult {
             .toList(growable: false),
         isError: isError,
         errorCode: errorCode,
+        displayError: rawDisplayError as String?,
       );
     } on ArgumentError catch (error) {
       throw FormatException('Invalid tool execution result: ${error.message}');
@@ -225,6 +233,10 @@ final class ToolExecutionResult {
   final List<ToolResultBlock> blocks;
   final bool isError;
   final ToolResultErrorCode? errorCode;
+
+  /// The user-facing failure text when the result's own [blocks] also carry
+  /// model-directed instructions. Null keeps the result text unchanged.
+  final String? displayError;
 
   /// The stable wire value of [errorCode], for transport projections.
   String? get errorCodeWire =>
@@ -262,6 +274,7 @@ final class ToolExecutionResult {
     'blocks': blocks.map((block) => block.toJson()).toList(growable: false),
     'isError': isError,
     if (errorCode != null) 'errorCode': _errorCodeWireValues[errorCode],
+    if (displayError != null) 'displayError': displayError,
   };
 }
 

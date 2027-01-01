@@ -53,3 +53,31 @@ class TemporaryMediaSurface extends StatelessWidget {
     );
   }
 }
+
+/// The shared unavailable answer for a media descriptor that cannot be loaded
+/// at all, or is stated as known gone.
+class UnavailableViewImage extends StatelessWidget {
+  const UnavailableViewImage({super.key, this.permanentlyMissing = false});
+
+  /// States a known permanent absence instead of a generic unavailable answer.
+  final bool permanentlyMissing;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final label = permanentlyMissing ? l10n.mediaImageNoLongerAvailable : l10n.mediaImageUnavailable;
+    return Container(
+      key: Key(permanentlyMissing ? 'view_image_no_longer_available' : 'view_image_unavailable'),
+      constraints: const BoxConstraints(minHeight: 96),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Semantics(
+        label: label,
+        child: Text(label),
+      ),
+    );
+  }
+}

@@ -126,6 +126,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
           'tool_result': row['tool_result'] ?? metadata['tool_result'],
         if (row['errorCode'] != null || metadata['errorCode'] != null)
           'errorCode': row['errorCode'] ?? metadata['errorCode'],
+        if (row['displayError'] != null || metadata['displayError'] != null)
+          'displayError': row['displayError'] ?? metadata['displayError'],
         if (row['background'] is Map) 'background': row['background'],
       },
       'tool_call' => <String, dynamic>{
@@ -486,6 +488,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
             if (toolResult != null) 'toolResult': toolResult,
             if (toolResult?['errorCode'] != null || event['errorCode'] != null)
               'errorCode': toolResult?['errorCode'] ?? event['errorCode'],
+            if (event['displayError'] is String)
+              'displayError': event['displayError'],
           },
           timestamp: timestamp,
           sessionId: sessionId,

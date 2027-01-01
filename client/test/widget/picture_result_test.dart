@@ -21,6 +21,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/t
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/infrastructure/socket/hosted_conversation_media.dart';
 
 import '../helpers/fake_conversation_repository.dart';
 import '../helpers/fake_device_preferences_repository.dart';
@@ -35,13 +36,23 @@ final Uint8List _png = base64Decode(
 class _CountingLoader implements ViewImageMediaLoader, UserAttachmentMediaLoader {
   final Map<String, int> loads = {};
   final Map<String, Completer<Uint8List>> pending = {};
+  final Set<String> failFirst = {};
 
   @override
   ViewImageMediaLoad load({required ViewImageMedia media, required String sessionId}) {
     final key = String.fromCharCode(media.mediaId.codeUnits.first);
     loads[key] = (loads[key] ?? 0) + 1;
     final completer = pending[key];
-    final bytes = completer == null ? Future.value(Uint8List.fromList(_png)) : completer.future;
+    final Future<Uint8List> bytes;
+    if (completer != null) {
+      bytes = completer.future;
+    } else if (failFirst.contains(key) && loads[key] == 1) {
+      bytes = Future<Uint8List>.error(
+        const HostedMediaFailure(HostedMediaFailureKind.disconnected),
+      );
+    } else {
+      bytes = Future.value(Uint8List.fromList(_png));
+    }
     return ViewImageMediaLoad(bytes: bytes, cancel: () {});
   }
 
@@ -61,13 +72,13 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
   void emitState(SessionMessagesState next) => emit(next);
 }
 
-Map<String, dynamic> _media(String mediaChar) => {
+Map<String, dynamic> _media(String mediaChar, {String availability = 'available'}) => {
   'media_id': List.filled(64, mediaChar).join(),
   'name': 'view-image.png',
   'mime_type': 'image/png',
   'width': 1536,
   'height': 1024,
-  'availability': 'available',
+  'availability': availability,
 };
 
 CanonicalEvent _generateImage(
@@ -81,6 +92,8 @@ CanonicalEvent _generateImage(
   int width = 1536,
   int height = 1024,
   bool executionStarted = true,
+  String? displayError,
+  String availability = 'available',
 }) => CanonicalEvent(
   id: id,
   toolCallId: toolCallId,
@@ -92,8 +105,9 @@ CanonicalEvent _generateImage(
     'name': 'generate_image',
     'input': rawInput ?? jsonEncode({'prompt': 'a quiet forest', 'size': size}),
     if (status == EventStatus.done) 'output': 'Generated image (${width}×$height, image/png, quality low, size $size).',
-    if (status == EventStatus.done) 'media': {..._media(mediaChar), 'width': width, 'height': height},
+    if (status == EventStatus.done) 'media': {..._media(mediaChar, availability: availability), 'width': width, 'height': height},
     if (error != null) 'isError': true,
+    if (displayError != null) 'displayError': displayError,
     if (status == EventStatus.running && executionStarted) 'execution_started': true,
   },
   timestamp: DateTime.utc(2026, 12, 31),
@@ -331,14 +345,14 @@ void main() {
         );
         await tester.pump();
 
-        final first = tester.getRect(find.byKey(const ValueKey('generated_picture_gen-1')));
         final reply = tester.getRect(find.byKey(const Key('assistant_message_body:answer-1')));
+        final slot1 = tester.getRect(find.byKey(const ValueKey('generated_picture_slot_gen-1')));
         final slot2 = tester.getRect(find.byKey(const ValueKey('generated_picture_slot_gen-2')));
         final slot3 = tester.getRect(find.byKey(const ValueKey('generated_picture_slot_gen-3')));
         final rtl = locale.languageCode == 'ar';
-        expect(slot2.center.dy, closeTo(first.center.dy, 1), reason: 'two in a row');
-        expect(slot3.center.dy, greaterThan(first.center.dy), reason: 'the third wraps');
-        expect(rtl ? first.left > slot2.left : first.left < slot2.left, isTrue, reason: 'reading order');
+        expect(slot2.center.dy, closeTo(slot1.center.dy, 1), reason: 'two in a row');
+        expect(slot3.center.dy, greaterThan(slot1.center.dy), reason: 'the third wraps');
+        expect(rtl ? slot1.left > slot2.left : slot1.left < slot2.left, isTrue, reason: 'reading order');
         expect(find.byKey(const ValueKey('generated_picture_loading_gen-2')), findsOneWidget);
         expect(find.byKey(const ValueKey('generated_picture_loading_gen-3')), findsOneWidget);
 
@@ -354,7 +368,7 @@ void main() {
         final firstNow = tester.getRect(find.byKey(const ValueKey('generated_picture_gen-1')));
         expect(picture2.left, closeTo(slot2.left, 1), reason: 'each appears in its waiting place');
         expect(picture2.top, closeTo(firstNow.top, 1));
-        expect(picture2.height, closeTo(slot2.height, 1));
+        expect(picture2.height, closeTo(firstNow.height, 1));
         expect(find.byKey(const ValueKey('generated_picture_loading_gen-2')), findsNothing);
 
         messagesController.add([
@@ -366,9 +380,10 @@ void main() {
         third.complete(Uint8List.fromList(_png));
         await pumpFrames(tester);
         final picture3 = tester.getRect(find.byKey(const ValueKey('generated_picture_gen-3')));
+        final slot3Now = tester.getRect(find.byKey(const ValueKey('generated_picture_slot_gen-3')));
         expect(picture3.left, closeTo(slot3.left, 1));
         expect(picture3.top, greaterThan(picture2.top));
-        expect(picture3.height, closeTo(slot3.height, 1));
+        expect(picture3.top, closeTo(slot3Now.top, 1));
         expect(picture3.width, closeTo((reply.width - 8) / 2, 2));
       });
     }
@@ -429,12 +444,13 @@ void main() {
     expect(find.byKey(const Key('generated_picture_lightbox')), findsNothing);
   });
 
-  testWidgets('a failure shows the present error message outside with no frame', (tester) async {
+  testWidgets('a failure shows its display error outside and keeps the whole output in details', (tester) async {
     await pumpTimeline(tester, [
       _generateImage(
         'gen-1',
         status: EventStatus.error,
         error: 'quota reached Ask the user to resolve this before trying again.',
+        displayError: 'quota reached',
       ),
     ]);
     await tester.pump();
@@ -449,11 +465,80 @@ void main() {
     expect(
       find.textContaining('Ask the user to resolve this'),
       findsNothing,
-      reason: 'the model-directed follow-up sentence is not user copy',
+      reason: 'the collapsed card shows the display error only',
     );
     expect(find.byType(GeneratedPicturesTile), findsOneWidget);
     expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsNothing);
     expect(find.byKey(const ValueKey('generated_picture_gen-1')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('generated_picture_details_gen-1')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Ask the user to resolve this'),
+      findsOneWidget,
+      reason: 'the whole tool output stays reachable through the call details',
+    );
+  });
+
+  testWidgets('a legacy failure result keeps its text unchanged', (tester) async {
+    await pumpTimeline(tester, [
+      _generateImage(
+        'gen-1',
+        status: EventStatus.error,
+        error: 'quota reached Ask the user to resolve this before trying again.',
+      ),
+    ]);
+    await tester.pump();
+
+    expect(
+      find.textContaining('Ask the user to resolve this'),
+      findsOneWidget,
+      reason: 'an old result shows its text exactly as it arrived',
+    );
+  });
+
+  testWidgets('a completed picture keeps its tool output reachable through details', (tester) async {
+    await pumpTimeline(tester, [_generateImage('gen-1')]);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('tool_fields_view')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('generated_picture_details_gen-1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('tool_fields_view')), findsOneWidget);
+    expect(find.textContaining('Generated image'), findsWidgets);
+  });
+
+  testWidgets('an unavailable descriptor keeps its place with the shared unavailable answer', (tester) async {
+    await pumpTimeline(tester, [
+      _generateImage('gen-1', mediaChar: 'a'),
+      _generateImage('gen-2', mediaChar: 'b', availability: 'unavailable'),
+    ]);
+    await pumpFrames(tester);
+
+    expect(find.byKey(const ValueKey('generated_picture_gen-1')), findsOneWidget);
+    expect(find.byKey(const Key('view_image_no_longer_available')), findsOneWidget);
+    expect(find.byKey(const ValueKey('generated_picture_gen-2')), findsNothing);
+    expect(find.byKey(const ValueKey('generated_picture_loading_gen-2')), findsNothing);
+    final slot = tester.getRect(find.byKey(const ValueKey('generated_picture_slot_gen-2')));
+    expect(slot.height, greaterThan(100), reason: 'an unavailable slot keeps its shape');
+    expect(loader.loads['b'], isNull, reason: 'a gone descriptor is never fetched');
+  });
+
+  testWidgets('a failed generated picture load shows the retry of the shared media surface', (tester) async {
+    loader.failFirst.add('a');
+    await pumpTimeline(tester, [_generateImage('gen-1', mediaChar: 'a')]);
+    await pumpFrames(tester);
+
+    expect(find.byKey(const ValueKey('generated_picture_gen-1')), findsNothing);
+    expect(find.byKey(const ValueKey('generated_picture_retry_gen-1')), findsOneWidget);
+    expect(find.textContaining("couldn't be loaded"), findsOneWidget);
+    expect(loader.loads['a'], 1, reason: 'no automatic retry');
+
+    await tester.tap(find.byKey(const ValueKey('generated_picture_retry_gen-1')));
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('generated_picture_gen-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('generated_picture_retry_gen-1')), findsNothing);
+    expect(loader.loads['a'], 2, reason: 'the retry reuses the same loader once');
   });
 
   testWidgets('one failure of three sits under the two pictures', (tester) async {
