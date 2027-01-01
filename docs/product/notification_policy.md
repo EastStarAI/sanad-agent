@@ -20,7 +20,11 @@ Sanad asks: **is the user present and seeing it right now?**
   the other devices follow. When the first device is a desktop, that step is account-wide
   (a desktop gets no system push and drops an item it already showed, so it does not
   ring twice); when it is a phone or the web, each other known device is notified
-  individually and the first device is never repeated.
+  individually and the first device is never repeated. For a named 90-second alert,
+  the Agent applies the device's mute and urgency choices only while it is connected.
+  A disconnected device gets the alert at the Agent's urgency, using its remembered
+  locale; it applies its own choices where the platform allows. A kind that requires
+  explicit opt-in still needs a known opt-in.
 
 Replies, questions, and permission requests follow this one path. They differ only in what
 ends it (section 4).

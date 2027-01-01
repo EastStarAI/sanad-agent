@@ -851,13 +851,17 @@ class NotificationDispatcher {
     NotificationLocale? locale,
   }) {
     final targetInstanceId = target.clientInstanceId;
-    // A named target carries its own declaration, so a device that turned this
-    // kind off is not sent a notification at all. An account-wide step names no
-    // device: the Agent cannot filter it per device without inventing a fan-out
-    // list the relay would have to interpret, so each recipient applies its own
-    // stored choice there.
-    if (targetInstanceId != null &&
-        !_profiles.allows(targetInstanceId, pending.ask.kind)) {
+    // A detached peer's settings may have changed since its last hello.
+    // Escalate at the Agent's urgency and let the recipient apply its choice.
+    // The explicit opt-in path has already checked eligibility separately.
+    final preferenceTargetId =
+        step == NotificationDispatchStep.escalation &&
+            targetInstanceId != null &&
+            !_presence.isInstanceAttached(targetInstanceId)
+        ? null
+        : targetInstanceId;
+    if (preferenceTargetId != null &&
+        !_profiles.allows(preferenceTargetId, pending.ask.kind)) {
       _logger.fine(
         'Notification step for ${pending.ask.kind.value} skipped by the '
         'target device preference',
@@ -871,10 +875,10 @@ class NotificationDispatcher {
       target: target,
       step: step,
       dispatchedAt: dispatchedAt,
-      urgencyCeiling: targetInstanceId == null
+      urgencyCeiling: preferenceTargetId == null
           ? null
           : _profiles.urgencyFor(
-              targetInstanceId,
+              preferenceTargetId,
               pending.ask.kind,
               pending.ask.effectiveUrgency,
             ),

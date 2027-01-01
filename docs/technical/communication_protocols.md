@@ -2235,9 +2235,11 @@ Client reports it reads, and §9 of that policy owns the timing constants.
    first device gets one dispatch per other known device with
    `step: "escalation"` and
    `target: { scope: "client_instance", client_instance_id: "<device>" }`, each
-   with that device's own locale, preference filter, and urgency ceiling, as the
-   explicit opt-in path does; the already alerted first device is never named
-   again. An unknown first platform is treated as a phone when another device is
+   in that device's remembered locale; the already alerted first device is never
+   named again. An attached target's declaration filters its kinds and caps its
+   urgency. A detached target gets the Agent's urgency without a remembered mute
+   veto and applies its stored choices where the platform allows. Default-off
+   kinds still require a known explicit opt-in. An unknown first platform is treated as a phone when another device is
    known, and otherwise uses the account-wide step. The title is read again, and
    a second escalation for the same identity never happens. Device facts live in
    the Agent's in-memory profile registry, survive a device's last disconnect, and
@@ -2542,12 +2544,14 @@ hosted service ignores these `app_authenticate` fields):
   treated as the product default, where `background_task_done` is off.
 
 **Applying it.** `NotificationDispatcher` applies the target device's
-declaration at the step that names that device:
+declaration at the step that names that device, except that a named 90-second
+step applies its mute and urgency only if the target is attached (explicit
+opt-in eligibility still applies to default-off kinds):
 
 - a `client_instance` step for a kind that device muted is not published at all,
   so no payload is spent on a device that asked not to be interrupted; the
-  escalation timer is still armed and the account step still reaches the other
-  devices, which is what keeps one device's choice from affecting another;
+  escalation timer is still armed and its step still reaches the other eligible
+  devices, so one device's choice does not affect another;
 - the payload's `urgency` and its `platform_hints.android_channel_id` are
   composed with the lower of the Agent decision and the device ceiling, so a
   quietened kind selects the quieter channel instead of the default one.
@@ -2581,9 +2585,9 @@ fan-out list the relay has to interpret. Every recipient therefore applies its
 own stored declaration before display: the desktop and mobile Clients through
 `NotificationDisplayPolicy`, and a browser tab through the display policy its
 Client publishes to the worker. This is the same gate for every route, so one
-device's choice can neither silence nor interrupt another's. An addressable
-`client_instance` step is still filtered by the Agent as described above, and
-`174e` owns the relay side of any future addressable fan-out.
+device's choice can neither silence nor interrupt another's. The Agent filters
+addressable steps subject to the attachment and opt-in rules above; `174e` owns
+the relay side of any future addressable fan-out.
 
 ### 7.11 Mobile registration and provider payload
 

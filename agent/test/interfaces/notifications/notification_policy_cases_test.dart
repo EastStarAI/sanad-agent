@@ -764,6 +764,49 @@ void main() {
       expect(escalation['urgency'], 'normal');
     });
 
+    for (final (preference, attached, expectedUrgency) in [
+      ('off', false, 'high'),
+      ('off', true, null),
+      ('normal', false, 'high'),
+    ]) {
+      test('the 90 s step with a $preference peer (attached: $attached)', () {
+        final h = _Harness(attached: {_phone, _cloudUnknown});
+        final socket = Object();
+        h.profiles.registerFromHello({
+          'client_instance_id': _cloudUnknown,
+          'locale': 'ar',
+          'metadata': {'platform_family': 'ios'},
+          'notifications': {
+            'kinds': {'completed': preference},
+          },
+        }, connectionKey: socket);
+        if (!attached) {
+          h.profiles.forget(_cloudUnknown, connectionKey: socket);
+          h.presence.attached.remove(_cloudUnknown);
+          h.dispatcher.onPresenceChanged();
+        }
+        h.dispatcher.onDeviceUsed(_phone);
+        h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+        h.timers.fire(
+          h.timers.of(NotificationPolicyConstants.escalationStep).single,
+        );
+
+        final peerDispatches = [
+          for (var i = 0; i < h.dispatches.length; i++)
+            if (targetIdOf(h, i) == _cloudUnknown)
+              h.notificationOf(h.dispatches[i]),
+        ];
+        if (expectedUrgency == null) {
+          expect(peerDispatches, isEmpty);
+        } else {
+          expect(peerDispatches.single['step'], 'escalation');
+          expect(peerDispatches.single['locale'], 'ar');
+          expect(peerDispatches.single['urgency'], expectedUrgency);
+        }
+      });
+    }
+
     test('user message withdraws the old reply and nothing rings later', () {
       final h = _Harness();
       h.dispatcher.onDeviceUsed(_phone);
