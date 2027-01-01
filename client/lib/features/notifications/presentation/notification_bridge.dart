@@ -121,6 +121,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   StreamSubscription<Map<String, SessionAttentionState>>? _attentionSubscription;
   String? _attentionAgentId;
   String _attentionPendingFingerprint = '';
+  String? _lastPresenceSessionId;
 
   String? _lastAccessToken;
   String? _lastAuthUserId;
@@ -499,6 +500,11 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   }
 
   /// Mirrors the exact session on screen to the native foreground hook.
+  ///
+  /// A session change is also a conversation opening: re-running the tray
+  /// reconcile then registers asleep-arrived results with the seen owner,
+  /// so reaching the reply end reports and clears them. The service
+  /// coalesces overlapping runs.
   void _publishVisibleSession(NotificationPresence presence) {
     final transport = _mobileTransport;
     if (transport == null || !transport.isSupported) return;
@@ -507,6 +513,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       appInForeground: presence.windowVisible,
     );
     unawaited(transport.reportVisibleSession(sessionId));
+    if (presence.sessionId != _lastPresenceSessionId) {
+      _lastPresenceSessionId = presence.sessionId;
+      unawaited(_mobilePushService?.reconcileDeliveredAsks());
+    }
   }
 
   void _onSeenChanged(NotificationSeenItem item, bool seen) {

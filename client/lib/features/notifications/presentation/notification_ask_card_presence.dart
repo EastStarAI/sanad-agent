@@ -102,7 +102,19 @@ class _NotificationAskCardPresenceReporterState extends State<NotificationAskCar
     _position?.removeListener(_schedule);
     final store = _store;
     if (store != null) {
-      store.reportVisibleAskCards(const <String>{});
+      // Unmounting must not immediately read as "nothing visible": a
+      // replacement reporter for the same surface re-reports on the next
+      // frame, and clearing in the gap reports seen-then-not-seen. Defer
+      // the clear two frames; a replacement's report (generation moved)
+      // cancels it, while a card that truly left keeps the clear.
+      final generation = store.askVisibilityGeneration;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (store.askVisibilityGeneration == generation) {
+            store.reportVisibleAskCards(const <String>{});
+          }
+        });
+      });
     }
     super.dispose();
   }
