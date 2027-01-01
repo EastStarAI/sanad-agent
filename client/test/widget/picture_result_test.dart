@@ -388,31 +388,37 @@ void main() {
     expect(second.left, greaterThan(first.right));
   });
 
-  testWidgets('a failed shown picture stays inside the group with no frame', (tester) async {
-    await pumpTimeline(
-      tester,
-      [
-        _user('user-1', 'show it'),
-        _tool('read', 'file_read'),
-        _showImage('show-1', status: EventStatus.error, error: 'Image file was not found.'),
-        _tool('shell', 'shell_execute'),
-        _reply('answer-1', 'Sorry.'),
-      ],
-      size: const Size(390, 1200),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(GeneratedPicturesTile), findsNothing);
-    expect(find.byType(ToolGroupTile), findsOneWidget);
-    await tester.tap(find.byKey(const Key('tool_group_header_read')));
-    await tester.pump();
-    expect(find.byKey(const Key('view_image_error')), findsOneWidget);
-  });
+  for (final locale in const [Locale('en'), Locale('ar')]) {
+    testWidgets('a failed shown picture stays inside the group with no frame in ${locale.languageCode}', (tester) async {
+      await pumpTimeline(
+        tester,
+        [
+          _user('user-1', 'show it'),
+          _tool('read', 'file_read'),
+          _showImage('show-1', status: EventStatus.error, error: 'Image file was not found.'),
+          _tool('shell', 'shell_execute'),
+          _reply('answer-1', 'Sorry.'),
+        ],
+        size: const Size(390, 1200),
+        locale: locale,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(GeneratedPicturesTile), findsNothing);
+      expect(find.byType(ToolGroupTile), findsOneWidget);
+      await tester.tap(find.byKey(const Key('tool_group_header_read')));
+      await tester.pump();
+      expect(find.byKey(const Key('view_image_error')), findsOneWidget);
+      expect(find.text(locale.languageCode == 'ar' ? 'تعذّر عرض الصورة.' : 'Could not show the picture.'), findsOneWidget);
+      expect(find.text(locale.languageCode == 'ar' ? 'فشل فحص الصورة' : 'Image Inspection Failed'), findsNothing);
+    });
+  }
 
-  testWidgets('a running shown picture uses the plain frame without the sweep', (tester) async {
+  testWidgets('a shown picture uses a plain frame, then removes it on failure', (tester) async {
+    final user = _user('user-1', 'show it');
     await pumpTimeline(
       tester,
       [
-        _user('user-1', 'show it'),
+        user,
         _showImage('show-1', status: EventStatus.running),
       ],
       size: const Size(390, 1200),
@@ -422,6 +428,14 @@ void main() {
       find.byType(GeneratedPictureLoadingFrame),
     );
     expect(frame.animated, isFalse);
+
+    messagesController.add([
+      user,
+      _showImage('show-1', status: EventStatus.error, error: 'Invalid image.'),
+    ]);
+    await pumpFrames(tester);
+    expect(find.byType(GeneratedPicturesTile), findsNothing);
+    expect(find.byKey(const Key('view_image_error')), findsOneWidget);
   });
 
   for (final locale in const [Locale('en'), Locale('ar')]) {
@@ -514,12 +528,12 @@ void main() {
     expect(picture.height, lessThan(frame.height), reason: 'the landscape result changed the frame once');
   });
 
-  testWidgets('tapping a generated picture opens the viewer at that picture', (tester) async {
+  testWidgets('a shown picture opens once alongside generated and viewed pictures', (tester) async {
     await pumpTimeline(
       tester,
       [
         _generateImage('gen-1', mediaChar: 'a'),
-        _generateImage('gen-2', mediaChar: 'b'),
+        _showImage('show-1', mediaChar: 'b'),
         CanonicalEvent(
           id: 'view-1',
           kind: EventKind.toolCall,
@@ -533,7 +547,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final target = find.byKey(const ValueKey('generated_picture_gen-2'));
+    final target = find.byKey(const ValueKey('generated_picture_show-1'));
+    expect(find.byKey(const ValueKey('tool_group_thumbnail_show-1')), findsNothing);
     await tester.ensureVisible(target);
     await tester.pump();
     await tester.tap(target);

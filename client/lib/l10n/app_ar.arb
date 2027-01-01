@@ -1484,6 +1484,7 @@
   "stderrLabel": "STDERR:",
   "noOutputReturned": "لم يُرجَع أي ناتج.",
   "executingTerminalCommand": "جارٍ تنفيذ أمر الطرفية...",
+  "imageShowFailed": "تعذّر عرض الصورة.",
   "imageInspectionFailed": "فشل فحص الصورة",
   "imageGenerationFailed": "فشل توليد الصورة",
   "imageGenerationCancelled": "أُلغي توليد الصورة",

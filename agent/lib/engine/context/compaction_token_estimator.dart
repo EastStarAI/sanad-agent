@@ -212,7 +212,7 @@ abstract final class CompactionTokenEstimator {
       final toolResult = message.toolResult;
       if (toolResult != null) {
         for (final block in toolResult.blocks) {
-          if (block is ToolImageBlock) {
+          if (block is ToolImageBlock && !block.clientOnly) {
             total += estimateImageTokens(
               width: block.width,
               height: block.height,

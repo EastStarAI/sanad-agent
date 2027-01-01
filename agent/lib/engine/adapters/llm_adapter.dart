@@ -53,7 +53,9 @@ const imageToolResultOmissionMarker =
 String textOnlyToolResultContent(Message message) {
   final result = message.toolResult;
   if (result == null ||
-      !result.blocks.any((block) => block is ToolImageBlock)) {
+      !result.blocks.any(
+        (block) => block is ToolImageBlock && !block.clientOnly,
+      )) {
     return message.content ?? '';
   }
   final text = result.displayText;

@@ -523,7 +523,10 @@ void main() {
           );
           expect(result.isError, isFalse, reason: support.name);
           expect(result.displayText, 'The picture is shown to the user.');
-          expect(result.blocks, [isA<ToolTextBlock>(), isA<ToolImageBlock>()]);
+          expect(result.blocks, [
+            isA<ToolTextBlock>(),
+            isA<ToolImageBlock>().having((block) => block.clientOnly, 'client only', true),
+          ]);
           expect(progress, [
             {'tool_name': 'show_image', 'execution_started': true},
           ]);

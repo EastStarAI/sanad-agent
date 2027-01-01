@@ -190,6 +190,7 @@ class ViewImageHandler {
                 : 'Image loaded (${prepared.width}×${prepared.height}, ${prepared.mimeType}, ${detail.name}).',
           ),
           ToolImageBlock(
+            clientOnly: _showToUser,
             dataBase64: prepared.base64,
             mimeType: prepared.mimeType,
             width: prepared.width!,

@@ -152,13 +152,9 @@ class HistoryImagePruner {
     int recentCompletedTurns = retainedCompletedImageTurns,
     int maxRetainedBytes = maxRetainedHistoryImageBytes,
   }) {
-    // `show_image` pictures are for the user only: their pixels never enter a
-    // model request, in any window. The block is removed (not marked), so the
-    // model reads only the handler's short shown-to-user text. Canonical
-    // history keeps the block for the Client/history projections.
-    final shown = _shownImageIndexes(history);
+    // Display-only blocks are removed, not replaced with a model-facing note.
     final plan = _plan(history, recentCompletedTurns, maxRetainedBytes);
-    if (plan.targets.isEmpty && shown.isEmpty) return history;
+    if (plan.targets.isEmpty) return history;
     final byMessage = <int, Set<int>>{};
     for (final target in plan.targets) {
       byMessage
@@ -169,40 +165,7 @@ class HistoryImagePruner {
     for (final entry in byMessage.entries) {
       projected[entry.key] = _replacement(history[entry.key], entry.value);
     }
-    for (final index in shown) {
-      final result = projected[index].toolResult!;
-      projected[index] = projected[index].copyWith(
-        toolResult: ToolExecutionResult(
-          schemaVersion: result.schemaVersion,
-          blocks: [
-            for (final block in result.blocks)
-              if (block is! ToolImageBlock) block,
-          ],
-          isError: result.isError,
-          errorCode: result.errorCode,
-        ),
-      );
-    }
     return List<Message>.unmodifiable(projected);
-  }
-
-  static Set<int> _shownImageIndexes(List<Message> history) {
-    final nameByCallId = <String, String>{};
-    for (final message in history) {
-      for (final call in message.toolCalls ?? const []) {
-        nameByCallId[call.id] = call.name;
-      }
-    }
-    return {
-      for (var i = 0; i < history.length; i++)
-        if (history[i].toolResult?.blocks.any((b) => b is ToolImageBlock) ==
-                true &&
-            nameByCallId[
-                    history[i].toolCallId ??
-                        history[i].metadata?['tool_call_id']?.toString()] ==
-                'show_image')
-          i,
-    };
   }
 
   static Message _replacement(
@@ -213,16 +176,17 @@ class HistoryImagePruner {
     final result = message.toolResult!;
     final blocks = <ToolResultBlock>[
       for (var index = 0; index < result.blocks.length; index++)
-        if (blockIndexes.contains(index))
-          ToolTextBlock(text: prunedHistoryImageMarker)
-        else
-          result.blocks[index],
+        if (!blockIndexes.contains(index))
+          result.blocks[index]
+        else if (result.blocks[index] case ToolImageBlock(clientOnly: false))
+          ToolTextBlock(text: prunedHistoryImageMarker),
     ];
     final replacement = ToolExecutionResult(
       schemaVersion: result.schemaVersion,
       blocks: blocks,
       isError: result.isError,
       errorCode: result.errorCode,
+      displayError: result.displayError,
     );
     return message.copyWith(toolResult: replacement, metadata: metadata);
   }
@@ -233,7 +197,9 @@ class HistoryImagePruner {
     int maxRetainedBytes,
   ) {
     if (recentCompletedTurns < 0 || maxRetainedBytes < 0) {
-      throw ArgumentError('History image retention limits must be non-negative');
+      throw ArgumentError(
+        'History image retention limits must be non-negative',
+      );
     }
 
     final completedTurnByMessage = List<int?>.filled(history.length, null);
@@ -263,7 +229,7 @@ class HistoryImagePruner {
       ) {
         final block = result.blocks[blockIndex];
         if (block is! ToolImageBlock) continue;
-        if (turn != null && turn < oldestPreservedTurn) {
+        if (block.clientOnly || (turn != null && turn < oldestPreservedTurn)) {
           targets.add((messageIndex: messageIndex, blockIndex: blockIndex));
         } else {
           retained.add((

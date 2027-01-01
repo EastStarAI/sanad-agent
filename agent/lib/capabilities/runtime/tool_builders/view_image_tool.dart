@@ -17,7 +17,13 @@ BaseTool buildViewImageTool({
   required String? workspacePath,
   required List<String> admittedAttachmentPaths,
   required ExternalImagePathAuthorizer authorizeExternal,
-}) => _build(showToUser: false, pathResolver: pathResolver, workspacePath: workspacePath, admittedAttachmentPaths: admittedAttachmentPaths, authorizeExternal: authorizeExternal);
+}) => _build(
+  showToUser: false,
+  pathResolver: pathResolver,
+  workspacePath: workspacePath,
+  admittedAttachmentPaths: admittedAttachmentPaths,
+  authorizeExternal: authorizeExternal,
+);
 
 /// `show_image` builder: same scope, resolution, permission and preparation
 /// as `view_image` (one handler owner, [ViewImageHandler.showToUser]), offered
@@ -28,7 +34,13 @@ BaseTool buildShowImageTool({
   required String? workspacePath,
   required List<String> admittedAttachmentPaths,
   required ExternalImagePathAuthorizer authorizeExternal,
-}) => _build(showToUser: true, pathResolver: pathResolver, workspacePath: workspacePath, admittedAttachmentPaths: admittedAttachmentPaths, authorizeExternal: authorizeExternal);
+}) => _build(
+  showToUser: true,
+  pathResolver: pathResolver,
+  workspacePath: workspacePath,
+  admittedAttachmentPaths: admittedAttachmentPaths,
+  authorizeExternal: authorizeExternal,
+);
 
 BaseTool _build({
   required bool showToUser,
@@ -68,10 +80,7 @@ BaseTool _build({
           },
     source: hasWorkspace
         ? const {'type': 'builtin_workspace', 'id': 'sanad-agent.workspace'}
-        : const {
-            'type': 'builtin_attachment',
-            'id': 'sanad-agent.attachments',
-          },
+        : const {'type': 'builtin_attachment', 'id': 'sanad-agent.attachments'},
     category: 'workspace_io',
     workspaceRequired: hasWorkspace,
     approval: const {'mode': 'workspace', 'sensitive': false},

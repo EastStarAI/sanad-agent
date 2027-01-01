@@ -4,6 +4,8 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/persisted_tool_media.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/adapters/tool_result_wire_codec.dart';
+import 'package:sanad_agent/engine/context/compaction_token_estimator.dart';
 import 'package:sanad_agent/engine/history_image_pruner.dart';
 import 'package:test/test.dart';
 
@@ -12,6 +14,7 @@ void main() {
     String id, {
     List<int> bytes = const [1, 2, 3],
     bool isError = false,
+    bool clientOnly = false,
   }) => Message(
     role: MessageRole.tool,
     toolCallId: id,
@@ -25,6 +28,7 @@ void main() {
           width: 1,
           height: 1,
           detail: ToolImageDetail.high,
+          clientOnly: clientOnly,
         ),
         ToolTextBlock(text: 'after-$id'),
       ],
@@ -85,10 +89,7 @@ void main() {
       {'type': 'text', 'text': 'after-old'},
     ]);
     for (final index in [2, 4, 6]) {
-      expect(
-        projected[index].toolResult!.blocks[1],
-        isA<ToolImageBlock>(),
-      );
+      expect(projected[index].toolResult!.blocks[1], isA<ToolImageBlock>());
     }
     // The canonical row keeps its payload: only the request copy is bounded.
     expect(history.first.toolResult!.blocks[1], isA<ToolImageBlock>());
@@ -98,24 +99,53 @@ void main() {
     );
   });
 
-  test('model projection strips shown pictures in any window, keeps viewed', () {
-    final history = [
-      Message(
-        role: MessageRole.assistant,
-        toolCalls: [
-          ToolCall(id: 'show-1', name: 'show_image', arguments: const {}),
-          ToolCall(id: 'view-1', name: 'view_image', arguments: const {}),
-        ],
-      ),
-      imageResult('show-1'),
-      imageResult('view-1'),
-    ];
-    final projected = HistoryImagePruner.projectForModel(history);
-    expect(projected[1].toolResult!.blocks.whereType<ToolImageBlock>(), isEmpty);
-    expect(projected[1].toolResult!.displayText, contains('before-show-1'));
-    expect(projected[2].toolResult!.blocks.whereType<ToolImageBlock>(), hasLength(1));
-    // Canonical history keeps the shown pixels for the user.
-    expect(history[1].toolResult!.blocks.whereType<ToolImageBlock>(), hasLength(1));
+  test(
+    'model projection strips shown pictures in any window, keeps viewed',
+    () {
+      final history = [
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(id: 'show-1', name: 'show_image', arguments: const {}),
+            ToolCall(id: 'view-1', name: 'view_image', arguments: const {}),
+          ],
+        ),
+        imageResult('view-1'),
+        Message.fromJson(imageResult('show-1', clientOnly: true).toJson()),
+        completedAssistant(),
+      ];
+      final projected = HistoryImagePruner.projectForModel(
+        history,
+        maxRetainedBytes: 3,
+      );
+      expect(
+        projected[2].toolResult!.blocks.whereType<ToolImageBlock>(),
+        isEmpty,
+      );
+      expect(
+        projected[2].toolResult!.displayText,
+        'before-show-1\nafter-show-1',
+      );
+      expect(
+        projected[1].toolResult!.blocks.whereType<ToolImageBlock>(),
+        hasLength(1),
+      );
+      // Canonical history keeps the shown pixels for the user.
+      expect(
+        history[2].toolResult!.blocks.whereType<ToolImageBlock>(),
+        hasLength(1),
+      );
+    },
+  );
+
+  test('an isolated shown result has no provider image or media cost', () {
+    final shown = Message.fromJson(
+      imageResult('show-1', clientOnly: true).toJson(),
+    );
+    expect(ToolResultWireCodec.hasImages([shown]), isFalse);
+    expect(ToolResultWireCodec.responsesOutput(shown), shown.content);
+    expect(ToolResultWireCodec.anthropicContent(shown), shown.content);
+    expect(CompactionTokenEstimator.estimateMediaTokens([shown]), 0);
   });
 
   test('canonical prune records the durable reference it replaced', () {
@@ -131,7 +161,10 @@ void main() {
       completedAssistant(),
     ];
 
-    final result = HistoryImagePruner.prune(history, persistImage: persistAll());
+    final result = HistoryImagePruner.prune(
+      history,
+      persistImage: persistAll(),
+    );
     final pruned = result.messages.first;
     final refs = PersistedToolImageMedia.readFromMetadata(pruned.metadata);
 
@@ -168,13 +201,18 @@ void main() {
       final result = HistoryImagePruner.prune(history, persistImage: persist);
 
       expect(result.changed, isFalse);
-      expect(result.messages.first.toolResult!.blocks[1], isA<ToolImageBlock>());
+      expect(
+        result.messages.first.toolResult!.blocks[1],
+        isA<ToolImageBlock>(),
+      );
       expect(
         jsonEncode(result.messages.first.toJson()),
         contains(base64.encode(const [1, 2, 3])),
       );
       expect(
-        PersistedToolImageMedia.readFromMetadata(result.messages.first.metadata),
+        PersistedToolImageMedia.readFromMetadata(
+          result.messages.first.metadata,
+        ),
         isEmpty,
       );
       // The surviving copy still counts against the window, which is the
@@ -202,7 +240,10 @@ void main() {
     ];
 
     final projected = HistoryImagePruner.projectForModel(history);
-    final result = HistoryImagePruner.prune(history, persistImage: persistAll());
+    final result = HistoryImagePruner.prune(
+      history,
+      persistImage: persistAll(),
+    );
 
     expect(identical(projected, history), isTrue);
     expect(result.changed, isFalse);
@@ -257,53 +298,60 @@ void main() {
     },
   );
 
-  test('a stale recorded reference never costs the surviving inline payload', () {
-    final ref = durableRef(1);
-    final stale = Message(
-      role: MessageRole.tool,
-      toolCallId: 'stale',
-      metadata: {
-        'tool_call_id': 'stale',
-        PersistedToolImageMedia.metadataKey: [ref.toJson()],
-      },
-      toolResult: imageResult('stale').toolResult,
-    );
-    final history = [
-      stale,
-      completedAssistant(),
-      completedAssistant(),
-      completedAssistant(),
-      completedAssistant(),
-    ];
+  test(
+    'a stale recorded reference never costs the surviving inline payload',
+    () {
+      final ref = durableRef(1);
+      final stale = Message(
+        role: MessageRole.tool,
+        toolCallId: 'stale',
+        metadata: {
+          'tool_call_id': 'stale',
+          PersistedToolImageMedia.metadataKey: [ref.toJson()],
+        },
+        toolResult: imageResult('stale').toolResult,
+      );
+      final history = [
+        stale,
+        completedAssistant(),
+        completedAssistant(),
+        completedAssistant(),
+        completedAssistant(),
+      ];
 
-    final skipped = HistoryImagePruner.prune(
-      history,
-      verifyPersisted: (messageIndex, media) => false,
-      persistImage: (messageIndex, blockIndex, block) => null,
-    );
-    expect(skipped.changed, isFalse);
-    expect(skipped.skippedBlocks, 1);
-    expect(skipped.messages.first.toolResult!.blocks[1], isA<ToolImageBlock>());
-    expect(skipped.messages.first.metadata, stale.metadata);
+      final skipped = HistoryImagePruner.prune(
+        history,
+        verifyPersisted: (messageIndex, media) => false,
+        persistImage: (messageIndex, blockIndex, block) => null,
+      );
+      expect(skipped.changed, isFalse);
+      expect(skipped.skippedBlocks, 1);
+      expect(
+        skipped.messages.first.toolResult!.blocks[1],
+        isA<ToolImageBlock>(),
+      );
+      expect(skipped.messages.first.metadata, stale.metadata);
 
-    final recovered = HistoryImagePruner.prune(
-      history,
-      verifyPersisted: (messageIndex, media) => false,
-      persistImage: (messageIndex, blockIndex, block) => durableRef(blockIndex),
-    );
-    expect(recovered.changed, isTrue);
-    expect(recovered.skippedBlocks, 0);
-    expect(recovered.messages.first.toolResult!.blocks[1].toJson(), {
-      'type': 'text',
-      'text': prunedHistoryImageMarker,
-    });
-    expect(
-      PersistedToolImageMedia.readFromMetadata(
-        recovered.messages.first.metadata,
-      ).single.mediaId,
-      ref.mediaId,
-    );
-  });
+      final recovered = HistoryImagePruner.prune(
+        history,
+        verifyPersisted: (messageIndex, media) => false,
+        persistImage: (messageIndex, blockIndex, block) =>
+            durableRef(blockIndex),
+      );
+      expect(recovered.changed, isTrue);
+      expect(recovered.skippedBlocks, 0);
+      expect(recovered.messages.first.toolResult!.blocks[1].toJson(), {
+        'type': 'text',
+        'text': prunedHistoryImageMarker,
+      });
+      expect(
+        PersistedToolImageMedia.readFromMetadata(
+          recovered.messages.first.metadata,
+        ).single.mediaId,
+        ref.mediaId,
+      );
+    },
+  );
 
   test('unreadable metadata keeps bytes and never drops sibling entries', () {
     final metadata = <String, dynamic>{
@@ -343,10 +391,11 @@ void main() {
   });
 
   test('transform is idempotent and leaves corrupt marker text unchanged', () {
-    final first = HistoryImagePruner.prune([
-      imageResult('old'),
-      completedAssistant(),
-    ], recentCompletedTurns: 0, persistImage: persistAll());
+    final first = HistoryImagePruner.prune(
+      [imageResult('old'), completedAssistant()],
+      recentCompletedTurns: 0,
+      persistImage: persistAll(),
+    );
     final withCorruptMarker = [
       ...first.messages,
       Message(
