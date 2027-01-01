@@ -1,0 +1,950 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_symbols_icons/symbols.dart';
+import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_brand_icon.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
+import 'package:sanad_client/features/read_aloud/domain/read_aloud_catalogue.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
+
+import 'models_change_shell.dart';
+import 'models_read_aloud_change_sheet.dart';
+
+const _localProviderId = 'local';
+
+String _codeOf(Object error) => error is DeviceCommandException ? (error.code ?? 'failed') : 'failed';
+
+/// One provider, model or voice row of the window, computed once per build.
+sealed class _RowSpec {
+  const _RowSpec();
+}
+
+class _NotInstalledLocalRow extends _RowSpec {
+  const _NotInstalledLocalRow(this.local);
+  final ReadAloudLocal local;
+}
+
+class _ModelRowSpec extends _RowSpec {
+  const _ModelRowSpec({
+    required this.providerId,
+    required this.model,
+    required this.isLocal,
+    required this.voices,
+    this.voiceCount,
+    this.accountVoices = false,
+    this.expanded = false,
+    this.showArrow = true,
+    this.singleVoice,
+  });
+
+  final String providerId;
+  final ReadAloudModel model;
+  final bool isLocal;
+  final List<ReadAloudVoice>? voices;
+  final int? voiceCount;
+  final bool accountVoices;
+  final bool expanded;
+  final bool showArrow;
+
+  /// Non-null when the model offers exactly one voice: its play button sits
+  /// in this row and there is no arrow.
+  final ReadAloudVoice? singleVoice;
+}
+
+class _VoiceRowSpec extends _RowSpec {
+  const _VoiceRowSpec({
+    required this.providerId,
+    required this.isLocal,
+    required this.model,
+    required this.voice,
+  });
+
+  final String providerId;
+  final bool isLocal;
+  final ReadAloudModel model;
+  final ReadAloudVoice voice;
+}
+
+class _StatusRowSpec extends _RowSpec {
+  const _StatusRowSpec({required this.providerId, required this.model, this.errorCode});
+
+  final String providerId;
+  final ReadAloudModel model;
+
+  /// Null while the voices are still being read.
+  final String? errorCode;
+}
+
+/// The read-aloud voice window (card 885): every provider with its models
+/// and voices in one place. The chosen provider and its chosen model (or
+/// voice) carry the one check each; the chosen model's voices open at the
+/// start and come into view. It opens on the last answer read for this
+/// device from [ReadAloudCubit] and reads the list again quietly.
+class ReadAloudVoiceWindow extends StatefulWidget {
+  const ReadAloudVoiceWindow({
+    super.key,
+    required this.device,
+    required this.client,
+    required this.isCurrent,
+    required this.cubit,
+    required this.isSheet,
+    required this.currentProviderId,
+    required this.currentModel,
+    required this.currentVoice,
+    required this.onAddProvider,
+  });
+
+  final DeviceConfig device;
+  final ReadAloudClient client;
+  final bool Function() isCurrent;
+  final ReadAloudCubit? cubit;
+  final bool isSheet;
+  final String? currentProviderId;
+  final String? currentModel;
+  final String? currentVoice;
+  final VoidCallback? onAddProvider;
+
+  @override
+  State<ReadAloudVoiceWindow> createState() => _ReadAloudVoiceWindowState();
+}
+
+class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
+  ReadAloudCatalogue? _catalogue;
+  bool _firstLoad = true;
+  bool _updating = false;
+  bool _offline = false;
+  String? _listErrorCode;
+  String? _errorCode;
+  String? _selecting;
+  String _query = '';
+  final Set<String> _expanded = {};
+  final Map<String, List<ReadAloudVoice>> _voices = {};
+  final Set<String> _loadingVoices = {};
+  final Map<String, String> _voiceErrors = {};
+  int _generation = 0;
+  final ScrollController _scroll = ScrollController();
+  final GlobalKey _chosenRowKey = GlobalKey();
+  bool _revealScheduled = false;
+  bool _revealed = false;
+
+  static String _key(String providerId, String modelId) => '$providerId|$modelId';
+
+  @override
+  void initState() {
+    super.initState();
+    final cached = widget.cubit?.catalogueFor(widget.device.id);
+    if (cached != null) {
+      _catalogue = cached;
+      _firstLoad = false;
+      _seedVoices(cached);
+      _openChosenModel(cached);
+    }
+    _scheduleReveal();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _stopSample();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  String? get _chosenProviderId {
+    final id = widget.currentProviderId;
+    if (id == null) return _localProviderId;
+    return id.trim().isEmpty ? null : id;
+  }
+
+  String? get _chosenModelId {
+    final model = widget.currentModel?.trim() ?? '';
+    return model.isEmpty ? null : model;
+  }
+
+  String? get _chosenVoiceId {
+    final voice = widget.currentVoice?.trim() ?? '';
+    return voice.isEmpty ? null : voice;
+  }
+
+  String? _chosenModelKey(ReadAloudCatalogue? catalogue) {
+    final providerId = _chosenProviderId;
+    if (catalogue == null || providerId == null) return null;
+    final stored = _chosenModelId;
+    if (stored != null) return _key(providerId, stored);
+    if (providerId == _localProviderId) {
+      final local = catalogue.local;
+      return local == null || local.models.isEmpty ? null : _key(providerId, local.models.first.id);
+    }
+    for (final provider in catalogue.providers) {
+      if (provider.id != providerId) continue;
+      if (provider.defaultModel != null) return _key(providerId, provider.defaultModel!);
+      if (provider.models.length == 1) return _key(providerId, provider.models.single.id);
+    }
+    return null;
+  }
+
+  void _seedVoices(ReadAloudCatalogue catalogue) {
+    final local = catalogue.local;
+    if (local != null && local.models.isNotEmpty) {
+      final localModel = local.models.first;
+      final key = _key(_localProviderId, localModel.id);
+      _voices.putIfAbsent(key, () => local.voices);
+      widget.cubit?.rememberVoices(widget.device.id, _localProviderId, localModel.id, local.voices);
+    }
+    final cubit = widget.cubit;
+    if (cubit == null) return;
+    for (final provider in catalogue.providers) {
+      for (final model in provider.models) {
+        final key = _key(provider.id, model.id);
+        if (_voices.containsKey(key)) continue;
+        final cached = cubit.voicesFor(widget.device.id, provider.id, model.id);
+        if (cached != null) _voices[key] = cached;
+      }
+    }
+  }
+
+  void _openChosenModel(ReadAloudCatalogue catalogue) {
+    final key = _chosenModelKey(catalogue);
+    if (key != null) _expanded.add(key);
+  }
+
+  Future<void> _load() async {
+    final generation = ++_generation;
+    if (!mounted) return;
+    final hasCatalogue = _catalogue != null;
+    setState(() {
+      _updating = hasCatalogue;
+      _errorCode = null;
+      _loadingVoices.clear();
+      if (!hasCatalogue) {
+        _firstLoad = true;
+        _offline = false;
+        _listErrorCode = null;
+      }
+    });
+    if (!widget.client.isLive(widget.device)) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _updating = false;
+        if (_catalogue == null) {
+          _firstLoad = false;
+          _offline = true;
+        }
+      });
+      return;
+    }
+    try {
+      final payload = await widget.client.options(widget.device);
+      if (!mounted || generation != _generation) return;
+      final catalogue = parseReadAloudCatalogue(payload);
+      widget.cubit?.rememberCatalogue(widget.device.id, catalogue);
+      _seedVoices(catalogue);
+      setState(() {
+        _catalogue = catalogue;
+        _firstLoad = false;
+        _updating = false;
+        _offline = false;
+        _listErrorCode = null;
+        _openChosenModel(catalogue);
+      });
+      _scheduleReveal();
+      await _loadVoices(generation, refresh: hasCatalogue);
+    } on Object catch (error) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _updating = false;
+        _firstLoad = false;
+        // A failed quiet read keeps the list already on screen.
+        if (_catalogue == null) _listErrorCode = _codeOf(error);
+      });
+    }
+  }
+
+  Future<void> _loadVoices(int generation, {bool refresh = false, String? only}) async {
+    final catalogue = _catalogue;
+    if (catalogue == null) return;
+    final chosenKey = _chosenModelKey(catalogue);
+    final keys = <(String, String)>[];
+    for (final provider in catalogue.providers) {
+      for (final model in provider.models) {
+        final key = _key(provider.id, model.id);
+        if (only != null) {
+          if (key == only) keys.add((provider.id, model.id));
+          continue;
+        }
+        if (!refresh && _voices.containsKey(key)) continue;
+        keys.add((provider.id, model.id));
+      }
+    }
+    if (chosenKey != null) {
+      final index = keys.indexWhere((entry) => _key(entry.$1, entry.$2) == chosenKey);
+      if (index > 0) keys.insert(0, keys.removeAt(index));
+    }
+    for (final (providerId, modelId) in keys) {
+      if (!mounted || generation != _generation) return;
+      final key = _key(providerId, modelId);
+      if (_loadingVoices.contains(key)) continue;
+      if (!widget.client.isLive(widget.device)) return;
+      setState(() {
+        _loadingVoices.add(key);
+        _voiceErrors.remove(key);
+      });
+      try {
+        final payload = await widget.client.voices(widget.device, providerId, modelId);
+        if (!mounted || generation != _generation) return;
+        final voices = parseReadAloudVoices(payload['voices']);
+        widget.cubit?.rememberVoices(widget.device.id, providerId, modelId, voices);
+        setState(() {
+          _voices[key] = voices;
+          _loadingVoices.remove(key);
+        });
+        if (key == chosenKey) _scheduleReveal();
+      } on Object catch (error) {
+        if (!mounted || generation != _generation) return;
+        setState(() {
+          _loadingVoices.remove(key);
+          if (!_voices.containsKey(key)) _voiceErrors[key] = _codeOf(error);
+        });
+      }
+    }
+  }
+
+  void _toggleModel(String providerId, String modelId) {
+    final key = _key(providerId, modelId);
+    setState(() {
+      if (_expanded.contains(key)) {
+        _expanded.remove(key);
+      } else {
+        _expanded.add(key);
+      }
+    });
+    if (_expanded.contains(key) && !_voices.containsKey(key) && !_loadingVoices.contains(key)) {
+      unawaited(_loadVoices(_generation, only: key));
+    }
+  }
+
+  Future<void> _selectVoice(String providerId, ReadAloudModel model, ReadAloudVoice voice) async {
+    if (_selecting != null || !widget.isCurrent()) return;
+    setState(() {
+      _selecting = '${_key(providerId, model.id)}|${voice.id}';
+      _errorCode = null;
+    });
+    try {
+      final answer = await widget.client.select(
+        widget.device,
+        providerId: providerId,
+        model: model.id,
+        voice: voice.id,
+      );
+      if (!mounted || !widget.isCurrent() || ModalRoute.of(context)?.isCurrent != true) return;
+      if (answer['provider_id'] != providerId || answer['model'] != model.id || answer['voice'] != voice.id) {
+        throw DeviceCommandException('Selection did not match.', code: 'provider_changed');
+      }
+      Navigator.of(context).pop(true);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _selecting = null;
+        _errorCode = _codeOf(error);
+      });
+    }
+  }
+
+  void _toggleSample(String providerId, String modelId, ReadAloudVoice voice) {
+    final cubit = widget.cubit;
+    if (cubit == null || !widget.isCurrent()) return;
+    final sampleKey = '$providerId|$modelId|${voice.id}';
+    if (cubit.state.sampleVoice == sampleKey) {
+      cubit.stopSample();
+      return;
+    }
+    setState(() => _errorCode = null);
+    final refused = cubit.startSample(
+      device: widget.device,
+      providerId: providerId,
+      model: modelId,
+      voice: voice.id,
+      language: Localizations.localeOf(context).languageCode == 'ar' ? 'ar' : 'en',
+    );
+    if (refused != null && mounted) {
+      setState(() => _errorCode = refused);
+    }
+  }
+
+  void _stopSample() {
+    final cubit = widget.cubit;
+    if (cubit != null && cubit.state.sampleVoice != null) cubit.stopSample();
+  }
+
+  void _addProvider() {
+    Navigator.of(context).pop(false);
+    final callback = widget.onAddProvider;
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+  }
+
+  void _openSettings() {
+    final router = GoRouter.maybeOf(context);
+    Navigator.of(context).pop(false);
+    if (router == null) return;
+    unawaited(router.push('${AppRoutes.settings}?section=providers&device_id=${widget.device.id}'));
+  }
+
+  /// Brings the chosen row into view once, after the first list is laid
+  /// out; a lazily built sliver scrolls forward until the row's context
+  /// exists. Later quiet re-reads replace rows in place and keep the scroll
+  /// offset the reader left.
+  void _scheduleReveal() {
+    if (_revealed || _revealScheduled) return;
+    _revealScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealScheduled = false;
+      unawaited(_revealChosen());
+    });
+  }
+
+  Future<void> _revealChosen() async {
+    if (_revealed) return;
+    final catalogue = _catalogue;
+    if (catalogue == null) return;
+    if (_chosenModelKey(catalogue) == null) {
+      _revealed = true;
+      return;
+    }
+    if (!_scroll.hasClients) return;
+    for (var attempt = 0; attempt < 24 && mounted; attempt++) {
+      final rowContext = _chosenRowKey.currentContext;
+      if (rowContext != null) {
+        _revealed = true;
+        await Scrollable.ensureVisible(rowContext, alignment: 0.2, duration: Duration.zero);
+        return;
+      }
+      final position = _scroll.position;
+      if (position.pixels >= position.maxScrollExtent) {
+        _revealed = true;
+        return;
+      }
+      final next = (position.pixels + position.viewportDimension * 0.8).clamp(0.0, position.maxScrollExtent);
+      if (next <= position.pixels) {
+        _revealed = true;
+        return;
+      }
+      _scroll.jumpTo(next);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cubit = widget.cubit;
+    Widget content(ReadAloudState? cubitState) => PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _stopSample();
+      },
+      child: _buildWindow(context, cubitState),
+    );
+    if (cubit == null) return content(null);
+    return BlocConsumer<ReadAloudCubit, ReadAloudState>(
+      bloc: cubit,
+      listenWhen: (previous, current) => current.sampleError != null && current.sampleError != previous.sampleError,
+      listener: (context, state) {
+        if (mounted) setState(() => _errorCode = state.sampleError);
+      },
+      builder: (context, state) => content(state),
+    );
+  }
+
+  Widget _buildWindow(BuildContext context, ReadAloudState? cubitState) {
+    final l10n = AppLocalizations.of(context)!;
+    final colors = ModelsChangeColors.of(context);
+    final window = PickerWindow(
+      isSheet: widget.isSheet,
+      title: Text(l10n.modelsTaskReadAloud),
+      onRefresh: () => unawaited(_load()),
+      isUpdating: _updating,
+      refreshTooltip: l10n.modelsReadAloudRefresh,
+      onSettings: _openSettings,
+      settingsTooltip: l10n.configureProviders,
+      onClose: () => Navigator.of(context).pop(false),
+      searchHint: l10n.modelsReadAloudSearchHint,
+      onSearchChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+      searchFieldKey: ModelsChangeKeys.readAloudSearchField,
+      scrollController: _scroll,
+      slivers: _slivers(context, l10n, cubitState),
+    );
+    final catalogue = _catalogue;
+    final cubit = widget.cubit;
+    final errorCode = _errorCode;
+    final blocked = cubit != null && cubitState?.sampleVoice == null && cubit.sampleBlocked;
+    final showCostNote = catalogue != null && catalogue.providers.isNotEmpty;
+    if (errorCode == null && !blocked && !showCostNote) return window;
+    final horizontal = widget.isSheet ? 16.0 : 18.0;
+    final notes = <Widget>[
+      if (errorCode != null) ModelsChangeErrorText(message: readAloudCodeLabel(l10n, errorCode)),
+      if (blocked)
+        Text(l10n.modelsReadAloudReadingActive, style: TextStyle(color: colors.error, fontSize: 12.5)),
+      if (showCostNote)
+        Text(l10n.modelsReadAloudSampleCost, style: TextStyle(color: colors.muted, fontSize: 12.5, height: 1.7)),
+    ];
+    // The action's error and the notes stay pinned under the list: a
+    // failure after choosing or sampling is never hidden off-screen.
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Flexible(child: window),
+        Padding(
+          padding: EdgeInsets.fromLTRB(horizontal + 4, 8, horizontal + 4, widget.isSheet ? 20 : 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < notes.length; i++) ...[
+                if (i > 0) const SizedBox(height: 4),
+                notes[i],
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _slivers(BuildContext context, AppLocalizations l10n, ReadAloudState? cubitState) {
+    final colors = ModelsChangeColors.of(context);
+    final catalogue = _catalogue;
+    final slivers = <Widget>[];
+    if (catalogue == null) {
+      if (_firstLoad) {
+        slivers.add(const SliverToBoxAdapter(child: ModelsChangeLoading()));
+      } else {
+        final message = _offline ? l10n.modelsReadAloudOffline : readAloudListErrorText(l10n, _listErrorCode);
+        slivers.add(
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: ModelsChangeRetryCard(message: message, onRetry: () => unawaited(_load())),
+            ),
+          ),
+        );
+      }
+      return slivers;
+    }
+    final query = _query;
+    final groups = <Widget>[
+      if (catalogue.local case final local?) ?_localGroup(l10n, local, query, cubitState),
+      for (final provider in catalogue.providers) ?_remoteGroup(l10n, provider, query, cubitState),
+    ];
+    if (groups.isEmpty) {
+      slivers.add(
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+            child: Text(
+              query.isEmpty ? l10n.modelsReadAloudNoProviders : l10n.noMatchesFound,
+              key: query.isEmpty ? ModelsChangeKeys.noProviders : null,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colors.muted, fontSize: 13),
+            ),
+          ),
+        ),
+      );
+    } else {
+      slivers.addAll(groups);
+    }
+    if (widget.onAddProvider != null) {
+      slivers.add(
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
+            child: PickerGroup(
+              children: [
+                PickerRow(
+                  key: ModelsChangeKeys.readAloudAddProvider,
+                  title: l10n.modelsAddProvider,
+                  leading: Icon(Symbols.add, size: 18, color: Theme.of(context).colorScheme.primary),
+                  onTap: _addProvider,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    if (catalogue.providers.isNotEmpty) {
+      slivers.add(
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            child: Text(
+              l10n.modelsReadAloudCloudNote,
+              style: TextStyle(color: colors.muted, fontSize: 12.5, height: 1.7),
+            ),
+          ),
+        ),
+      );
+    }
+    slivers.add(SliverToBoxAdapter(child: SizedBox(height: widget.isSheet ? 20 : 14)));
+    return slivers;
+  }
+
+  Widget? _localGroup(
+    AppLocalizations l10n,
+    ReadAloudLocal local,
+    String query,
+    ReadAloudState? cubitState,
+  ) {
+    final providerMatches = query.isEmpty || _contains(l10n.modelsProviderSanad, query) || _contains(_localProviderId, query);
+    final model = local.models.firstOrNull;
+    final rows = <_RowSpec>[];
+    if (model == null) return null;
+    final modelMatches =
+        providerMatches ||
+        _contains(l10n.modelsReadAloudEgyptianVoice, query) ||
+        _contains(model.name, query) ||
+        _contains(model.id, query);
+    if (!local.installed) {
+      if (modelMatches) rows.add(_NotInstalledLocalRow(local));
+    } else {
+      final voices = local.voices;
+      final matching = [
+        for (final voice in voices)
+          if (modelMatches || _voiceMatches(l10n, voice, isLocal: true, query: query)) voice,
+      ];
+      if (query.isEmpty || modelMatches || matching.isNotEmpty) {
+        if (voices.length == 1) {
+          rows.add(
+            _ModelRowSpec(
+              providerId: _localProviderId,
+              model: model,
+              isLocal: true,
+              voices: voices,
+              voiceCount: voices.length,
+              singleVoice: voices.single,
+              showArrow: false,
+            ),
+          );
+        } else {
+          final key = _key(_localProviderId, model.id);
+          final voiceOnly = !modelMatches && query.isNotEmpty && matching.isNotEmpty;
+          final expanded = _expanded.contains(key) || voiceOnly;
+          rows.add(
+            _ModelRowSpec(
+              providerId: _localProviderId,
+              model: model,
+              isLocal: true,
+              voices: voices,
+              voiceCount: voices.length,
+              expanded: expanded,
+              showArrow: voices.length > 1,
+            ),
+          );
+          if (expanded) {
+            for (final voice in (voiceOnly ? matching : voices)) {
+              rows.add(
+                _VoiceRowSpec(providerId: _localProviderId, isLocal: true, model: model, voice: voice),
+              );
+            }
+          }
+        }
+      }
+    }
+    if (rows.isEmpty) return null;
+    return SliverPickerGroup(
+      key: ModelsChangeKeys.readAloudProvider(_localProviderId),
+      headerName: l10n.modelsProviderSanad,
+      headerIcon: const _LocalProviderIcon(),
+      headerSelected: local.installed && _chosenProviderId == _localProviderId,
+      headerCountLabel: '${local.models.length}',
+      itemCount: rows.length,
+      itemBuilder: (context, index) => _buildRow(l10n, rows[index], cubitState),
+    );
+  }
+
+  Widget? _remoteGroup(
+    AppLocalizations l10n,
+    ReadAloudProvider provider,
+    String query,
+    ReadAloudState? cubitState,
+  ) {
+    final providerMatches = query.isEmpty || _contains(provider.name, query) || _contains(provider.id, query);
+    final rows = <_RowSpec>[];
+    for (final model in provider.models) {
+      final key = _key(provider.id, model.id);
+      final voices = _voices[key];
+      final modelMatches = providerMatches || _contains(model.name, query) || _contains(model.id, query);
+      final matchingVoices = voices == null
+          ? const <ReadAloudVoice>[]
+          : [
+              for (final voice in voices)
+                if (query.isEmpty || _contains(voice.id, query) || _contains(voice.name, query)) voice,
+            ];
+      if (query.isNotEmpty && !modelMatches && matchingVoices.isEmpty) continue;
+      if (voices != null && voices.length == 1) {
+        rows.add(
+          _ModelRowSpec(
+            providerId: provider.id,
+            model: model,
+            isLocal: false,
+            voices: voices,
+            voiceCount: provider.voiceCount,
+            accountVoices: provider.voiceCount == null,
+            singleVoice: voices.single,
+            showArrow: false,
+          ),
+        );
+        continue;
+      }
+      final voiceOnly = !modelMatches && query.isNotEmpty && matchingVoices.isNotEmpty;
+      final expanded = _expanded.contains(key) || voiceOnly;
+      rows.add(
+        _ModelRowSpec(
+          providerId: provider.id,
+          model: model,
+          isLocal: false,
+          voices: voices,
+          voiceCount: provider.voiceCount,
+          accountVoices: provider.voiceCount == null,
+          expanded: expanded,
+          showArrow: voices == null || voices.length > 1,
+        ),
+      );
+      if (!expanded) continue;
+      if (voices == null) {
+        rows.add(
+          _StatusRowSpec(providerId: provider.id, model: model, errorCode: _voiceErrors[key]),
+        );
+      } else {
+        for (final voice in (voiceOnly ? matchingVoices : voices)) {
+          rows.add(_VoiceRowSpec(providerId: provider.id, isLocal: false, model: model, voice: voice));
+        }
+      }
+    }
+    if (rows.isEmpty) return null;
+    return SliverPickerGroup(
+      key: ModelsChangeKeys.readAloudProvider(provider.id),
+      headerName: provider.name,
+      headerIcon: ModelBrandIcon(providerId: provider.id, displayName: provider.name, size: 18),
+      headerSelected: _chosenProviderId == provider.id,
+      headerCountLabel: '${provider.models.length}',
+      itemCount: rows.length,
+      itemBuilder: (context, index) => _buildRow(l10n, rows[index], cubitState),
+    );
+  }
+
+  bool _contains(String? value, String query) {
+    if (query.isEmpty) return true;
+    return value != null && value.toLowerCase().contains(query);
+  }
+
+  bool _voiceMatches(AppLocalizations l10n, ReadAloudVoice voice, {required bool isLocal, required String query}) {
+    if (query.isEmpty) return true;
+    final title = _voiceTitle(l10n, voice, isLocal: isLocal);
+    return _contains(voice.id, query) || _contains(voice.name, query) || _contains(title, query);
+  }
+
+  String _voiceTitle(AppLocalizations l10n, ReadAloudVoice voice, {required bool isLocal}) {
+    if (isLocal) {
+      final gender = _genderLabel(l10n, voice.gender);
+      if (gender != null) return gender;
+    }
+    return voice.name;
+  }
+
+  String? _voiceLine(AppLocalizations l10n, ReadAloudVoice voice, {required bool isLocal}) {
+    final gender = isLocal ? null : _genderLabel(l10n, voice.gender);
+    final parts = <String>[
+      if (gender != null) gender,
+      if (isLocal) l10n.modelsReadAloudEgyptian,
+      if (voice.language case final language?) language,
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  String? _genderLabel(AppLocalizations l10n, String? gender) => switch (gender) {
+    'male' || 'masculine' => l10n.modelsReadAloudMan,
+    'female' || 'feminine' => l10n.modelsReadAloudWoman,
+    _ => null,
+  };
+
+  String? _chosenVoiceLabel(AppLocalizations l10n, _ModelRowSpec spec) {
+    final voiceId = _chosenVoiceId;
+    if (voiceId == null) return null;
+    if (_chosenProviderId != spec.providerId || _chosenModelId != spec.model.id) return null;
+    final voices = spec.voices;
+    if (voices != null) {
+      for (final voice in voices) {
+        if (voice.id == voiceId) return _voiceTitle(l10n, voice, isLocal: spec.isLocal);
+      }
+    }
+    if (spec.isLocal) return _genderLabel(l10n, voiceId) ?? voiceId;
+    return voiceId;
+  }
+
+  String _modelSubtitle(AppLocalizations l10n, _ModelRowSpec spec) {
+    final countText = spec.accountVoices
+        ? l10n.modelsReadAloudAccountVoices
+        : l10n.modelsReadAloudVoiceCount(spec.voiceCount ?? 0);
+    final voiceLabel = _chosenVoiceLabel(l10n, spec);
+    if (voiceLabel == null) return countText;
+    // An LTR isolate keeps a Latin voice name in its own order inside Arabic.
+    return '${l10n.modelsReadAloudVoiceOf('\u2068$voiceLabel\u2069')} · $countText';
+  }
+
+  bool _isChosenVoice(String providerId, String modelId, String voiceId) =>
+      _chosenProviderId == providerId && _chosenModelId == modelId && _chosenVoiceId == voiceId;
+
+  Widget _buildRow(AppLocalizations l10n, _RowSpec spec, ReadAloudState? cubitState) {
+    switch (spec) {
+      case _NotInstalledLocalRow(:final local):
+        final parts = <String>[
+          if (modelsChangeByteLabel(l10n, local.downloadBytes) case final size?) size,
+          l10n.modelsComingSoon,
+        ];
+        return PickerRow(
+          key: ModelsChangeKeys.readAloudLocalRow,
+          title: l10n.modelsReadAloudEgyptianVoice,
+          subtitle: parts.join(' · '),
+        );
+      case _VoiceRowSpec(:final providerId, :final isLocal, :final model, :final voice):
+        final row = PickerRow(
+          key: ModelsChangeKeys.readAloudVoice(voice.id),
+          inset: 14,
+          title: _voiceTitle(l10n, voice, isLocal: isLocal),
+          subtitle: _voiceLine(l10n, voice, isLocal: isLocal),
+          leading: _sampleButton(l10n, providerId, model.id, voice, cubitState),
+          selected: _isChosenVoice(providerId, model.id, voice.id),
+          onTap: _selecting == null ? () => unawaited(_selectVoice(providerId, model, voice)) : null,
+        );
+        return _isChosenVoice(providerId, model.id, voice.id) ? KeyedSubtree(key: _chosenRowKey, child: row) : row;
+      case _StatusRowSpec(:final providerId, :final model, :final errorCode):
+        return _statusRow(l10n, providerId, model, errorCode);
+      case _ModelRowSpec(
+        :final providerId,
+        :final model,
+        :final isLocal,
+        :final voices,
+        :final expanded,
+        :final showArrow,
+        :final singleVoice,
+      ):
+        final title = isLocal ? l10n.modelsReadAloudEgyptianVoice : model.name;
+        final modelKey = ModelsChangeKeys.readAloudModel(model.id);
+        if (singleVoice != null) {
+          final chosen = _chosenProviderId == providerId &&
+              _chosenModelId == model.id &&
+              (_chosenVoiceId == null || _chosenVoiceId == singleVoice.id);
+          final row = PickerRow(
+            key: modelKey,
+            title: title,
+            subtitle: _voiceLine(l10n, singleVoice, isLocal: isLocal),
+            leading: _sampleButton(l10n, providerId, model.id, singleVoice, cubitState),
+            selected: chosen,
+            onTap: _selecting == null ? () => unawaited(_selectVoice(providerId, model, singleVoice)) : null,
+          );
+          return chosen ? KeyedSubtree(key: _chosenRowKey, child: row) : row;
+        }
+        final chosenModel = _chosenProviderId == providerId && _chosenModelId == model.id;
+        final voiceShown =
+            expanded &&
+            _chosenVoiceId != null &&
+            voices != null &&
+            voices.any((voice) => voice.id == _chosenVoiceId);
+        final selected = chosenModel && !voiceShown;
+        final row = PickerRow(
+          key: modelKey,
+          title: title,
+          subtitle: _modelSubtitle(l10n, spec),
+          selected: selected,
+          expanded: showArrow ? expanded : null,
+          onTap: showArrow ? () => _toggleModel(providerId, model.id) : null,
+        );
+        return selected ? KeyedSubtree(key: _chosenRowKey, child: row) : row;
+    }
+  }
+
+  Widget _sampleButton(
+    AppLocalizations l10n,
+    String providerId,
+    String modelId,
+    ReadAloudVoice voice,
+    ReadAloudState? cubitState,
+  ) {
+    final colors = ModelsChangeColors.of(context);
+    final cubit = widget.cubit;
+    final playing = cubitState?.sampleVoice == '$providerId|$modelId|${voice.id}';
+    return IconButton(
+      key: ModelsChangeKeys.readAloudSample(voice.id),
+      tooltip: playing ? l10n.stop : l10n.readAloud,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+      onPressed: cubit == null || (!playing && cubit.sampleBlocked)
+          ? null
+          : () => _toggleSample(providerId, modelId, voice),
+      icon: Icon(
+        playing ? Symbols.pause_circle : Symbols.play_circle,
+        size: 26,
+        color: colors.primary,
+      ),
+    );
+  }
+
+  Widget _statusRow(AppLocalizations l10n, String providerId, ReadAloudModel model, String? errorCode) {
+    if (errorCode == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 14),
+        child: Center(child: AppProgressIndicator(strokeWidth: 2)),
+      );
+    }
+    final colors = ModelsChangeColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            readAloudListErrorText(l10n, errorCode),
+            style: TextStyle(color: colors.muted, fontSize: 12.5),
+          ),
+          const SizedBox(height: 8),
+          ModelsChangeActionButton(
+            key: ModelsChangeKeys.readAloudVoicesRetry(model.id),
+            label: l10n.retry,
+            onPressed: () => unawaited(_loadVoices(_generation, only: _key(providerId, model.id))),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The built-in Sanad mark on its small light tile, as the provider header
+/// icon of the other picker windows.
+class _LocalProviderIcon extends StatelessWidget {
+  const _LocalProviderIcon();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
+    return Container(
+      width: 20,
+      height: 20,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: colors.text,
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Image.asset('assets/sanad_mark.png', fit: BoxFit.contain),
+    );
+  }
+}

@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
+import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_brand_icon.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -17,13 +19,14 @@ import 'package:sanad_client/features/settings/presentation/widgets/settings_pag
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import '../../helpers/pump_app.dart';
 import '../../mocks/mock_socket_service.dart';
 import 'support/models_page_fixtures.dart';
 
 /// The Agent side of the voice commands: programmable answers over the
-/// real client and socket plumbing, so the sheet, the cubit and the
+/// real client and socket plumbing, so the window, the cubit and the
 /// player all run for real.
 class _FakeReadAloudClient extends ReadAloudClient {
   _FakeReadAloudClient(this.socket)
@@ -39,10 +42,11 @@ class _FakeReadAloudClient extends ReadAloudClient {
   bool live = true;
   int optionsCalls = 0;
   Object? optionsError;
+  Completer<void>? optionsGate;
   Map<String, dynamic> optionsPayload = _optionsPayload(installed: true);
   final Map<String, List<Map<String, dynamic>>> voicesByModel = {
     'gemini-1|flash-lite': [
-      {'id': 'Kore', 'name': 'Kore'},
+      {'id': 'Kore', 'name': 'Kore', 'gender': 'female'},
       {'id': 'Puck', 'name': 'Puck', 'gender': 'male'},
     ],
     'gemini-1|flash': [
@@ -54,6 +58,7 @@ class _FakeReadAloudClient extends ReadAloudClient {
     ],
   };
   Object? voicesError;
+  Completer<void>? voicesGate;
   final List<String> voicesCalls = [];
   final List<Map<String, dynamic>> selects = [];
   Completer<Map<String, dynamic>>? selectGate;
@@ -65,6 +70,9 @@ class _FakeReadAloudClient extends ReadAloudClient {
   @override
   Future<Map<String, dynamic>> options(DeviceConfig device) async {
     optionsCalls++;
+    final gate = optionsGate;
+    optionsGate = null;
+    if (gate != null) await gate.future;
     if (optionsError != null) throw optionsError!;
     return Map<String, dynamic>.from(optionsPayload);
   }
@@ -76,6 +84,9 @@ class _FakeReadAloudClient extends ReadAloudClient {
     String model,
   ) async {
     voicesCalls.add('$providerId|$model');
+    final gate = voicesGate;
+    voicesGate = null;
+    if (gate != null) await gate.future;
     if (voicesError != null) throw voicesError!;
     return {
       'voices': voicesByModel['$providerId|$model'] ?? const [],
@@ -101,7 +112,10 @@ class _FakeReadAloudClient extends ReadAloudClient {
   }
 }
 
-Map<String, dynamic> _optionsPayload({required bool installed}) => {
+Map<String, dynamic> _optionsPayload({
+  required bool installed,
+  List<Map<String, dynamic>>? providers,
+}) => {
   'local_models': [
     {
       'id': 'eghelper',
@@ -114,27 +128,29 @@ Map<String, dynamic> _optionsPayload({required bool installed}) => {
       ],
     },
   ],
-  'providers': [
-    {
-      'provider_id': 'gemini-1',
-      'name': 'Gemini',
-      'default_model': 'flash',
-      'default_voice': 'Zephyr',
-      'models': [
-        {'id': 'flash-lite', 'name': 'Flash-Lite'},
-        {'id': 'flash', 'name': 'Flash'},
+  'providers':
+      providers ??
+      [
+        {
+          'provider_id': 'gemini-1',
+          'name': 'Gemini',
+          'default_model': 'flash-lite',
+          'default_voice': 'Kore',
+          'models': [
+            {'id': 'flash-lite', 'name': 'Flash-Lite'},
+            {'id': 'flash', 'name': 'Flash'},
+          ],
+          'voice_count': 30,
+        },
+        {
+          'provider_id': 'eleven-1',
+          'name': 'ElevenLabs',
+          'models': [
+            {'id': 'eleven_v4', 'name': 'Eleven v4'},
+          ],
+          'voice_count': null,
+        },
       ],
-      'voice_count': 30,
-    },
-    {
-      'provider_id': 'eleven-1',
-      'name': 'ElevenLabs',
-      'models': [
-        {'id': 'eleven_v4', 'name': 'Eleven v4'},
-      ],
-      'voice_count': null,
-    },
-  ],
 };
 
 class _FakePlayer implements ReadAloudPlayer {
@@ -175,18 +191,23 @@ const _cloudTask = {
   'ready': true,
 };
 
+const _localTask = {
+  'ability': 'read_aloud',
+  'state': 'chosen',
+  'executable': true,
+  'model': 'eghelper',
+  'voice': 'male',
+  'ready': true,
+};
+
 Future<void> _frames(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump(const Duration(milliseconds: 300));
   await tester.pump();
-}
-
-Future<void> _openReadAloud(WidgetTester tester) async {
-  final action = find.byKey(ModelsPageKeys.taskAction('read_aloud'));
-  await tester.ensureVisible(action);
   await tester.pump();
-  await tester.tap(action);
-  await _frames(tester);
+  await tester.pump();
+  await tester.pump();
 }
 
 class _Harness {
@@ -243,6 +264,8 @@ Future<_Harness> _pumpPage(
 
 AppLocalizations _l10n(WidgetTester tester) => AppLocalizations.of(tester.element(find.byType(ProvidersPage)))!;
 
+final _window = find.byKey(const Key('models_change_sheet_read_aloud'));
+
 Map<String, dynamic> _lastSample(_FakeReadAloudClient client) =>
     client.socket.capturedCommands.lastWhere(
           (c) => c['command'] == 'read_aloud.sample',
@@ -272,10 +295,16 @@ void _sampleDone(_FakeReadAloudClient client, {String? code}) {
   });
 }
 
-Future<void> _openGemini(WidgetTester tester) async {
-  await tester.tap(find.byKey(ModelsChangeKeys.readAloudProvider('gemini-1')));
+Future<void> _openReadAloud(WidgetTester tester) async {
+  final action = find.byKey(ModelsPageKeys.taskAction('read_aloud'));
+  await tester.ensureVisible(action);
+  await tester.pump();
+  await tester.tap(action);
   await _frames(tester);
+  await tester.pump();
 }
+
+PickerRow _row(WidgetTester tester, Key key) => tester.widget<PickerRow>(find.byKey(key));
 
 void main() {
   group('read-aloud row', () {
@@ -311,35 +340,48 @@ void main() {
     });
   });
 
-  group('first sheet', () {
-    testWidgets('phone Arabic: sections, counts, add provider, note', (
+  group('voice window', () {
+    testWidgets('phone Arabic: provider groups, model rows, add provider, note, no cloud chip', (
       tester,
     ) async {
       final h = await _pumpPage(tester, locale: const Locale('ar'));
       await _openReadAloud(tester);
       final l10n = _l10n(tester);
-      expect(find.byKey(ModelsChangeKeys.sheet('read_aloud')), findsOneWidget);
-      expect(find.text(l10n.modelsReadAloudOnDevice), findsOneWidget);
-      expect(find.text(l10n.modelsReadAloudEgyptianVoice), findsOneWidget);
+      expect(_window, findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('local')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('gemini-1')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('eleven-1')), findsOneWidget);
+      Finder inWindow(Finder finder) => find.descendant(of: _window, matching: finder);
+      expect(inWindow(find.text(l10n.modelsProviderSanad)), findsOneWidget);
+      expect(inWindow(find.text('Gemini')), findsOneWidget);
+      // Local model row; chosen Gemini model carries the voice line; other
+      // models show their count; account voices keep their line.
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('eghelper')), findsOneWidget);
       expect(
-        find.textContaining(l10n.modelsReadAloudManAndWoman),
+        inWindow(find.text(l10n.modelsReadAloudEgyptianVoice)),
         findsOneWidget,
       );
-      expect(find.text(l10n.modelsReadAloudConnectedProviders), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsOneWidget);
       expect(
-        find.text(l10n.modelsReadAloudCounts(2, 30)),
+        find.text(
+          '${l10n.modelsReadAloudVoiceOf('\u2068Kore\u2069')} · ${l10n.modelsReadAloudVoiceCount(30)}',
+        ),
         findsOneWidget,
       );
-      expect(
-        find.text(l10n.modelsReadAloudAccountVoices),
-        findsOneWidget,
-      );
+      // The single-voice Flash row carries its voice's line; the account
+      // voices row keeps its account label.
+      expect(_row(tester, ModelsChangeKeys.readAloudModel('flash')).subtitle, l10n.modelsReadAloudWoman);
+      expect(find.text(l10n.modelsReadAloudAccountVoices), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.readAloudAddProvider), findsOneWidget);
       expect(find.text(l10n.modelsReadAloudCloudNote), findsOneWidget);
+      // No cloud chip and no old section headings remain.
+      expect(inWindow(find.text(l10n.deviceRouteCloud)), findsNothing);
+      expect(inWindow(find.text('On this device')), findsNothing);
+      expect(inWindow(find.text('Connected providers')), findsNothing);
       expect(h.client.optionsCalls, 1);
     });
 
-    testWidgets('not installed local voice shows only the coming-soon state', (
+    testWidgets('not installed local voice: one row with its size and coming soon, no play, no voice rows', (
       tester,
     ) async {
       final client = _FakeReadAloudClient(
@@ -347,22 +389,26 @@ void main() {
       )..optionsPayload = _optionsPayload(installed: false);
       await _pumpPage(tester, client: client);
       await _openReadAloud(tester);
+      final l10n = _l10n(tester);
+      final local = find.byKey(ModelsChangeKeys.readAloudLocalRow);
+      expect(local, findsOneWidget);
       expect(
-        find.descendant(
-          of: find.byKey(ModelsChangeKeys.readAloudLocalRow),
-          matching: find.text(_l10n(tester).modelsComingSoon),
-        ),
-        findsOneWidget,
+        _row(tester, ModelsChangeKeys.readAloudLocalRow).subtitle,
+        '${l10n.dictationModelSizeMb('97')} · ${l10n.modelsComingSoon}',
       );
-      await tester.tap(find.byKey(ModelsChangeKeys.readAloudLocalRow));
+      expect(find.descendant(of: local, matching: find.byType(IconButton)), findsNothing);
+      // Scroll back to the top so the pinned local header does not cover it.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
+      await tester.pump();
+      await tester.tap(local);
       await _frames(tester);
-      expect(client.voicesCalls, isEmpty);
-      expect(find.byKey(ModelsChangeKeys.sheet('read_aloud_voices')), findsNothing);
+      expect(client.voicesCalls.where((c) => c.startsWith('local|')), isEmpty);
+      expect(client.selects, isEmpty);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('male')), findsNothing);
+      expect(_window, findsOneWidget);
     });
 
-    testWidgets('failed list shows a localized retry and recovers', (
-      tester,
-    ) async {
+    testWidgets('failed list shows a localized retry and recovers', (tester) async {
       final client =
           _FakeReadAloudClient(
               FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
@@ -383,9 +429,7 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.readAloudProvider('gemini-1')), findsOneWidget);
     });
 
-    testWidgets('offline Agent asks for a retry without asking options', (
-      tester,
-    ) async {
+    testWidgets('offline Agent asks for a retry without asking options', (tester) async {
       final client = _FakeReadAloudClient(
         FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
       )..live = false;
@@ -398,189 +442,475 @@ void main() {
       await _frames(tester);
       expect(client.optionsCalls, 1);
     });
-  });
 
-  group('second sheet', () {
-    testWidgets('preselects the Agent default for another provider', (tester) async {
-      final h = await _pumpPage(
-        tester,
-        task: {
-          ..._cloudTask,
-          'provider_instance_id': 'different-provider',
-        },
-      );
-      await _openReadAloud(tester);
-      await _openGemini(tester);
-      expect(h.client.voicesCalls, ['gemini-1|flash']);
-      expect(
-        find.descendant(
-          of: find.byKey(ModelsChangeKeys.readAloudVoice('Zephyr')),
-          matching: find.byType(ModelsChangeCheckMark),
-        ),
-        findsOneWidget,
-      );
-    });
-    testWidgets('wide layout preselects stored model and voice, stated genders only', (
-      tester,
-    ) async {
-      final h = await _pumpPage(tester, size: const Size(1400, 2200));
-      await _openReadAloud(tester);
-      await _openGemini(tester);
-      final l10n = _l10n(tester);
-      expect(find.byKey(ModelsChangeKeys.sheet('read_aloud_voices')), findsOneWidget);
-      expect(h.client.voicesCalls, ['gemini-1|flash-lite']);
-      // Stored voice is marked; a voice with no stated gender shows none.
-      final kore = find.byKey(ModelsChangeKeys.readAloudVoice('Kore'));
-      expect(
-        find.descendant(of: kore, matching: find.byType(ModelsChangeCheckMark)),
-        findsOneWidget,
-      );
-      expect(find.text(l10n.modelsReadAloudMan), findsOneWidget);
-      expect(find.text(l10n.modelsReadAloudSampleCost), findsOneWidget);
-      // The stored model button is the emphasized one.
-      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsOneWidget);
-    });
-
-    testWidgets('changing the model loads that model\'s voices', (tester) async {
-      final h = await _pumpPage(tester);
-      await _openReadAloud(tester);
-      await _openGemini(tester);
-      await tester.tap(find.byKey(ModelsChangeKeys.readAloudModel('flash')));
-      await _frames(tester);
-      expect(h.client.voicesCalls, ['gemini-1|flash-lite', 'gemini-1|flash']);
-      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Zephyr')), findsOneWidget);
-      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsNothing);
-    });
-
-    testWidgets('long model names wrap to two lines or take a full row, never cut', (
+    testWidgets('the chosen provider and voice carry the one check each; the chosen group is open at the start', (
       tester,
     ) async {
       final client = _FakeReadAloudClient(
         FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
       );
-      final payload = _optionsPayload(installed: true);
-      final gemini = Map<String, dynamic>.from(
-        (payload['providers'] as List).first as Map,
+      client.voicesByModel['gemini-1|flash'] = [
+        {'id': 'Zephyr', 'name': 'Zephyr', 'gender': 'female'},
+        {'id': 'Puck', 'name': 'Puck', 'gender': 'male'},
+      ];
+      final h = await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      final l10n = _l10n(tester);
+      expect(find.byKey(ModelsChangeKeys.sheet('read_aloud_voices')), findsNothing);
+      expect(h.client.voicesCalls.first, 'gemini-1|flash-lite');
+      PickerProviderHeader header(String id) => tester.widget<PickerProviderHeader>(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.readAloudProvider(id)),
+          matching: find.byType(PickerProviderHeader),
+        ),
       );
+      expect(header('gemini-1').selected, isTrue);
+      expect(header('local').selected, isFalse);
+      expect(header('eleven-1').selected, isFalse);
+      expect(header('gemini-1').countLabel, '2');
+      expect(header('local').countLabel, '1');
+      // Exactly two checks: the chosen provider and the chosen voice.
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('Kore')).selected, isTrue);
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('Puck')).selected, isFalse);
+      expect(_row(tester, ModelsChangeKeys.readAloudModel('flash-lite')).selected, isFalse);
+      // The chosen voice group is open with its voices; the other model is closed.
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Puck')), findsOneWidget);
+      expect(find.text(l10n.modelsReadAloudMan), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Zephyr')), findsNothing);
+      expect(find.text(l10n.modelsReadAloudSampleCost), findsOneWidget);
+      // Collapsing the chosen model moves the one check onto its row.
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsNothing);
+      expect(_row(tester, ModelsChangeKeys.readAloudModel('flash-lite')).selected, isTrue);
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      // Expanding another model shows its voices.
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudModel('flash')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Zephyr')), findsOneWidget);
+      expect(h.client.voicesCalls.where((c) => c == 'gemini-1|flash'), hasLength(1));
+    });
+
+    testWidgets('a model with a single voice has its play button in its row and no arrow', (
+      tester,
+    ) async {
+      await _pumpPage(
+        tester,
+        task: {
+          ..._cloudTask,
+          'model': 'flash',
+          'model_name': 'Flash',
+          'voice': 'Zephyr',
+          'voice_name': 'Zephyr',
+        },
+      );
+      await _openReadAloud(tester);
+      final row = find.byKey(ModelsChangeKeys.readAloudModel('flash'));
+      expect(row, findsOneWidget);
+      expect(
+        find.descendant(of: row, matching: find.byKey(ModelsChangeKeys.readAloudSample('Zephyr'))),
+        findsOneWidget,
+      );
+      expect(find.descendant(of: row, matching: find.byIcon(Icons.expand_more)), findsNothing);
+      expect(find.descendant(of: row, matching: find.byIcon(Icons.expand_less)), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Zephyr')), findsNothing);
+      expect(_row(tester, ModelsChangeKeys.readAloudModel('flash')).selected, isTrue);
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    });
+
+    testWidgets('tapping a single-voice model row chooses that voice', (tester) async {
+      final h = await _pumpPage(tester);
+      await _openReadAloud(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudModel('flash')));
+      await _frames(tester);
+      expect(h.client.selects, [
+        {'provider_id': 'gemini-1', 'model': 'flash', 'voice': 'Zephyr'},
+      ]);
+      expect(_window, findsNothing);
+    });
+
+    testWidgets('long model names wrap instead of being cut', (tester) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      final payload = _optionsPayload(installed: true);
+      final gemini = Map<String, dynamic>.from((payload['providers'] as List).first as Map);
       gemini['models'] = [
         {'id': 'alpha', 'name': 'Alpha'},
         {'id': 'mai', 'name': 'Microsoft Voice'},
-        {
-          'id': 'mai-long',
-          'name': 'Microsoft AI: MAI-Voice-2.1 - Extremely Long Edition',
-        },
+        {'id': 'mai-long', 'name': 'Microsoft AI: MAI-Voice-2.1 - Extremely Long Edition'},
         {'id': 'beta', 'name': 'Beta'},
       ];
       gemini['default_model'] = 'alpha';
       payload['providers'] = [gemini];
       client.optionsPayload = payload;
-      await _pumpPage(tester, client: client);
+      await _pumpPage(tester, client: client, size: const Size(320, 1400));
       await _openReadAloud(tester);
-      await _openGemini(tester);
-
-      final key = ModelsChangeKeys.readAloudModel;
-      final alpha = find.byKey(key('alpha'));
-      final mai = find.byKey(key('mai'));
-      final long = find.byKey(key('mai-long'));
-      final beta = find.byKey(key('beta'));
-      // Short names keep the half-width pair on one row.
-      expect(tester.getSize(alpha).width, tester.getSize(mai).width);
-      expect(tester.getTopLeft(mai).dy, tester.getTopLeft(alpha).dy);
-      // A name too long for two half-width lines takes its own full row.
-      expect(tester.getSize(long).width, greaterThan(tester.getSize(alpha).width * 1.8));
-      expect(tester.getTopLeft(long).dy, greaterThan(tester.getTopLeft(mai).dy));
-      expect(tester.getTopLeft(beta).dy, greaterThan(tester.getTopLeft(long).dy));
-      // Nothing is ellipsized; both long names render on two lines.
-      for (final name in const [
-        'Microsoft Voice',
-        'Microsoft AI: MAI-Voice-2.1 - Extremely Long Edition',
-      ]) {
+      const longName = 'Microsoft AI: MAI-Voice-2.1 - Extremely Long Edition';
+      for (final name in const ['Microsoft Voice', longName]) {
         final text = tester.widget<Text>(find.text(name));
         expect(text.overflow, isNot(TextOverflow.ellipsis), reason: name);
         expect(text.maxLines, isNot(1), reason: name);
-        expect(tester.getSize(find.text(name)).height, greaterThan(30), reason: name);
       }
+      expect(tester.getSize(find.text(longName)).height, greaterThan(30));
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a voice tap stores only after the Agent confirms', (
+    testWidgets('no brand icon before a model or a voice; the provider header has its icon', (
       tester,
     ) async {
+      await _pumpPage(tester);
+      await _openReadAloud(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.readAloudProvider('gemini-1')),
+          matching: find.byType(ModelBrandIcon),
+        ),
+        findsOneWidget,
+      );
+      for (final key in [
+        ModelsChangeKeys.readAloudModel('flash-lite'),
+        ModelsChangeKeys.readAloudModel('flash'),
+        ModelsChangeKeys.readAloudVoice('Kore'),
+        ModelsChangeKeys.readAloudModel('eghelper'),
+      ]) {
+        expect(
+          find.descendant(of: find.byKey(key), matching: find.byType(ModelBrandIcon)),
+          findsNothing,
+          reason: '$key',
+        );
+        expect(
+          find.descendant(of: find.byKey(key), matching: find.byType(Image)),
+          findsNothing,
+          reason: '$key',
+        );
+      }
+    });
+
+    testWidgets('Kore · 30 voices keeps its order in Arabic', (tester) async {
+      await _pumpPage(tester, locale: const Locale('ar'));
+      await _openReadAloud(tester);
+      final l10n = _l10n(tester);
+      final count = l10n.modelsReadAloudVoiceCount(30);
+      final line = '${l10n.modelsReadAloudVoiceOf('\u2068Kore\u2069')} · $count';
+      expect(find.text(line), findsOneWidget);
+      final text = tester.widget<Text>(find.text(line));
+      expect(text.textDirection, TextDirection.rtl);
+      expect(text.data!.indexOf('Kore'), lessThan(text.data!.indexOf(count)));
+    });
+
+    testWidgets('add provider row opens the add-provider flow', (tester) async {
+      await _pumpPage(tester);
+      await _openReadAloud(tester);
+      await tester.ensureVisible(find.byKey(ModelsChangeKeys.readAloudAddProvider));
+      await tester.pump();
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudAddProvider));
+      await _frames(tester);
+      expect(_window, findsNothing);
+      expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+    });
+
+    testWidgets('the chosen group is scrolled into view', (tester) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      final providers = [
+        for (var i = 0; i < 6; i++)
+          {
+            'provider_id': 'other-$i',
+            'name': 'Provider $i',
+            'models': [
+              {'id': 'm$i', 'name': 'Model $i'},
+            ],
+            'voice_count': 4,
+          },
+        {
+          'provider_id': 'gemini-1',
+          'name': 'Gemini',
+          'default_model': 'flash-lite',
+          'models': [
+            {'id': 'flash-lite', 'name': 'Flash-Lite'},
+          ],
+          'voice_count': 30,
+        },
+      ];
+      client.optionsPayload = _optionsPayload(installed: true, providers: providers);
+      await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      for (var i = 0; i < 14; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final voice = find.byKey(ModelsChangeKeys.readAloudVoice('Kore'));
+      expect(voice, findsOneWidget);
+      expect(voice.hitTestable(), findsOneWidget);
+      final rect = tester.getRect(voice);
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThanOrEqualTo(900));
+    });
+
+    testWidgets('a voice tap stores only after the Agent confirms', (tester) async {
       final h = await _pumpPage(tester);
       h.client.selectGate = Completer();
       await _openReadAloud(tester);
-      await _openGemini(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.readAloudVoice('Puck')));
       await _frames(tester);
       expect(h.client.selects, [
         {'provider_id': 'gemini-1', 'model': 'flash-lite', 'voice': 'Puck'},
       ]);
-      // Still open, and Puck is not marked while the write is pending.
-      expect(find.byKey(ModelsChangeKeys.sheet('read_aloud_voices')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(ModelsChangeKeys.readAloudVoice('Puck')),
-          matching: find.byType(ModelsChangeCheckMark),
-        ),
-        findsNothing,
-      );
+      expect(_window, findsOneWidget);
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('Puck')).selected, isFalse);
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('Kore')).selected, isTrue);
       h.client.selectGate!.complete(
         const {'provider_id': 'gemini-1', 'model': 'flash-lite', 'voice': 'Puck'},
       );
       await _frames(tester);
-      expect(find.byKey(ModelsChangeKeys.sheet('read_aloud')), findsNothing);
-      expect(find.byKey(ModelsChangeKeys.sheet('read_aloud_voices')), findsNothing);
+      expect(_window, findsNothing);
     });
 
-    testWidgets('a confirmation for another model does not close the sheet', (tester) async {
+    testWidgets('a confirmation for another model does not close the window', (tester) async {
       final h = await _pumpPage(tester);
       h.client.selectGate = Completer();
       await _openReadAloud(tester);
-      await _openGemini(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.readAloudVoice('Puck')));
       h.client.selectGate!.complete({'provider_id': 'gemini-1', 'model': 'flash', 'voice': 'Puck'});
       await _frames(tester);
-      expect(find.byKey(ModelsChangeKeys.sheet('read_aloud_voices')), findsOneWidget);
+      expect(_window, findsOneWidget);
       expect(find.text(_l10n(tester).modelsReadAloudErrorProviderChanged), findsOneWidget);
     });
 
-    testWidgets('a select refusal shows localized text and keeps the mark', (
-      tester,
-    ) async {
+    testWidgets('a select refusal shows localized text and keeps the mark', (tester) async {
       final h = await _pumpPage(tester);
       h.client.selectError = DeviceCommandException(
         'the provider has no key.',
         code: 'missing_key',
       );
       await _openReadAloud(tester);
-      await _openGemini(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.readAloudVoice('Puck')));
       await _frames(tester);
-      expect(
-        find.text(_l10n(tester).modelsReadAloudErrorMissingKey),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(ModelsChangeKeys.readAloudVoice('Kore')),
-          matching: find.byType(ModelsChangeCheckMark),
-        ),
-        findsOneWidget,
-      );
+      expect(find.text(_l10n(tester).modelsReadAloudErrorMissingKey), findsOneWidget);
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('Kore')).selected, isTrue);
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('Puck')).selected, isFalse);
     });
 
-    testWidgets('local voice: one model, two voices, no cost sentence', (
+    testWidgets('local voice: one provider group, one model row, two voices, no cost note', (
       tester,
     ) async {
-      final h = await _pumpPage(tester, locale: const Locale('ar'));
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      )..optionsPayload = _optionsPayload(installed: true, providers: const []);
+      final h = await _pumpPage(tester, client: client, task: _localTask);
       await _openReadAloud(tester);
-      await tester.tap(find.byKey(ModelsChangeKeys.readAloudLocalRow));
-      await _frames(tester);
-      expect(h.client.voicesCalls, ['local|eghelper']);
-      expect(find.byKey(ModelsChangeKeys.readAloudModel('eghelper')), findsNothing);
+      final l10n = _l10n(tester);
+      expect(h.client.voicesCalls, isEmpty);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('local')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('eghelper')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.readAloudVoice('male')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.readAloudVoice('female')), findsOneWidget);
-      expect(find.text(_l10n(tester).modelsReadAloudSampleCost), findsNothing);
+      expect(find.text(l10n.modelsReadAloudMan), findsWidgets);
+      expect(find.text(l10n.modelsReadAloudEgyptian), findsNWidgets(2));
+      expect(find.text(l10n.modelsReadAloudSampleCost), findsNothing);
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('male')).selected, isTrue);
+      expect(_row(tester, ModelsChangeKeys.readAloudVoice('female')).selected, isFalse);
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudVoice('female')));
+      await _frames(tester);
+      expect(h.client.selects, [
+        {'provider_id': 'local', 'model': 'eghelper', 'voice': 'female'},
+      ]);
+      expect(_window, findsNothing);
+    });
+  });
+
+  group('list first', () {
+    testWidgets('second opening shows the last rows and voices in the first frame, with the thin line', (
+      tester,
+    ) async {
+      final h = await _pumpPage(tester);
+      await _openReadAloud(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      expect(_window, findsNothing);
+
+      final gate = Completer<void>();
+      h.client.optionsGate = gate;
+      await tester.tap(find.byKey(ModelsPageKeys.taskAction('read_aloud')));
+      await tester.pump();
+      // First frame: the last answer is on screen, the line shows the re-read.
+      expect(_window, findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byType(AppProgressIndicator), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
+      gate.complete();
+      await _frames(tester);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsOneWidget);
+      expect(h.client.optionsCalls, 2);
+    });
+
+    testWidgets('the new answer replaces rows in place, keeping open groups and the typed search', (
+      tester,
+    ) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      client.voicesByModel['gemini-1|flash'] = [
+        {'id': 'Zephyr', 'name': 'Zephyr', 'gender': 'female'},
+        {'id': 'Puck', 'name': 'Puck', 'gender': 'male'},
+      ];
+      await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudModel('flash')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Zephyr')), findsOneWidget);
+      await tester.enterText(find.byKey(ModelsChangeKeys.readAloudSearchField), 'flash');
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('local')), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Zephyr')), findsOneWidget);
+
+      final scrollable = tester.state<ScrollableState>(
+        find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+      );
+      final offset = scrollable.position.pixels;
+
+      final gate = Completer<void>();
+      client.optionsGate = gate;
+      await tester.tap(find.byKey(const Key('picker_window_refresh_btn')));
+      await tester.pump();
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Zephyr')), findsOneWidget);
+      expect(
+        tester.widget<IconButton>(find.byKey(const Key('picker_window_refresh_btn'))).onPressed,
+        isNull,
+      );
+      final payload = _optionsPayload(installed: true);
+      final gemini = Map<String, dynamic>.from((payload['providers'] as List).first as Map);
+      gemini['models'] = [
+        {'id': 'flash-lite', 'name': 'Flash-Lite'},
+        {'id': 'flash', 'name': 'Flash'},
+        {'id': 'flash-max', 'name': 'Flash Max'},
+      ];
+      payload['providers'] = [gemini];
+      client.optionsPayload = payload;
+      gate.complete();
+      await _frames(tester);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(
+        tester.widget<TextField>(find.byKey(ModelsChangeKeys.readAloudSearchField)).controller!.text,
+        'flash',
+      );
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-max')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Zephyr')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('local')), findsNothing);
+      final after = tester.state<ScrollableState>(
+        find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+      );
+      expect(after.position.pixels, offset);
+    });
+
+    testWidgets('a failed quiet read keeps the list on screen', (tester) async {
+      final h = await _pumpPage(tester);
+      await _openReadAloud(tester);
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      final gate = Completer<void>();
+      h.client.optionsGate = gate;
+      h.client.optionsError = DeviceCommandException('timed out', code: 'timeout');
+      await tester.tap(find.byKey(ModelsPageKeys.taskAction('read_aloud')));
+      await tester.pump();
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      gate.complete();
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    });
+
+    testWidgets('a first opening with nothing read shows the spinner and no line', (tester) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      final gate = Completer<void>();
+      client.optionsGate = gate;
+      await _pumpPage(tester, client: client);
+      await tester.tap(find.byKey(ModelsPageKeys.taskAction('read_aloud')));
+      await tester.pump();
+      expect(_window, findsOneWidget);
+      expect(find.byType(AppProgressIndicator), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsNothing);
+      gate.complete();
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsOneWidget);
+      expect(find.byType(AppProgressIndicator), findsNothing);
+    });
+
+    testWidgets('cached voices stay while their quiet re-read is slow', (tester) async {
+      final h = await _pumpPage(tester);
+      await _openReadAloud(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      final gate = Completer<void>();
+      h.client.voicesGate = gate;
+      await tester.tap(find.byKey(ModelsPageKeys.taskAction('read_aloud')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Puck')), findsOneWidget);
+      gate.complete();
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsOneWidget);
+    });
+  });
+
+  group('search', () {
+    testWidgets('finds a provider, a model and a voice', (tester) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      client.voicesByModel['gemini-1|flash'] = [
+        {'id': 'Zephyr', 'name': 'Zephyr', 'gender': 'female'},
+        {'id': 'Aria', 'name': 'Aria', 'gender': 'female'},
+      ];
+      await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      final search = find.byKey(ModelsChangeKeys.readAloudSearchField);
+
+      await tester.enterText(search, 'eleven');
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('eleven-1')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('gemini-1')), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('local')), findsNothing);
+
+      await tester.enterText(search, 'Sanad');
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('local')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('eghelper')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('gemini-1')), findsNothing);
+
+      await tester.enterText(search, 'Flash-Lite');
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash')), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsOneWidget);
+
+      await tester.enterText(search, 'Puck');
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('flash')), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Puck')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.readAloudProvider('local')), findsNothing);
+
+      await tester.enterText(search, 'nothing-matches-this');
+      await _frames(tester);
+      expect(find.text(_l10n(tester).noMatchesFound), findsOneWidget);
     });
   });
 
@@ -588,16 +918,15 @@ void main() {
     testWidgets('a busy microphone cannot start a paid sample', (tester) async {
       final h = await _pumpPage(tester, microphoneBusy: () => true);
       await _openReadAloud(tester);
-      await _openGemini(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample('Kore')));
       await _frames(tester);
       expect(h.client.socket.capturedCommands.where((c) => c['command'] == 'read_aloud.sample'), isEmpty);
       expect(find.text(_l10n(tester).modelsReadAloudMicrophoneBusy), findsOneWidget);
     });
+
     testWidgets('double tap before rebuilding sends only one sample', (tester) async {
       final h = await _pumpPage(tester);
       await _openReadAloud(tester);
-      await _openGemini(tester);
       final play = find.byKey(ModelsChangeKeys.readAloudSample('Kore'));
       await tester.tap(play);
       await tester.tap(play);
@@ -605,12 +934,10 @@ void main() {
       expect(h.client.socket.capturedCommands.where((c) => c['command'] == 'read_aloud.sample'), hasLength(1));
       expect(h.cubit.state.sampleVoice, isNull);
     });
-    testWidgets('one press plays one sample in the interface language, tap stops', (
-      tester,
-    ) async {
+
+    testWidgets('one press plays one sample in the interface language, tap stops', (tester) async {
       final h = await _pumpPage(tester, locale: const Locale('ar'));
       await _openReadAloud(tester);
-      await _openGemini(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample('Kore')));
       await _frames(tester);
       final sample = _lastSample(h.client);
@@ -622,24 +949,18 @@ void main() {
       await tester.pump();
       expect(h.player.pushedBytes, isNotEmpty);
       expect(h.player.silent, isFalse);
-      // The same button is now the stop.
       await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample('Kore')));
       await _frames(tester);
       expect(h.player.silent, isTrue);
       expect(
-        h.client.socket.capturedCommands.where(
-          (c) => c['command'] == 'read_aloud.cancel',
-        ),
+        h.client.socket.capturedCommands.where((c) => c['command'] == 'read_aloud.cancel'),
         isNotEmpty,
       );
     });
 
-    testWidgets('another sample stops the first; leaving stops it too', (
-      tester,
-    ) async {
+    testWidgets('another sample stops the first; closing the window stops it too', (tester) async {
       final h = await _pumpPage(tester);
       await _openReadAloud(tester);
-      await _openGemini(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample('Kore')));
       await _frames(tester);
       _sampleAudio(h.client);
@@ -650,26 +971,20 @@ void main() {
       _sampleAudio(h.client);
       await tester.pump();
       expect(h.player.silent, isFalse);
-      // Back leaves the sheet: the sample stops.
-      await tester.tap(find.byTooltip(_l10n(tester).back));
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
       await _frames(tester);
       expect(h.player.silent, isTrue);
+      expect(_window, findsNothing);
     });
 
-    testWidgets('sample_not_cached shows localized text, never the raw code', (
-      tester,
-    ) async {
+    testWidgets('sample_not_cached shows localized text, never the raw code', (tester) async {
       final h = await _pumpPage(tester);
       await _openReadAloud(tester);
-      await _openGemini(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample('Kore')));
       await _frames(tester);
       _sampleDone(h.client, code: 'sample_not_cached');
       await _frames(tester);
-      expect(
-        find.text(_l10n(tester).modelsReadAloudErrorSampleNotCached),
-        findsOneWidget,
-      );
+      expect(find.text(_l10n(tester).modelsReadAloudErrorSampleNotCached), findsOneWidget);
       expect(find.textContaining('sample_not_cached'), findsNothing);
     });
 
@@ -680,7 +995,6 @@ void main() {
       h.client.voicesByModel['gemini-1|flash-lite']!.addAll([
         for (var i = 0; i < 28; i++) {'id': 'voice-$i', 'name': 'Voice $i'},
       ]);
-      // A reply is being read on the one cubit that owns the one player.
       h.cubit.setDevice(modelsPageDevice, capable: true);
       h.cubit.start('a1', [
         md.Document().parseLines(['Hello world.']),
@@ -698,7 +1012,6 @@ void main() {
         'reading_active',
       );
       await _openReadAloud(tester);
-      await _openGemini(tester);
       final l10n = _l10n(tester);
       expect(find.text(l10n.modelsReadAloudReadingActive).hitTestable(), findsOneWidget);
       expect(find.text(l10n.modelsReadAloudSampleCost).hitTestable(), findsOneWidget);

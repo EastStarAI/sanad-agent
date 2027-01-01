@@ -29,6 +29,7 @@ import 'package:sanad_client/features/provider_setup/data/provider_setup_client.
 import 'package:sanad_client/features/read_aloud/presentation/read_aloud_scope.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/phone_audio_handoff.dart';
@@ -57,6 +58,7 @@ class _FakeAgent {
           'download_bytes': 1024,
           'voices': [
             {'id': 'male', 'name': 'Egyptian Male', 'gender': 'male'},
+            {'id': 'female', 'name': 'Egyptian Female', 'gender': 'female'},
           ],
         },
       ],
@@ -1308,18 +1310,28 @@ void main() {
     PointerDeviceKind kind = PointerDeviceKind.touch,
     bool answerChoice = true,
   }) async {
+    agent.cloud.autoAnswerReadAloudCatalogue = true;
     if (answerChoice) {
-      agent.cloud.autoAnswerReadAloudCatalogue = true;
       agent.cloud.autoReadAloudChoice ??= {'provider_id': 'local', 'model': 'eghelper', 'voice': 'male'};
     }
     await tester.ensureVisible(button);
     await settle(tester);
     await tester.longPress(button, kind: kind);
     await settle(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    await settle(tester);
     await settle(tester);
   }
 
-  bool rowSelected(WidgetTester tester, Key key) => tester.widget<ModelsChangeRow>(find.byKey(key)).selected;
+  bool rowSelected(WidgetTester tester, Key key) => tester.widget<PickerRow>(find.byKey(key)).selected;
+
+  bool providerSelected(WidgetTester tester, Key key) => tester
+      .widget<PickerProviderHeader>(
+        find.descendant(of: find.byKey(key), matching: find.byType(PickerProviderHeader)),
+      )
+      .selected;
 
   Future<void> closeSheet(WidgetTester tester) async {
     Navigator.of(tester.element(voiceSheet)).pop();
@@ -1334,7 +1346,7 @@ void main() {
     expect(tester.getSemantics(button).getSemanticsData().hasAction(SemanticsAction.longPress), isTrue);
     await longPress(tester);
     expect(voiceSheet, findsOneWidget);
-    expect(find.byKey(ModelsChangeKeys.readAloudLocalRow), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.readAloudModel('eghelper')), findsOneWidget);
     expect(agent.speaks, isEmpty);
     expect(tooltip(tester), 'Read aloud');
     await closeSheet(tester);
@@ -1377,14 +1389,12 @@ void main() {
     agent.cloud.autoReadAloudChoice = {'provider_id': 'gemini-1', 'model': 'flash-lite', 'voice': 'Kore'};
     await longPress(tester);
     expect(voiceSheet, findsOneWidget);
-    expect(rowSelected(tester, ModelsChangeKeys.readAloudLocalRow), isFalse);
-    expect(rowSelected(tester, ModelsChangeKeys.readAloudProvider('gemini-1')), isTrue);
-    await tester.tap(find.byKey(ModelsChangeKeys.readAloudProvider('gemini-1')));
-    await settle(tester);
-    await tester.pump(const Duration(milliseconds: 300));
-    await settle(tester);
+    expect(providerSelected(tester, ModelsChangeKeys.readAloudProvider('gemini-1')), isTrue);
     expect(rowSelected(tester, ModelsChangeKeys.readAloudVoice('Kore')), isTrue);
     expect(rowSelected(tester, ModelsChangeKeys.readAloudVoice('Puck')), isFalse);
+    expect(rowSelected(tester, ModelsChangeKeys.readAloudModel('flash-lite')), isFalse);
+    // Exactly the chosen provider and the chosen voice carry a check.
+    expect(find.descendant(of: voiceSheet, matching: find.byIcon(Icons.check_circle)), findsNWidgets(2));
   });
 
   testWidgets('an unanswered state marks no voice as chosen', (tester) async {
@@ -1394,22 +1404,24 @@ void main() {
     await tester.pump(ReadAloudClient.stateTimeout + const Duration(milliseconds: 100));
     await settle(tester);
     await settle(tester);
+    await settle(tester);
     expect(voiceSheet, findsOneWidget);
-    expect(rowSelected(tester, ModelsChangeKeys.readAloudLocalRow), isFalse);
-    expect(rowSelected(tester, ModelsChangeKeys.readAloudProvider('gemini-1')), isFalse);
+    expect(providerSelected(tester, ModelsChangeKeys.readAloudProvider('local')), isFalse);
+    expect(providerSelected(tester, ModelsChangeKeys.readAloudProvider('gemini-1')), isFalse);
+    expect(find.descendant(of: voiceSheet, matching: find.byIcon(Icons.check_circle)), findsNothing);
   });
 
   testWidgets('a voice picked in the sheet is the voice of the next reading', (tester) async {
     await pump(tester, answers: ['Only one.']);
     await longPress(tester);
-    expect(rowSelected(tester, ModelsChangeKeys.readAloudLocalRow), isTrue);
-    await tester.tap(find.byKey(ModelsChangeKeys.readAloudLocalRow));
-    await settle(tester);
-    await tester.pump(const Duration(milliseconds: 300));
-    await settle(tester);
+    expect(providerSelected(tester, ModelsChangeKeys.readAloudProvider('local')), isTrue);
+    expect(rowSelected(tester, ModelsChangeKeys.readAloudVoice('male')), isTrue);
+    expect(rowSelected(tester, ModelsChangeKeys.readAloudVoice('female')), isFalse);
     await tester.tap(find.byKey(ModelsChangeKeys.readAloudVoice('female')));
     await settle(tester);
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
     await settle(tester);
     await settle(tester);
     expect(voiceSheet, findsNothing);
@@ -1427,10 +1439,21 @@ void main() {
     await longPress(tester);
     expect(voiceSheet, findsOneWidget);
     final addProvider = find.byKey(ModelsChangeKeys.readAloudAddProvider);
-    expect(addProvider, findsOneWidget);
+    final scrollable = find
+        .descendant(
+          of: find.descendant(of: voiceSheet, matching: find.byType(CustomScrollView)),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(addProvider, 200, scrollable: scrollable);
+    await settle(tester);
+    await tester.ensureVisible(addProvider);
+    await settle(tester);
     await tester.tap(addProvider);
     await settle(tester);
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
     await settle(tester);
     expect(voiceSheet, findsNothing);
     expect(find.byKey(const Key('add_provider_dialog')), findsOneWidget);
