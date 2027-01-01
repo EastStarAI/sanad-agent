@@ -104,7 +104,7 @@ All events are formatted in JSON and routed via FastAPI's Socket.IO manager.
       }
     }
     ```
-  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. The local and cloud routes also support `read_aloud.speak`, `read_aloud.cancel`, `read_aloud.state`, `read_aloud.options`, `read_aloud.voices` and `read_aloud.select`, with their read-aloud events. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
+  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. The local and cloud routes also support `read_aloud.speak`, `read_aloud.cancel`, `read_aloud.state`, `read_aloud.options`, `read_aloud.voices`, `read_aloud.select` and `read_aloud.package`, with their read-aloud events. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
   - Every routed command has a canonical `request_id`. The gateway records a
     short-lived private route from that identifier to the originating app
     socket before dispatching the command. It does not broadcast a generic
@@ -430,6 +430,19 @@ for an unknown field type or a missing required field (`invalid_request`).
     `missing_key`, `sign_in_invalid`; a stored choice that later becomes unusable stays stored with
     its reason. Refusals: `invalid_request`, `provider_not_found`, `unsupported_provider`,
     `missing_key`, `sign_in_invalid`, `unknown_model`, `unknown_voice`, `failed`.
+- **Command: `read_aloud.package`**
+  - `{"request_id", "action"}` with `action` one of `install`, `cancel`, `delete` for the one
+    device package (`eghelper`). Progress is `read_aloud.package_progress` `{package_id,
+    received_bytes, total_bytes, phase, bytes_per_second}`; endings are one
+    `read_aloud.package_status` `{package_id, hosted, installed, installing, download_bytes,
+    installed_bytes, install?}` or one `error` with a closed code (`invalid_request`,
+    `unsupported_platform`, `not_hosted`, `busy`, `storage_full`, `checksum_mismatch`,
+    `download_failed`, `extract_failed`, `failed`) and a fixed message — never both. Progress
+    and endings include `request_id` for origin delivery. While an
+    install runs, `read_aloud.options` carries its snapshot as `local_models[0].install`. The
+    download is daemon-scoped: a client that leaves is detached and hears nothing more, and
+    only `cancel` stops it. Full rules: `docs/technical/read_aloud.md` (task 1397).
+
 
 
 #### C. Reverse Tool Result

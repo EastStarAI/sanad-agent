@@ -427,14 +427,15 @@ class TtsVoiceStore {
     if (hadPrevious) await target.rename(rollback.path);
     try {
       await staging.rename(target.path);
-    } on Object catch (error) {
+    } on Object {
       if (await target.exists()) await target.delete(recursive: true);
       if (hadPrevious && await rollback.exists()) {
         await rollback.rename(target.path);
       }
-      throw SttException(
+      // The raw error can carry a local path; only the code may travel.
+      throw const SttException(
         'extract_failed',
-        'could not install the voice package: $error',
+        'could not install the voice package',
       );
     }
     if (await rollback.exists()) await rollback.delete(recursive: true);
