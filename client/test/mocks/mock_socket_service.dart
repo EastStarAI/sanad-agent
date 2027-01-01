@@ -183,6 +183,22 @@ class FakeSanadSocketService extends SanadSocketService {
         'payload': {'request_id': payload?['request_id'], ...autoReadAloudChoice!, 'ready': true},
       });
     }
+    if (command == 'read_aloud.package' && autoAnswerReadAloudCatalogue) {
+      final action = payload?['action'];
+      final locals = autoReadAloudOptions?['local_models'];
+      if (locals is List && locals.isNotEmpty && locals.first is Map) {
+        (locals.first as Map)['installed'] = action != 'delete';
+      }
+      debugEmitEvent({
+        'device_id': deviceId,
+        'event': 'read_aloud.package_status',
+        'payload': {
+          'request_id': payload?['request_id'],
+          'installing': false,
+          'installed': action != 'delete',
+        },
+      });
+    }
     if (command == 'read_aloud.options' && autoReadAloudOptions != null) {
       debugEmitEvent({
         'device_id': deviceId,

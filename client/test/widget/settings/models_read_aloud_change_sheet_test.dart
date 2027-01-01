@@ -782,10 +782,10 @@ void main() {
       );
       expect(find.text(l10n.modelsReadAloudVoiceCount(224)), findsNothing);
       // The window takes only the height its content needs, with the cost
-      // note in the footer below the list rather than over a row.
+      // note as the last line of the list rather than a fixed footer.
       final window = tester.widget<PickerWindow>(find.byType(PickerWindow));
       expect(window.fitContent, isTrue);
-      expect(window.footer, isNotNull);
+      expect(window.footer, isNull);
       final noteRect = tester.getRect(find.text(l10n.modelsReadAloudSampleCost));
       final addRect = tester.getRect(find.byKey(ModelsChangeKeys.readAloudAddProvider));
       expect(noteRect.top, greaterThanOrEqualTo(addRect.bottom));
@@ -874,6 +874,51 @@ void main() {
       final rect = tester.getRect(voice);
       expect(rect.top, greaterThanOrEqualTo(0));
       expect(rect.bottom, lessThanOrEqualTo(900));
+    });
+
+    testWidgets('the revealed model title clears the sticky provider header on a short phone', (
+      tester,
+    ) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      final providers = [
+        for (var i = 0; i < 6; i++)
+          {
+            'provider_id': 'other-$i',
+            'name': 'Provider $i',
+            'models': [
+              {'id': 'm$i', 'name': 'Model $i'},
+            ],
+            'voice_count': 4,
+          },
+        {
+          'provider_id': 'gemini-1',
+          'name': 'Gemini',
+          'default_model': 'flash-lite',
+          'models': [
+            {'id': 'flash-lite', 'name': 'Flash-Lite'},
+          ],
+          'voice_count': 30,
+        },
+      ];
+      client.optionsPayload = _optionsPayload(installed: true, providers: providers);
+      await _pumpPage(tester, client: client, size: const Size(402, 640));
+      await _openReadAloud(tester);
+      for (var i = 0; i < 14; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final header = tester.getRect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.readAloudProvider('gemini-1')),
+          matching: find.byType(PickerProviderHeader),
+        ),
+      );
+      final model = tester.getRect(find.byKey(ModelsChangeKeys.readAloudModel('flash-lite')));
+      final voice = tester.getRect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')));
+      expect(model.top, greaterThanOrEqualTo(header.bottom - 1), reason: 'model title under the header');
+      expect(voice.top, greaterThanOrEqualTo(header.bottom - 1));
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')).hitTestable(), findsOneWidget);
     });
 
     testWidgets('a voice tap stores only after the Agent confirms', (tester) async {
@@ -999,7 +1044,10 @@ void main() {
       await _frames(tester);
       final row = _row(tester, ModelsChangeKeys.readAloudLocalRow);
       expect(row.progress, closeTo(48 / 97, 0.001));
-      expect(row.subtitle, '49% · ${l10n.dictationModelSizeMb('97')}');
+      expect(row.subtitle, l10n.dictationDownloadProgressOf('48', '97'));
+      final cancel = tester.widget<IconButton>(find.byKey(ModelsChangeKeys.readAloudLocalCancel));
+      expect(cancel.tooltip, l10n.dictationCancelDownload);
+      expect(tester.getSize(find.byKey(ModelsChangeKeys.readAloudLocalCancel)).width, greaterThanOrEqualTo(44));
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsOneWidget);
     });
@@ -1533,7 +1581,7 @@ void main() {
       expect(find.textContaining('sample_not_cached'), findsNothing);
     });
 
-    testWidgets('a long list shows sample cost and the blocked reason without scrolling', (
+    testWidgets('a long list shows the blocked reason at once and the sample cost as its last lines', (
       tester,
     ) async {
       final h = await _pumpPage(tester);
@@ -1559,11 +1607,20 @@ void main() {
       await _openReadAloud(tester);
       final l10n = _l10n(tester);
       expect(find.text(l10n.modelsReadAloudReadingActive).hitTestable(), findsOneWidget);
-      expect(find.text(l10n.modelsReadAloudSampleCost).hitTestable(), findsOneWidget);
-      final button = tester.widget<IconButton>(
-        find.byKey(ModelsChangeKeys.readAloudSample('Kore')),
-      );
+      final button = tester.widget<IconButton>(find.byKey(ModelsChangeKeys.readAloudSample('Kore')));
       expect(button.onPressed, isNull);
+      // The standing cost note is the last line of the list, not a footer:
+      // it is reached by scrolling, after the add-provider row.
+      final cost = find.text(l10n.modelsReadAloudSampleCost);
+      final scrollable = find
+          .descendant(
+            of: find.descendant(of: _window, matching: find.byType(CustomScrollView)),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(cost, 200, scrollable: scrollable);
+      await tester.pump();
+      expect(cost.hitTestable(), findsOneWidget);
       h.cubit.stop();
     });
   });
