@@ -205,7 +205,9 @@ the package installer and the Client voice list are later cards.
   `windows_frontend.patch` to the verified frontend to select `espeak-ng.exe`
   on Windows and use UTF-8 for espeak; the helper's JSON pipes also use UTF-8.
   On Windows the CMake generator falls back from Visual Studio 17 2022 to
-  Visual Studio 18 2026 when only the newer compiler is installed.
+  Visual Studio 18 2026 when only the newer compiler is installed, and
+  `windows_espeak_has_include_next.patch` gives the espeak compat shims a
+  `__has_include_next` fallback (0) for MSVC versions without the directive.
   `check_helper.py` writes that manifest and compares the archived copy with
   the verified folder (digests, sizes, executable bits, the lowest macOS
   version of each target Mach-O slice — 14.0 for arm64 from onnxruntime
