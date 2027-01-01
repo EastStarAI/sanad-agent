@@ -1412,6 +1412,7 @@
   "noModelsMatch": "لا توجد نماذج تطابق «{query}»",
   "loadMoreModels": "تحميل المزيد ({count} إضافية)",
   "recentlyUsed": "المستخدمة مؤخرًا",
+  "modelSupportsPictures": "يدعم الصور",
   "pickerCountOf": "{shown} من {total}",
   "refreshUsage": "تحديث الاستخدام",
   "sessionRouteChanged": "تغيّر مسار الجلسة",

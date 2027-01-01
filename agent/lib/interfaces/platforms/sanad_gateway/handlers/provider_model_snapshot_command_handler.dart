@@ -1,9 +1,11 @@
+import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_discovery_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart';
 import 'package:sanad_agent/core/provider_runtime/recent_model_selection_service.dart';
+import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
 import '../sanad_protocol_bridge.dart';
@@ -23,6 +25,24 @@ class ProviderModelSnapshotCommandHandler {
   final ProviderAbilityCommandHandler abilityCommands;
   final SanadProtocolBridge bridge;
 
+  /// The engine's own capability resolution (Task 1430), answering each
+  /// model's `input_kinds` synchronously from the metadata already in the
+  /// cached row — no cache re-read, no network. When not injected (the
+  /// protocol bridge is at its size ceiling, so it cannot pass one more
+  /// constructor argument), the registered resolver is read from GetIt,
+  /// the same lazy pattern as the dictation page reader; absent there too,
+  /// the snapshot omits the field.
+  final RouteCapabilityResolver? routeCapabilities;
+
+  RouteCapabilityResolver? get _routeCapabilities {
+    final injected = routeCapabilities;
+    if (injected != null) return injected;
+    final getIt = GetIt.instance;
+    return getIt.isRegistered<RouteCapabilityResolver>()
+        ? getIt<RouteCapabilityResolver>()
+        : null;
+  }
+
   ProviderModelSnapshotCommandHandler({
     required this.instances,
     required this.repository,
@@ -30,6 +50,7 @@ class ProviderModelSnapshotCommandHandler {
     required this.abilities,
     required this.abilityCommands,
     required this.bridge,
+    this.routeCapabilities,
   });
 
   Future<Map<String, dynamic>> buildEnvelope(CanonicalEvent event) async {
@@ -126,6 +147,15 @@ class ProviderModelSnapshotCommandHandler {
         instances.zen.offered(instance, cachedModels),
         templateId: instance.templateId,
         protocol: instance.protocol,
+        inputKindsFor: _routeCapabilities == null
+            ? null
+            : (modelId, metadata) => _routeCapabilities!
+                  .resolveInputKindsSync(
+                    providerInstanceId: instance.id,
+                    modelId: modelId,
+                    modelMetadata: metadata,
+                  )
+                  .toWire(),
       ),
       ...discovery.toMap(instance),
       'abilities': abilityCommands.statesOf(instance),

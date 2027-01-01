@@ -9,12 +9,18 @@ class ProviderModelGroupDto {
   final ModelOptionsDto models;
   final bool liveFetchFailed;
 
+  /// Task 1430: the Agent's answered input kinds per model id (`image` ->
+  /// bool), holding only models/kinds with evidence. Empty when the Agent
+  /// answered nothing (an older Agent omits `input_kinds`).
+  final Map<String, Map<String, bool>> modelInputKinds;
+
   ProviderModelGroupDto({
     required this.providerId,
     required this.displayName,
     required this.runtimeReady,
     required this.models,
     this.liveFetchFailed = false,
+    this.modelInputKinds = const {},
   });
 
   factory ProviderModelGroupDto.fromJson(Map<String, dynamic> json) {

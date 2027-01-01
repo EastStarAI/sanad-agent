@@ -2012,6 +2012,65 @@ void main() {
       expect(kinds.audio, InputKindSupport.knownFalse);
       expect(kinds.video, InputKindSupport.knownFalse);
     });
+
+    // Task 1430: the model snapshot answers from metadata it already holds,
+    // so the resolver accepts supplied endpoint metadata instead of
+    // re-reading the model cache per model.
+    test('supplied metadata resolves every kind without a cache lookup', () {
+      const resolver = RouteCapabilityResolver();
+      final kinds = resolver.resolveInputKindsSync(
+        providerInstanceId: 'any-instance',
+        modelId: 'model-p',
+        modelMetadata: {
+          'modalities': {
+            'input': ['text', 'image', 'pdf'],
+          },
+        },
+      );
+      expect(kinds.toWire(), {
+        'image': true,
+        'pdf': true,
+        'audio': false,
+        'video': false,
+      });
+    });
+
+    test('no evidence anywhere yields an empty wire map, never a guess', () {
+      const resolver = RouteCapabilityResolver();
+      final kinds = resolver.resolveInputKindsSync(
+        providerInstanceId: 'any-instance',
+        modelId: 'mystery-model',
+        modelMetadata: const {},
+      );
+      expect(kinds.toWire(), isEmpty);
+    });
+
+    test('supplied metadata: the user override still wins', () {
+      final config = Config(
+        environment: const {},
+        modelAwarePolicy: ModelAwareRuntimePolicy(
+          contextModelLimits: const {},
+          compaction: ModelAwareRuntimePolicy.defaults.compaction,
+          modelCapabilities: {
+            'model-p': const ModelCapabilityOverride(
+              supportsImageInput: false,
+            ),
+          },
+        ),
+      );
+      final resolver = RouteCapabilityResolver(config: config);
+      final kinds = resolver.resolveInputKindsSync(
+        providerInstanceId: 'any-instance',
+        modelId: 'model-p',
+        modelMetadata: {
+          'modalities': {
+            'input': ['text', 'image'],
+          },
+        },
+      );
+      expect(kinds.image, InputKindSupport.knownFalse);
+      expect(kinds.toWire()['image'], isFalse);
+    });
   });
 
   test('only known-true authorizes a kind; unknown is never support', () {

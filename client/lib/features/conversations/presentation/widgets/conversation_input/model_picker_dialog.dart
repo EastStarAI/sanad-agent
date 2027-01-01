@@ -22,6 +22,7 @@ import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
 
 import 'model_brand_icon.dart';
+import 'model_picture_badge.dart';
 import 'model_picker_provider_usage.dart';
 
 /// Established widget keys of one chat picker surface. Every caller keeps the
@@ -81,8 +82,9 @@ class ModelPickerKeys {
 /// [PickerRow], [PickerProviderHeader], [PickerUsageRing]): the window glass,
 /// one sticky provider header, one row. Every provider and every model row shows
 /// its brand mark; the chosen provider and its chosen model carry the one check,
-/// and the chosen recently-used row is only tinted. The row's trailing sign slot
-/// stays free for the model picture badge (task 1430).
+/// and the chosen recently-used row is only tinted. A model's trailing sign
+/// slot carries its picture badge (task 1430) when the Agent answered that
+/// the model accepts images — no sign for no or unknown — before the check.
 ///
 /// The catalog state lives in one [ProviderRuntimeCubit] per window, bound to
 /// the device the window was opened for. The last answer per device is kept by
@@ -635,7 +637,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
       slivers.add(
         SliverPickerGroup(
           itemCount: recent.length,
-          itemBuilder: (context, index) => _buildRecentRow(context, recent, index),
+          itemBuilder: (context, index) => _buildRecentRow(context, state, recent, index),
         ),
       );
     }
@@ -844,7 +846,30 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     );
   }
 
-  Widget _buildRecentRow(BuildContext context, List<RecentModelDto> recent, int index) {
+  /// The trailing signs of one model row (task 1430): the picture badge when
+  /// the Agent answered image=yes for this model, nothing for no or unknown.
+  /// A second sign later joins the same row beside the badge.
+  Widget? _modelSigns(ProviderModelGroupDto? group, String modelId) {
+    if (group?.modelInputKinds[modelId]?['image'] != true) return null;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [ModelPictureBadge(key: Key('model_picture_badge_$modelId'))],
+    );
+  }
+
+  ProviderModelGroupDto? _groupOf(ProviderRuntimeState state, String providerId) {
+    for (final group in state.groups) {
+      if (group.providerId == providerId) return group;
+    }
+    return null;
+  }
+
+  Widget _buildRecentRow(
+    BuildContext context,
+    ProviderRuntimeState state,
+    List<RecentModelDto> recent,
+    int index,
+  ) {
     final item = recent[index];
     final label = item.instanceDisplayName != null
         ? '${item.instanceDisplayName} / ${item.modelId}'
@@ -859,6 +884,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         modelName: item.modelId,
         size: 20,
       ),
+      trailing: _modelSigns(_groupOf(state, item.instanceId), item.modelId),
       // The recently used chosen row is only tinted; the one check stays on
       // the chosen model under its provider.
       selected: _isChosenModel(item.instanceId, item.modelId),
@@ -883,8 +909,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         modelName: model,
         size: 20,
       ),
-      // The trailing sign slot stays free for the model picture badge (1430).
-      trailing: null,
+      trailing: _modelSigns(group, model),
       selected: isSelected,
       highlighted: _isFocused(group.providerId, model),
       enabled: !_saving,

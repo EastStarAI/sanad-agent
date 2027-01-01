@@ -43,6 +43,17 @@ class ModelInputKinds {
   /// Whether the model's own declaration may authorize sending [kind].
   bool authorizes(ProviderInputKind kind) =>
       of(kind) == InputKindSupport.knownTrue;
+
+  /// Wire shape for the model snapshot (Task 1430): one `input_kinds` map
+  /// keyed by kind wire name, holding only kinds with evidence — `true` for
+  /// known-true, `false` for known-false. Unknown kinds are absent, so an
+  /// empty map means the whole field is omitted and the Client reads
+  /// unknown. A new kind beside `image` later needs no shape change.
+  Map<String, bool> toWire() => {
+    for (final kind in ProviderInputKind.values)
+      if (of(kind) != InputKindSupport.unknown)
+        kind.wireName: of(kind) == InputKindSupport.knownTrue,
+  };
 }
 
 /// Identifiable local image capability rejection thrown before lossy dispatch
@@ -261,12 +272,18 @@ class RouteCapabilityResolver {
   ModelInputKinds resolveInputKindsSync({
     required String providerInstanceId,
     required String modelId,
+    Map<String, Object?>? modelMetadata,
   }) {
     final override = _config?.modelAwarePolicy.capabilityOverrideFor(modelId);
     final curated = _curatedDeclarations[modelId];
     Map<String, Object?>? loadedMetadata;
     var metadataLoaded = false;
     Map<String, Object?>? metadata() {
+      // A caller that already holds the cached entry's metadata (the model
+      // snapshot projection, Task 1430) supplies it, so answering for many
+      // models never re-reads the model cache per model. Tiers below the
+      // override are unchanged.
+      if (modelMetadata != null) return modelMetadata;
       if (!metadataLoaded) {
         metadataLoaded = true;
         loadedMetadata = _lookupCachedModelOption(

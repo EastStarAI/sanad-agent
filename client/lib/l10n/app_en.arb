@@ -2577,6 +2577,10 @@
     }
   },
   "recentlyUsed": "Recently Used",
+  "modelSupportsPictures": "Supports pictures",
+  "@modelSupportsPictures": {
+    "description": "Meaning of the picture badge shown beside a model that accepts image input in the model picker."
+  },
   "pickerCountOf": "{shown} of {total}",
   "@pickerCountOf": {
     "placeholders": {
