@@ -7,6 +7,7 @@ import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubi
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_transcription_picker.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_transcription_picker_ownership.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import 'settings_widgets.dart';
@@ -17,7 +18,7 @@ import 'settings_widgets.dart';
 /// snapshot), so enabled state, selected model, readiness, size and the busy
 /// flag always match what the composer mic reports. The section owns no runtime
 /// state and never reads `config.yaml` itself.
-class DictationSettingsCard extends StatelessWidget {
+class DictationSettingsCard extends StatefulWidget {
   const DictationSettingsCard({
     super.key,
     required this.device,
@@ -37,8 +38,53 @@ class DictationSettingsCard extends StatelessWidget {
   final ValueChanged<bool> onToggle;
 
   @override
+  State<DictationSettingsCard> createState() => _DictationSettingsCardState();
+}
+
+class _DictationSettingsCardState extends State<DictationSettingsCard> {
+  TranscriptionPickerSession? _session;
+
+  void _closeSession() {
+    final session = _session;
+    _session = null;
+    session?.close();
+  }
+
+  @override
+  void didUpdateWidget(covariant DictationSettingsCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.device.id != widget.device.id) _closeSession();
+  }
+
+  @override
+  void dispose() {
+    _closeSession();
+    super.dispose();
+  }
+
+  Future<void> _openPicker() async {
+    if (_session != null) return;
+    final device = widget.device;
+    late final TranscriptionPickerSession session;
+    session = TranscriptionPickerSession(
+      isStillCurrent: () => mounted && widget.device.id == device.id,
+    );
+    _session = session;
+    await showTranscriptionPicker(
+      context,
+      device: device,
+      cubit: context.read<DictationCubit>(),
+      session: session,
+    );
+    if (identical(_session, session)) _session = null;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final dictation = widget.dictation;
+    final enabled = widget.enabled;
+    final onToggle = widget.onToggle;
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final model = dictation.selectedModel;
@@ -134,13 +180,7 @@ class DictationSettingsCard extends StatelessWidget {
             alignment: AlignmentDirectional.centerEnd,
             child: TextButton(
               key: const Key('device_settings_dictation_manage'),
-              onPressed: () => unawaited(
-                showTranscriptionPicker(
-                  context,
-                  device: device,
-                  cubit: context.read<DictationCubit>(),
-                ),
-              ),
+              onPressed: () => unawaited(_openPicker()),
               child: Text(l10n.deviceSettingsDictationManage),
             ),
           ),

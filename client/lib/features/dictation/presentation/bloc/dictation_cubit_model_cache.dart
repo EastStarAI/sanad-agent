@@ -3,10 +3,11 @@ part of 'dictation_cubit.dart';
 /// Per-device model projection memory: the last status answer a device gave
 /// in this run of the app, so every picker window opens on the list it
 /// already knows for that device and re-reads behind a thin progress line.
-extension DictationModelCache on DictationCubit {
+extension DictationModelCacheProjection on DictationCubit {
   /// The last status answer read for [deviceId] in this run, or null when
   /// nothing was ever read for that device.
-  DictationModelStatus? cachedModelFor(String deviceId) => _modelByDevice[deviceId];
+  DictationModelStatus? cachedModelFor(String deviceId) =>
+      _modelCache.modelFor(deviceId);
 
   /// True while at least one status read for [deviceId] is in flight.
   bool modelReadingFor(String deviceId) => (_readingByDevice[deviceId] ?? 0) > 0;
@@ -16,7 +17,7 @@ extension DictationModelCache on DictationCubit {
   void _projectDevice(String deviceId) {
     _projectionDeviceId = deviceId;
     if (isClosed) return;
-    final cached = _modelByDevice[deviceId] ?? const DictationModelStatus();
+    final cached = _modelCache.modelFor(deviceId) ?? const DictationModelStatus();
     final updating = (_readingByDevice[deviceId] ?? 0) > 0;
     if (state.modelDeviceId == deviceId &&
         state.modelUpdating == updating &&
@@ -49,9 +50,12 @@ extension DictationModelCache on DictationCubit {
     if (deviceId == _projectionDeviceId) _projectDevice(deviceId);
   }
 
-  /// Stores [model] as [deviceId]'s answer and returns it.
+  /// Stores [model] as [deviceId]'s answer and returns it. A departed device
+  /// never gets its answers written back by a late reply.
   DictationModelStatus _storeModel(String? deviceId, DictationModelStatus model) {
-    if (deviceId != null) _modelByDevice[deviceId] = model;
+    if (deviceId != null && _modelCache.isLive(deviceId)) {
+      _modelCache.remember(deviceId, model);
+    }
     return model;
   }
 
@@ -59,7 +63,7 @@ extension DictationModelCache on DictationCubit {
   /// own cached answer, never another device's rows.
   DictationModelStatus _modelBaseFor(String? deviceId) {
     if (deviceId == null) return state.model;
-    final cached = _modelByDevice[deviceId];
+    final cached = _modelCache.modelFor(deviceId);
     if (cached != null) return cached;
     return state.modelDeviceId == deviceId ? state.model : const DictationModelStatus();
   }
@@ -69,6 +73,7 @@ extension DictationModelCache on DictationCubit {
   /// visible projection belongs to another device.
   void _applyModel(DictationModelStatus model, {String? deviceId}) {
     final target = deviceId ?? _projectionDeviceId ?? _lastCommandDevice?.id;
+    if (target != null && !_modelCache.isLive(target)) return;
     final stored = _storeModel(target, model);
     if (isClosed) return;
     _emitState(

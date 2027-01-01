@@ -247,7 +247,7 @@ class _RenderPickerGroupBox extends RenderProxySliver {
     final geometry = this.geometry!;
     // Local coordinates: pushClipRRect shifts by the paint offset itself.
     final rect = Rect.fromLTWH(0, 0, constraints.crossAxisExtent, geometry.paintExtent);
-    final top = constraints.scrollOffset <= 0 ? _radius : 0.0;
+    const top = _radius;
     final reachedEnd = constraints.scrollOffset + geometry.paintExtent >= geometry.scrollExtent - 0.5;
     final bottom = reachedEnd ? _radius : 0.0;
     final rrect = RRect.fromRectAndCorners(

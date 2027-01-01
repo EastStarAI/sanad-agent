@@ -49,52 +49,71 @@ class PickerProviderHeader extends StatelessWidget {
     final scheme = theme.colorScheme;
     final baseTint = tint ?? scheme.primary.withValues(alpha: 0.16);
     final color = overlapsContent ? Color.alphaBlend(baseTint, scheme.surface) : baseTint;
-    return Container(
-      decoration: BoxDecoration(
-        color: color,
-        border: overlapsContent
-            ? Border(
-                bottom: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.5),
-                  width: 1,
-                ),
-              )
-            : null,
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      alignment: AlignmentDirectional.centerStart,
-      child: Row(
-        children: [
-          if (icon != null) ...[icon!, const SizedBox(width: 8)],
-          Flexible(
-            // A long name ellipsizes on the row but stays fully readable
-            // in its tooltip (the sticky extent cannot grow a second line).
-            child: Tooltip(
-              message: name,
-              child: Text(
-                name,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
+    return ClipRRect(
+      // The header band sits on the group's rounded top; clip it even while
+      // the header is pinned over scrolled rows so its corners never square
+      // out past the group box.
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+      child: Container(
+        decoration: BoxDecoration(
+          color: color,
+          border: overlapsContent
+              ? Border(
+                  bottom: BorderSide(
+                    color: scheme.outlineVariant.withValues(alpha: 0.5),
+                    width: 1,
+                  ),
+                )
+              : null,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        alignment: AlignmentDirectional.centerStart,
+        child: Row(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  if (icon != null) ...[icon!, const SizedBox(width: 8)],
+                  Flexible(
+                    // A long name ellipsizes on the row but stays fully readable
+                    // in its tooltip (the sticky extent cannot grow a second line).
+                    child: Tooltip(
+                      message: name,
+                      child: Text(
+                        name,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (selected) ...[
+                    const SizedBox(width: 8),
+                    Icon(Icons.check_circle, size: 14, color: scheme.primary),
+                  ],
+                  if (errorSlot != null) ...[
+                    const SizedBox(width: 8),
+                    errorSlot!,
+                  ],
+                  if (usageSlot != null) ...[
+                    const SizedBox(width: 8),
+                    usageSlot!,
+                  ],
+                ],
               ),
             ),
-          ),
-          if (selected) ...[
-            const SizedBox(width: 8),
-            Icon(Icons.check_circle, size: 14, color: scheme.primary),
+            if (countLabel != null) ...[
+              const SizedBox(width: 8),
+              Text(
+                countLabel!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ],
-          if (errorSlot != null) ...[const SizedBox(width: 8), errorSlot!],
-          if (usageSlot != null) ...[const SizedBox(width: 8), usageSlot!],
-          const Spacer(),
-          if (countLabel != null)
-            Text(
-              countLabel!,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }

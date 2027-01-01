@@ -592,7 +592,10 @@ void main() {
       );
       expect(find.byKey(const Key('dictation_download_whisper-en')), findsNothing);
       expect(find.byKey(const Key('dictation_download_whisper-small')), findsOneWidget);
-      expect(find.text(_l10n(tester).modelsChangeAudioNeverLeaves), findsOneWidget);
+      final l10n = _l10n(tester);
+      expect(find.text(l10n.modelsSanadNote), findsOneWidget);
+      expect(find.text(l10n.modelsChangeAudioNeverLeaves), findsNothing);
+      expect(find.text(l10n.dictationSheetIntro), findsNothing);
       expect(find.textContaining('with your key'), findsNothing);
     });
 
@@ -1355,28 +1358,50 @@ void main() {
 
     testWidgets('switching the inspected device closes the pending sheet', (tester) async {
       final dictation = modelsDictation();
-      await pumpModelsPage(
-        tester,
-        size: const Size(402, 900),
-        payload: modelsPayload(page: _pageWithGroq()),
-        dictation: dictation.cubit,
+      tester.view.physicalSize = const Size(402, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final commands = FakeModelsCommands(
+        response: modelsPayload(page: _pageWithGroq()),
       );
+      final pageClient = ProviderPageClient(commands);
+      final settingsClient = FakeModelsSettings();
+      final other = DeviceConfig(id: 'dev-2', name: 'Other', isOnline: true);
+      var inspected = modelsPageDevice;
+      late StateSetter changeDevice;
+      await pumpTestApp(
+        tester,
+        dictationCubit: dictation.cubit,
+        child: StatefulBuilder(
+          builder: (context, setState) {
+            changeDevice = setState;
+            return ProvidersPage(
+              key: const ValueKey('providers-page-switch'),
+              device: inspected,
+              pageClient: pageClient,
+              settingsClient: settingsClient,
+              providerSetupClient: FakeProviderSetup(
+                instances: instanceJsons(),
+                templates: providerTemplates(),
+              ),
+            );
+          },
+        ),
+      );
+      await _frames(tester);
       await _openTranscription(tester, width: 402);
       dictation.transport.controller.add(_statusWithSource(_internalSource));
       await _frames(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
       await tester.pump();
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+      final selectsBefore = dictation.transport.commands
+          .where((c) => c == 'selectTranscriptionSource')
+          .length;
 
-      // The inspected device switches to B while A's save is outstanding;
-      // B answers its own status ask. A's sheet must already be closed and
-      // must not take B's (or a late A) answer.
-      final other = DeviceConfig(id: 'dev-2', name: 'Other', isOnline: true);
-      final switched = dictation.cubit.refreshStatus(other);
-      await tester.pump();
-      dictation.transport.controller.add(_statusWithSource(_internalSource));
-      await tester.pump();
-      await switched;
+      // The inspected device switches to B while A's save is outstanding.
+      // The window and its pending save belong to A, so it closes at once.
+      changeDevice(() => inspected = other);
       await _frames(tester);
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
 
@@ -1387,6 +1412,13 @@ void main() {
       });
       await _frames(tester);
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+      expect(
+        dictation.transport.commands
+            .where((c) => c == 'selectTranscriptionSource')
+            .length,
+        selectsBefore,
+        reason: 'no further command leaves the closed window',
+      );
     });
 
     testWidgets('losing the transport while pending shows the usual error', (tester) async {

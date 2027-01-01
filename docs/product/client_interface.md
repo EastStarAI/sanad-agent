@@ -556,7 +556,9 @@ one sticky provider header, one group box and one row:
 - `PickerProviderHeader` (+ `PickerProviderHeaderDelegate` for the sticky
   sliver form) — the coloured see-through provider tint: icon slot, name,
   a check only when something in the group is chosen, an error-sign slot,
-  the usage slot, and the count at the far end. While stuck it turns opaque
+  the usage slot, and the count anchored at the far edge (mirrored in RTL).
+  Its tinted header band is clipped to the group's rounded top corners,
+  including while pinned. While stuck it turns opaque
   so rows beneath stay unreadable; a name too long for the row ellipsizes
   but stays fully readable in its tooltip.
 - `PickerGroup` — one rounded box holding a header and its rows with thin
@@ -564,6 +566,8 @@ one sticky provider header, one group box and one row:
   that does not scroll. `SliverPickerGroup` is its scrolling form for a
   window body: one rounded, clipped, see-through box whose header sticks
   only while its own group scrolls (leaving as the next group arrives),
+  with its tinted band clipped to the rounded corners in both the resting
+  and pinned states,
   with lazily built rows (a 300-row list builds only what is near the
   viewport), dividers, the expand row, and the body's side padding and
   inter-group gap.

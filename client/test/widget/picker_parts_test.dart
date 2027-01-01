@@ -108,6 +108,84 @@ void main() {
     );
   });
 
+  testWidgets('provider header count sits at the far edge in both directions', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        const SizedBox(
+          width: 320,
+          child: PickerProviderHeader(name: 'Groq', countLabel: '2'),
+        ),
+      ),
+    );
+    final count = find.text('2');
+    expect(tester.getCenter(count).dx, greaterThan(280));
+
+    await tester.pumpWidget(
+      _app(
+        const SizedBox(
+          width: 320,
+          child: PickerProviderHeader(name: 'Groq', countLabel: '2'),
+        ),
+        direction: TextDirection.rtl,
+      ),
+    );
+    expect(tester.getCenter(find.text('2')).dx, lessThan(40));
+  });
+
+  testWidgets('provider header band is clipped to the group round corners including pinned', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        const SizedBox(
+          width: 320,
+          child: PickerProviderHeader(name: 'Groq', countLabel: '2'),
+        ),
+      ),
+    );
+    final clip = tester.widget<ClipRRect>(
+      find
+          .ancestor(
+            of: find.byType(Container).first,
+            matching: find.byType(ClipRRect),
+          )
+          .first,
+    );
+    expect(
+      clip.borderRadius,
+      const BorderRadius.vertical(top: Radius.circular(14)),
+    );
+
+    await tester.pumpWidget(
+      _app(
+        CustomScrollView(
+          slivers: [
+            SliverPickerGroup(
+              headerName: 'Pinned',
+              itemCount: 40,
+              itemBuilder: (_, i) => SizedBox(
+                height: 44,
+                child: PickerRow(title: 'model $i'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.text('Pinned'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.text('Pinned'),
+        matching: find.byType(ClipRRect),
+      ),
+      findsWidgets,
+    );
+  });
+
   testWidgets('long row title wraps instead of being cut', (tester) async {
     const longTitle =
         'a-very-long-model-name-with-many-segments-that-keeps-going-and-going '

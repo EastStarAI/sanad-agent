@@ -10,6 +10,52 @@ import 'package:sanad_client/shared/widgets/picker/picker_row.dart';
 
 import 'models_change_shell.dart';
 
+/// Connected providers the Agent marks executable for transcription.
+List<ProviderPageProviderDto> transcriptionProvidersForPage(
+  ProviderPageDto? page,
+) {
+  if (page == null) return const [];
+  final usable = <ProviderPageProviderDto>[];
+  for (final provider in page.providers) {
+    if (!provider.isInstance) continue;
+    final transcription = provider.abilities.any(
+      (ability) =>
+          ability.ability == 'transcription' &&
+          ability.enabled &&
+          ability.executable,
+    );
+    if (transcription) usable.add(provider);
+  }
+  return usable;
+}
+
+/// The transcription model the Agent reports for one cloud provider, falling
+/// back to the provider name when no model is reported.
+String transcriptionProviderModelName(
+  ProviderPageProviderDto provider, {
+  ProviderPageDto? page,
+}) {
+  final normalizedId = provider.id.trim();
+  if (page != null && normalizedId.isNotEmpty) {
+    for (final task in page.tasks) {
+      if (task.ability != 'transcription' ||
+          task.providerInstanceId != normalizedId) {
+        continue;
+      }
+      final name = task.modelName?.trim() ?? '';
+      if (name.isNotEmpty) return name;
+      final model = task.model?.trim() ?? '';
+      if (model.isNotEmpty) return model;
+    }
+  }
+  for (final ability in provider.abilities) {
+    if (ability.ability != 'transcription') continue;
+    final model = ability.defaultModel?.trim() ?? '';
+    if (model.isNotEmpty) return model;
+  }
+  return provider.name;
+}
+
 /// Installed models first with the used one on top, then downloadable hosted
 /// ones, then rows the daemon lists but does not host.
 List<DictationModelOption> modelsTranscriptionOrdered(
@@ -81,6 +127,7 @@ class TranscriptionModelRow extends StatelessWidget {
     super.key,
     required this.option,
     required this.used,
+    required this.marked,
     required this.installing,
     required this.installBusy,
     required this.interactionEnabled,
@@ -96,7 +143,14 @@ class TranscriptionModelRow extends StatelessWidget {
   });
 
   final DictationModelOption option;
+
+  /// Current local model for the Use/delete actions, even when the source is
+  /// not known yet.
   final bool used;
+
+  /// True only while the daemon reports the internal source: the check mark
+  /// and Used-now line appear only for a known choice.
+  final bool marked;
   final bool installing;
 
   /// Another row's install is running, so this row cannot start one.
@@ -309,7 +363,7 @@ class TranscriptionModelRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final subtitle = (used && !installing)
+    final subtitle = (marked && !installing)
         ? [l10n.modelsChangeUsedNow, l10n.modelsStateOnDevice].join(' · ')
         : l10n.modelsStateOnDevice;
     final title = dictationModelTitle(
@@ -325,7 +379,7 @@ class TranscriptionModelRow extends StatelessWidget {
       title: title,
       subtitle: subtitle,
       details: _details(context, l10n),
-      selected: used && !installing,
+      selected: marked && !installing,
       enabled: interactionEnabled || installing,
       trailing: _trailing(context, l10n),
       onTap: canSelect ? onSelect : null,
@@ -347,6 +401,7 @@ class TranscriptionCloudRow extends StatelessWidget {
     required this.used,
     required this.modeLabel,
     required this.onSelect,
+    this.title,
   });
 
   final ProviderPageProviderDto provider;
@@ -354,13 +409,16 @@ class TranscriptionCloudRow extends StatelessWidget {
   final String modeLabel;
   final VoidCallback onSelect;
 
+  /// Reported transcription model name, or null for the provider name.
+  final String? title;
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final subtitle = used ? [l10n.modelsChangeUsedNow, modeLabel].join(' · ') : modeLabel;
     return PickerRow(
       key: ModelsChangeKeys.transcriptionSource(provider.id),
-      title: provider.name,
+      title: title ?? provider.name,
       subtitle: subtitle,
       selected: used,
       onTap: used ? null : onSelect,

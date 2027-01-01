@@ -37,6 +37,7 @@ class PickerWindow extends StatefulWidget {
     this.searchFieldKey,
     this.scrollController,
     this.isUpdating = false,
+    this.fitContent = false,
   });
 
   /// Title slot (leading side of the header row).
@@ -78,6 +79,11 @@ class PickerWindow extends StatefulWidget {
   /// button stays in place (disabled, no spinner): only the line shows
   /// that work runs.
   final bool isUpdating;
+
+  /// When true the surface takes only the height its content needs, up to
+  /// the presentation's height cap, instead of filling the cap. Long content
+  /// still scrolls inside the cap.
+  final bool fitContent;
 
   @override
   State<PickerWindow> createState() => _PickerWindowState();
@@ -126,7 +132,7 @@ class _PickerWindowState extends State<PickerWindow> {
     final close = widget.onClose ?? () => Navigator.of(context).pop();
     final horizontal = widget.isSheet ? 16.0 : 18.0;
     return Column(
-      mainAxisSize: MainAxisSize.min,
+      mainAxisSize: widget.fitContent ? MainAxisSize.min : MainAxisSize.max,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.isSheet)
@@ -221,6 +227,7 @@ class _PickerWindowState extends State<PickerWindow> {
         Flexible(
           child: CustomScrollView(
             controller: widget.scrollController,
+            shrinkWrap: widget.fitContent,
             slivers: widget.slivers.isEmpty ? const [SliverToBoxAdapter(child: SizedBox.shrink())] : widget.slivers,
           ),
         ),

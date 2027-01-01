@@ -13,9 +13,11 @@ import 'package:sanad_client/features/dictation/domain/dictation_transport_resol
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
 import '../widgets/dictation_level_range.dart';
+import 'dictation_model_cache.dart';
 import 'dictation_state.dart';
 
 part 'dictation_cubit_model_cache.dart';
+part 'dictation_cubit_model_commands.dart';
 part 'dictation_cubit_source_selection.dart';
 part 'dictation_cubit_status_projection.dart';
 part 'dictation_cubit_take_lifecycle.dart';
@@ -39,7 +41,10 @@ class DictationCubit extends Cubit<DictationState> {
     Duration cleanupTimeout = DictationCubit.cleanupTimeout,
     Duration drainTimeout = DictationCubit.drainTimeout,
     bool? Function(String deviceId)? sourceSelectionSupported,
+    DictationModelCache? modelCache,
   }) : _sourceSelectionSupported = sourceSelectionSupported,
+       _modelCache = modelCache ?? DictationModelCache(),
+       _ownsModelCache = modelCache == null,
        _resolver = resolver,
        _recorder = DictationRecorderGate(capture),
        _sessionIdFactory = sessionIdFactory ?? DictationIdentity.next,
@@ -49,7 +54,10 @@ class DictationCubit extends Cubit<DictationState> {
        _openingTimeout = openingTimeout,
        _cleanupTimeout = cleanupTimeout,
        _drainTimeout = drainTimeout,
-       super(DictationState(previewPolicy: previewPolicy));
+       super(DictationState(previewPolicy: previewPolicy)) {
+    _observedModelCacheSession = _modelCache.pickerSession;
+    _modelCache.addListener(_onModelCacheChanged);
+  }
 
   static Future<void> _defaultDelay(Duration duration) => Future<void>.delayed(duration);
 
@@ -90,6 +98,37 @@ class DictationCubit extends Cubit<DictationState> {
   final Duration _cleanupTimeout;
   final Duration _drainTimeout;
 
+  /// Shared per-device model answers (task 1436 retention boundary).
+  final DictationModelCache _modelCache;
+  final bool _ownsModelCache;
+  late int _observedModelCacheSession;
+
+  DictationModelCache get modelCache => _modelCache;
+
+  /// A cache retention change drops departed/reset projections from the
+  /// visible state too, so reopening a re-added device does not show rows the
+  /// boundary already cleared.
+  void _onModelCacheChanged() {
+    if (isClosed) return;
+    final session = _modelCache.pickerSession;
+    final reset = session != _observedModelCacheSession;
+    final current = _projectionDeviceId ?? state.modelDeviceId;
+    final droppedCurrent = current != null && !_modelCache.isLive(current);
+    if (!reset && !droppedCurrent) return;
+    _observedModelCacheSession = session;
+    _projectionDeviceId = null;
+    if (state.modelDeviceId == null &&
+        state.model == const DictationModelStatus()) {
+      return;
+    }
+    _emitState(
+      state.copyWith(
+        model: const DictationModelStatus(),
+        modelUpdating: false,
+      ),
+    );
+  }
+
   final DictationResolver _resolver;
 
   /// The Agent's `supports_dictation_source_selection` answer when known
@@ -125,9 +164,6 @@ class DictationCubit extends Cubit<DictationState> {
   /// Device whose transport most recently answered a status: the only
   /// device whose projection may outrank a fresher page read.
   String? _answeredStatusDeviceId;
-
-  /// The last status answer per device in this run of the app.
-  final Map<String, DictationModelStatus> _modelByDevice = {};
 
   /// Devices with at least one status read in flight.
   final Map<String, int> _readingByDevice = {};
@@ -207,7 +243,8 @@ class DictationCubit extends Cubit<DictationState> {
   /// the last frames to reach the daemon before asking it to decode.
   Completer<void>? _captureDrained;
 
-  Completer<void>? _statusCompleter;
+  final Map<String, Completer<void>> _statusCompleters = {};
+  final Map<String, Future<void>> _statusRefreshes = {};
   Completer<void>? _idle;
 
   /// Events this session consumed, republished for the driver probe.
@@ -482,91 +519,29 @@ class DictationCubit extends Cubit<DictationState> {
   }
 
   /// Starts (or joins) the model download; the daemon owns its lifetime.
-  ///
-  /// The local state is a seed, not the truth: the daemon reports the real
-  /// install on every `stt_status`, so a press that races a running download is
-  /// answered with that truth instead of a second writer.
-  Future<void> installModel(String modelId, {required DeviceConfig device}) async {
-    if (state.model.installingModelId == modelId) return;
-    final transport = await _ensureTransport(device);
-    if (transport == null) return;
-    final seeded = _storeModel(
-      device.id,
-      state.model.copyWith(
-        installingModelId: modelId,
-        downloadProgress: state.model.installingModelId == null ? 0 : null,
-      ),
-    );
-    emit(state.copyWith(model: seeded, modelDeviceId: device.id, clearError: true));
-    transport.sendCommand('install', {'model_id': modelId});
-  }
+  Future<void> installModel(String modelId, {required DeviceConfig device}) =>
+      _installModel(modelId, device: device);
 
-  /// Abandons a running install. It is the only thing that stops one: closing
-  /// the sheet, switching device, or dropping the socket never does.
-  Future<void> cancelInstallModel({required DeviceConfig device}) async {
-    final transport = await _ensureTransport(device);
-    if (transport == null) return;
-    transport.sendCommand('cancelInstall');
-  }
+  /// Abandons a running install; closing the sheet never stops it.
+  Future<void> cancelInstallModel({required DeviceConfig device}) =>
+      _cancelInstallModel(device: device);
 
-  /// Asks the daemon for the current status/catalog and waits for the reply.
-  ///
-  /// The reply is what tells the caller whether a model is installed, so the
-  /// button decides "start recording vs open the sheet" from fresh data rather
-  /// than from an empty state; the wait is bounded.
+  /// Asks the daemon for status/catalog; overlapping reads join one read.
   Future<void> refreshStatus(
     DeviceConfig device, {
     Duration timeout = statusReplyTimeout,
     bool silent = false,
-  }) async {
-    _lastCommandDevice = device;
-    _beginModelRead(device.id);
-    try {
-      final transport = await _ensureTransport(device, silent: silent);
-      if (transport == null) return;
-      final completer = Completer<void>();
-      _statusCompleter = completer;
-      transport.sendCommand('status');
-      try {
-        await completer.future.timeout(timeout);
-      } on TimeoutException {
-        _logger.info('dictation status reply timed out');
-      } finally {
-        if (identical(_statusCompleter, completer)) _statusCompleter = null;
-      }
-    } finally {
-      _endModelRead(device.id);
-    }
-  }
+  }) => _refreshStatus(device, timeout: timeout, silent: silent);
 
-  Future<void> selectModel(String modelId, {required DeviceConfig device}) async {
-    final transport = await _ensureTransport(device);
-    if (transport == null) return;
-    transport.sendCommand('select', {'model_id': modelId});
-  }
+  Future<void> selectModel(String modelId, {required DeviceConfig device}) =>
+      _selectModel(modelId, device: device);
 
   /// Asks the daemon to delete one installed model that is not in use.
-  ///
-  /// The daemon refuses the model in use (`model_in_use`) and answers with a
-  /// fresh `stt_status` after a delete; the caller watches [lifecycleEvents]
-  /// for that answer.
-  Future<void> deleteModel(String modelId, {required DeviceConfig device}) async {
-    final transport = await _ensureTransport(device);
-    if (transport == null) return;
-    transport.sendCommand('deleteModel', {'model_id': modelId});
-  }
+  Future<void> deleteModel(String modelId, {required DeviceConfig device}) =>
+      _deleteModel(modelId, device: device);
 
   /// Asks the daemon to (re)prepare the native dictation runtime.
-  ///
-  /// The build/download runs detached on the daemon, so this only kicks it off
-  /// and then refreshes the status the sheet renders.
-  Future<void> prepareRuntime(DeviceConfig device) async {
-    final transport = await _ensureTransport(device);
-    if (transport == null) return;
-    transport.sendCommand('prepareRuntime');
-    await Future<void>.delayed(const Duration(milliseconds: 400));
-    await refreshStatus(device);
-  }
+  Future<void> prepareRuntime(DeviceConfig device) => _prepareRuntime(device);
 
   Future<DictationTransport?> _ensureTransport(
     DeviceConfig device, {
@@ -693,7 +668,8 @@ class DictationCubit extends Cubit<DictationState> {
         _statusReplies++;
         final deviceId = _transportDeviceId ?? _lastCommandDevice?.id;
         _answeredStatusDeviceId = deviceId;
-        _statusCompleter?.complete();
+        final statusCompleter = _statusCompleters.remove(deviceId);
+        statusCompleter?.complete();
         // The status is the daemon's whole answer, install included: it is
         // reconstructed here rather than merged into the previous projection, so
         // a refresh can neither erase a running download nor invent one.
@@ -896,25 +872,6 @@ class DictationCubit extends Cubit<DictationState> {
     final target = device ?? _lastCommandDevice;
     if (target != null) unawaited(_recoverModelTruth(target));
   }
-
-  /// Re-asks [device] for its model truth after the socket was lost.
-  ///
-  /// Bounded on purpose: three attempts, three seconds apart, and it stops the
-  /// moment a reply arrives, a session starts, or the device is gone. A silent
-  /// attempt never raises `connect_failed` — a recovery probe is not a user
-  /// action and must not paint an error over the composer.
-  Future<void> _recoverModelTruth(DeviceConfig device) async {
-    for (var attempt = 0; attempt < 3; attempt++) {
-      await _delay(const Duration(seconds: 3));
-      if (isClosed || state.isActive) return;
-      if (state.model.installingModelId != null) return;
-      if (_device != null) return;
-      final replies = _statusReplies;
-      await refreshStatus(device, silent: true);
-      if (_statusReplies != replies) return;
-    }
-  }
-
   Future<void> _reset({required bool clearText, String? errorCode}) {
     return _leaveSession(clearText: clearText, errorCode: errorCode);
   }
@@ -945,6 +902,8 @@ class DictationCubit extends Cubit<DictationState> {
       _levelNotifierDisposed = true;
       levelNotifier.dispose();
     }
+    _modelCache.removeListener(_onModelCacheChanged);
+    if (_ownsModelCache) _modelCache.dispose();
     return super.close();
   }
 }

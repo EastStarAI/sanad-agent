@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_model_cache.dart';
 
 import '../../helpers/dictation_fakes.dart';
 
@@ -103,6 +104,79 @@ void main() {
     expect(cubit.state.model.models.single.id, 'a1');
     expect(cubit.modelReadingFor('dev-a'), isFalse);
     expect(cubit.state.modelUpdating, isFalse);
+  });
+
+  test('overlapping status reads for one device are joined', () async {
+    final resolver = FakeDictationResolver();
+    final cubit = DictationCubit(
+      resolver: resolver,
+      capture: SilentDictationCapture(),
+      sessionIdFactory: () => 's1',
+    );
+    addTearDown(cubit.close);
+
+    final first = cubit.refreshStatus(deviceA);
+    final second = cubit.refreshStatus(deviceA);
+    expect(identical(first, second), isTrue);
+    await pumpEventQueue();
+    final transport = resolver.latest('dev-a');
+    expect(transport.commandNames.where((c) => c == 'status').length, 1);
+
+    transport.emit(
+      dictationStatusEvent(
+        selected: 'a1',
+        ready: true,
+        models: [model('a1')],
+      ),
+    );
+    await pumpEventQueue();
+    await Future.wait([first, second]);
+    expect(cubit.cachedModelFor('dev-a')!.models.single.id, 'a1');
+    expect(cubit.modelReadingFor('dev-a'), isFalse);
+  });
+
+  test('cache retention drops a departed device and fences its late answers', () async {
+    final resolver = FakeDictationResolver();
+    final cache = DictationModelCache();
+    addTearDown(cache.dispose);
+    final cubit = DictationCubit(
+      resolver: resolver,
+      capture: SilentDictationCapture(),
+      sessionIdFactory: () => 's1',
+      modelCache: cache,
+    );
+    addTearDown(cubit.close);
+
+    final status = cubit.refreshStatus(deviceA);
+    await pumpEventQueue();
+    final transport = resolver.latest('dev-a');
+    transport.emit(
+      dictationStatusEvent(selected: 'a1', ready: true, models: [model('a1')]),
+    );
+    await pumpEventQueue();
+    await status;
+    expect(cache.modelFor('dev-a')!.models.single.id, 'a1');
+
+    cache.retainDevices({'dev-b'});
+    expect(cache.isLive('dev-a'), isFalse);
+    expect(cache.modelFor('dev-a'), isNull);
+    transport.emit(
+      dictationStatusEvent(selected: 'late', ready: true, models: [model('late')]),
+    );
+    await pumpEventQueue();
+    expect(cache.modelFor('dev-a'), isNull);
+
+    cache.retainDevices({'dev-a', 'dev-b'});
+    transport.emit(
+      dictationStatusEvent(selected: 'again', ready: true, models: [model('again')]),
+    );
+    await pumpEventQueue();
+    expect(cache.modelFor('dev-a')!.models.single.id, 'again');
+
+    final session = cache.pickerSession;
+    cache.retainDevices({'dev-a'}, reset: true);
+    expect(cache.pickerSession, session + 1);
+    expect(cache.modelFor('dev-a'), isNull);
   });
 
   test('download progress builds on the answering device cache', () async {

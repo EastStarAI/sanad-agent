@@ -547,41 +547,54 @@ shared picker parts (`showPickerWindow`, `PickerWindow`, `SliverPickerGroup`,
 `models_transcription_rows.dart`. The old dictation model sheet, transcription
 Change sheet, dictation rows, and Sanad models page are removed.
 
-The window is **list first**: `DictationCubit` keeps the last status answer per
-device in this app run (`dictation_cubit_model_cache.dart`). `_modelByDevice`
-stores each device's stowed `DictationModelStatus`; `_readingByDevice` counts
-its in-flight status reads; `modelDeviceId` and `modelUpdating` on
-`DictationState` name the device the visible projection belongs to and whether
-a read for it is running. Every `stt_status`, `stt_download_progress`,
-`dictation_ready`, `dictation_error`, `source_changed`, install seed,
-`refreshStatus` and `_ensureTransport` path stores into that device slot and
-projects it, never another device's. Opening the window for a device renders
-`cachedModelFor(device.id)` on the first frame and starts a quiet re-read
-behind `PickerWindow.isUpdating` (a 2 px progress line in a constant-height
-slot). The new answer replaces the rows in place; a failed quiet read leaves
-the cached list on screen. A loading spinner or the empty catalog sentence
-appears only when the device has never been read in this run (no cached answer,
-no `fetchedAt`, no blocked/installing state); an answered empty catalog keeps
-the install-a-model sentence, while a load error shows the channel reason
-(with `Retry`).
+The window is built from two owners: lifecycle/ownership lives in
+`models_transcription_picker_ownership.dart` (`TranscriptionPickerSession` /
+`TranscriptionPickerOwnership`) and drawing stays in the picker. One window is
+one device and one signed-in account, bound when it opens: changing the
+inspected device or signing out closes both the window and any open delete
+confirmation, and nothing more is sent on the old transport; late status or
+provider answers are dropped. Remembered answers travel only through the
+task-1436 per-device picker caches (`DictationModelCache` for dictation,
+`ProviderPageClient` for cloud pages), cleared/fenced by `DeviceCubit` when a
+device leaves the inventory or on logout; there is no second picker cache.
+
+Both halves are **list first**: `DictationModelCache` keeps the last status
+answer per device in this app run, and the cloud half renders
+`ProviderPageClient.cachedSnapshotFor` for the opened device on its first
+frame, including when opened from the Models and Providers page. `DictationCubit`
+joins overlapping status reads for one device (`_statusRefreshes`) and drops late
+answers for departed devices. `ProviderPageClient` joins overlapping page reads
+and fences late answers by session/epoch. The new answer replaces rows in place;
+a failed quiet read leaves the cached list. A loading spinner or empty catalog
+sentence appears only when the device has never been read; an answered empty
+catalog keeps the install sentence, while a load error shows the channel reason
+(with `Retry`). Cloud groups render even while the local half has no rows. The
+window fits short content up to its height cap; cloud tokens are named by the
+Agent-reported transcription model when present, otherwise by the provider's
+present text.
 
 The window keeps all model states: a blocked reason card (runtime repair
 `prepareRuntime` for missing/failed runtimes, a bounded 2 s preparation refresh
-cadence while `native_runtime_preparing`), local rows ordered installed first
-with the used model on top, and each row's name, badge, localized description,
-size, speed bars, streaming mark, Use/Download/not-hosted states, delete
-confirmation and refusal mapping, and install progress (percentage,
-remaining time or `verifying`/`activating` phase, Cancel, and Download disabled
-on other rows while an install runs). It keeps the notes (`modelsSanadNote`,
-`dictationSheetIntro`, `modelsChangeAudioNeverLeaves`, and the cloud-cost note
-when the cloud section shows).
+cadence whose limit is final for that attempt and resets on a new attempt),
+local rows ordered installed first with the used model on top, and each row's
+name, badge, localized description, size, speed bars, streaming mark,
+Use/Download/not-hosted states, delete confirmation and refusal mapping, and
+install progress (percentage, remaining time or `verifying`/`activating` phase,
+Cancel, and Download disabled on other rows while an install runs). Checks are
+decided by the owner: when the chosen source is known, both the chosen provider
+header and the chosen row carry the mark as in the chat and voice windows;
+when `source == null` or unknown, nothing is marked. The notes stay two facts,
+each once: the on-device-use line (`modelsSanadNote`) and, when the cloud
+section shows, the cloud-cost line (`modelsChangeTranscriptionCloudNote`).
 
 On an Agent that announces source selection, the same list carries a **With
 your key** section below the Sanad provider group: one provider group per
 connected provider the page projection marks executable for transcription
-(with its icon, name, count, and chosen check), a row whose subtitle names
-how text arrives (batch for Groq, streaming for Deepgram), and the check on
-the chosen provider group and row. Providers with no connection offer **Add
+(with its icon, name, count pinned at the far edge of the header, and chosen
+check), a row whose title is the Agent-reported transcription model name when
+present (otherwise the provider's present text) and whose subtitle names how
+text arrives (batch for Groq, streaming for Deepgram), and the check on the
+chosen provider group and row. Providers with no connection offer **Add
 key** in their own group and enter the Add provider flow at that template.
 Selecting a model sends `select`; selecting a cloud source sends
 `selectTranscriptionSource` (and marks the pending row) and both are
@@ -590,17 +603,22 @@ the choice, and bound the wait with `DictationCubit.statusReplyTimeout`
 (localized `timeout` reason on expiry); a `dictation_error` refusal shows its
 localized channel/model reason and keeps the list. Losing the window's own
 transport after it opened ends a pending save with `connect_failed`; a device
-change closes the window without consuming another device's answer. Refresh
-re-asks the daemon, the gear opens provider settings (routing to the
-settings providers section for the same device), and Close dismisses. Opening
-from the composer dismisses its IME first, and `showPickerWindow` opens without
-taking focus on mobile, so closing never restores the keyboard.
+change or sign-out closes the window and its open delete confirmation without
+sending anything further, and late answers are dropped. Refresh re-asks the
+daemon and joins an in-flight read, the gear opens provider settings (routing
+to the settings providers section for the same device), and Close dismisses.
+Opening from the composer dismisses its IME first, and `showPickerWindow` opens
+without taking focus on mobile, so closing never restores the keyboard.
 
 First use continues the press: a first-use press opens this window with
 `continueAfterChoice`, and a confirmed choice that leaves dictation ready and
-unblocked starts the recording the press asked for; a late
-`model_not_installed` refusal also opens the window with that flag. A
-long-press opens it as the explicit picker without starting a session.
+unblocked starts the recording the press asked for; the continuation belongs to
+the window's ownership and is dropped if the sheet closes on a device/account
+boundary. A late `model_not_installed` refusal also opens the window with that
+flag. A long-press while recording opens or closes this window without
+cancelling the active take: the take and its text stay, and the chosen model
+counts from the next take. A long-press outside a session opens it as the
+explicit picker without starting one.
 
 ### The install belongs to the daemon
 

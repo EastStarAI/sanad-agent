@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_model_cache.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
@@ -255,7 +256,10 @@ class DeviceCubit extends Cubit<DeviceState> {
       getIt<ReadAloudClient>().retainDevices(liveIds, reset: logout);
     }
     if (getIt.isRegistered<ProviderPageClient>()) {
-      getIt<ProviderPageClient>().retainDevices(liveIds);
+      getIt<ProviderPageClient>().retainDevices(liveIds, reset: logout);
+    }
+    if (getIt.isRegistered<DictationModelCache>()) {
+      getIt<DictationModelCache>().retainDevices(liveIds, reset: logout);
     }
   }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/di/injection.dart';
@@ -22,6 +23,7 @@ import 'package:sanad_client/shared/widgets/picker/picker_group.dart';
 import 'package:sanad_client/shared/widgets/picker/picker_window.dart';
 
 import 'models_change_shell.dart';
+import 'models_transcription_picker_ownership.dart';
 import 'models_transcription_rows.dart';
 
 const String _addKeyPrefix = 'add-key:';
@@ -46,6 +48,8 @@ Future<bool> showTranscriptionPicker(
   bool showDeepgramAddKey = false,
   VoidCallback? onAddGroqKey,
   VoidCallback? onAddDeepgramKey,
+  ProviderPageClient? pageClient,
+  TranscriptionPickerSession? session,
 }) async {
   dismissComposerKeyboardForOverlay(context);
   final result = await showPickerWindow<Object?>(
@@ -60,6 +64,8 @@ Future<bool> showTranscriptionPicker(
       showDeepgramAddKey: showDeepgramAddKey,
       onAddGroqKey: onAddGroqKey,
       onAddDeepgramKey: onAddDeepgramKey,
+      pageClient: pageClient,
+      session: session,
     ),
   );
   if (result is String && result.startsWith(_addKeyPrefix)) {
@@ -127,6 +133,8 @@ class TranscriptionPicker extends StatefulWidget {
     this.showDeepgramAddKey = false,
     this.onAddGroqKey,
     this.onAddDeepgramKey,
+    this.pageClient,
+    this.session,
   });
 
   final DeviceConfig device;
@@ -135,12 +143,18 @@ class TranscriptionPicker extends StatefulWidget {
   final bool fromSettings;
 
   /// Connected providers when the opener already read the page; null makes
-  /// the window read them itself.
+  /// the window seed from the cached provider-page snapshot.
   final List<ProviderPageProviderDto>? providers;
   final bool showGroqAddKey;
   final bool showDeepgramAddKey;
   final VoidCallback? onAddGroqKey;
   final VoidCallback? onAddDeepgramKey;
+
+  /// Per-device provider-page cache/boundary; defaults to the registered one.
+  final ProviderPageClient? pageClient;
+
+  /// Opener-owned lifetime; when null the window owns one.
+  final TranscriptionPickerSession? session;
 
   @override
   State<TranscriptionPicker> createState() => _TranscriptionPickerState();
@@ -174,15 +188,60 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   bool _showGroqAddKey = false;
   bool _showDeepgramAddKey = false;
 
+  ProviderPageClient? _pageClient;
+  ProviderPageDto? _providerPage;
+  bool _providerUpdating = false;
+  Future<void>? _providerRead;
+
+  late final TranscriptionPickerOwnership _ownership;
+  TranscriptionPickerSession? _ownedSession;
+  Route<dynamic>? _pickerRoute;
+  Route<dynamic>? _confirmationRoute;
+  bool _closed = false;
+
   @override
   void initState() {
     super.initState();
+    final session = widget.session ?? (_ownedSession = TranscriptionPickerSession());
+    _pageClient =
+        widget.pageClient ??
+        (getIt.isRegistered<ProviderPageClient>() ? getIt<ProviderPageClient>() : null);
+    _ownership = TranscriptionPickerOwnership(
+      device: widget.device,
+      session: session,
+      cubit: widget.cubit,
+      pageClient: _pageClient,
+    )
+      ..onClosed = _handleOwnershipClosed
+      ..bind();
     _providers = widget.providers ?? const [];
     _showGroqAddKey = widget.showGroqAddKey;
     _showDeepgramAddKey = widget.showDeepgramAddKey;
+    final cached = _pageClient?.cachedSnapshotFor(widget.device);
+    if (cached?.page != null && widget.providers == null) {
+      _applyProviderPage(cached!.page!);
+    }
     _events = widget.cubit.lifecycleEvents.listen(_onEvent);
-    if (widget.providers == null) unawaited(_loadProviders());
+    _providerUpdating = _pageClient != null;
+    _startProviderRead();
     unawaited(widget.cubit.refreshStatus(widget.device));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _pickerRoute ??= ModalRoute.of(context);
+  }
+
+  @override
+  void didUpdateWidget(covariant TranscriptionPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.device.id != widget.device.id ||
+        oldWidget.cubit != widget.cubit ||
+        oldWidget.session != widget.session) {
+      _ownership.ensureActive();
+      _ownership.invalidate();
+    }
   }
 
   @override
@@ -190,35 +249,55 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
     _pendingTimer?.cancel();
     _preparingRefresh?.cancel();
     unawaited(_events?.cancel());
+    _ownership.dispose();
+    final owned = _ownedSession;
+    _ownedSession = null;
+    owned?.close();
     super.dispose();
   }
 
-  Future<void> _loadProviders() async {
-    if (!getIt.isRegistered<ProviderPageClient>()) return;
+  void _applyProviderPage(ProviderPageDto page) {
+    _providerPage = page;
+    _providers = transcriptionProvidersForPage(page);
+    _showGroqAddKey = !page.providers.any((provider) => provider.templateId == 'groq');
+    _showDeepgramAddKey = !page.providers.any((provider) => provider.templateId == 'deepgram');
+  }
+
+  void _startProviderRead() {
+    final client = _pageClient;
+    if (client == null || _providerRead != null) return;
+    final future = _loadProviders(client);
+    _providerRead = future;
+    unawaited(
+      future.whenComplete(() {
+        if (!identical(_providerRead, future)) return;
+        _providerRead = null;
+        if (mounted && !_closed && _ownership.isActive && _providerUpdating) {
+          setState(() => _providerUpdating = false);
+        }
+      }),
+    );
+  }
+
+  Future<void> _loadProviders(ProviderPageClient client) async {
     try {
-      final snapshot = await getIt<ProviderPageClient>().load(widget.device);
-      if (!mounted) return;
+      final snapshot = await client.load(widget.device);
+      if (!mounted || _closed || !_ownership.isActive) return;
       final page = snapshot.page;
       if (page == null) return;
-      final usable = <ProviderPageProviderDto>[];
-      for (final provider in page.providers) {
-        if (!provider.isInstance) continue;
-        final transcription = provider.abilities.any(
-          (ability) =>
-              ability.ability == 'transcription' &&
-              ability.enabled &&
-              ability.executable,
-        );
-        if (transcription) usable.add(provider);
-      }
-      setState(() {
-        _providers = usable;
-        _showGroqAddKey = !page.providers.any((provider) => provider.templateId == 'groq');
-        _showDeepgramAddKey = !page.providers.any((provider) => provider.templateId == 'deepgram');
-      });
+      setState(() => _applyProviderPage(page));
     } catch (_) {
-      // Quiet: the local catalog stays usable without the cloud groups.
+      // Quiet: the kept cloud groups and the local catalog stay usable.
     }
+  }
+
+  void _refreshPicker() {
+    if (!_ownership.ensureActive() || _closed) return;
+    setState(() {
+      if (_pageClient != null) _providerUpdating = true;
+    });
+    _startProviderRead();
+    unawaited(widget.cubit.refreshStatus(widget.device));
   }
 
   /// Keeps status refreshing exactly while the daemon reports an attempt.
@@ -230,13 +309,19 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       return;
     }
     if (_preparingRefresh != null) return;
+    if (_preparingRefreshes >= _maxPreparingRefreshes) return;
     _preparingRefresh = Timer.periodic(_preparingRefreshInterval, (timer) {
-      _preparingRefreshes++;
-      if (!mounted || _preparingRefreshes > _maxPreparingRefreshes) {
+      if (!mounted || _closed || !_ownership.isActive) {
         timer.cancel();
         _preparingRefresh = null;
         return;
       }
+      if (_preparingRefreshes >= _maxPreparingRefreshes) {
+        timer.cancel();
+        _preparingRefresh = null;
+        return;
+      }
+      _preparingRefreshes++;
       unawaited(cubit.refreshStatus(widget.device));
     });
   }
@@ -252,7 +337,7 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   }
 
   void _onPendingTimeout() {
-    if (!mounted) return;
+    if (!mounted || _closed || !_ownership.isActive) return;
     if (_pendingSelectId == null && _pendingSourceId == null) return;
     final l10n = AppLocalizations.of(context)!;
     setState(() {
@@ -262,28 +347,66 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
     });
   }
 
-  /// Pops this window's route once: a later answer after the device switch
-  /// must not pop a route that is already gone.
+  bool _eventIsOwnDevice() {
+    final projected = widget.cubit.sourceDeviceId;
+    return projected == null || projected == widget.device.id;
+  }
+
+  void _removeOwnedRoutes() {
+    final confirmation = _confirmationRoute;
+    _confirmationRoute = null;
+    if (confirmation != null && confirmation.isActive) {
+      confirmation.navigator?.removeRoute(confirmation);
+    }
+    final picker = _pickerRoute ?? (mounted ? ModalRoute.of(context) : null);
+    _pickerRoute = null;
+    if (picker != null && picker.isActive && !picker.isFirst) {
+      picker.navigator?.removeRoute(picker);
+    }
+  }
+
+  void _handleOwnershipClosed() {
+    if (_closed) return;
+    _closed = true;
+    _pendingTimer?.cancel();
+    _pendingTimer = null;
+    _preparingRefresh?.cancel();
+    _preparingRefresh = null;
+    _pendingSelectId = null;
+    _pendingSourceId = null;
+    _pendingDeleteId = null;
+    unawaited(_events?.cancel());
+    void finish() {
+      if (!mounted) return;
+      _removeOwnedRoutes();
+      setState(() {});
+    }
+
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => finish());
+    } else {
+      finish();
+    }
+  }
+
+  /// Pops this window's route once, and never a dialog or another route on
+  /// top of it. A late answer after closure must not dismiss an unrelated
+  /// screen.
   void _popPicker(Object? result) {
-    if (!mounted) return;
-    final route = ModalRoute.of(context);
+    if (!mounted || _closed) return;
+    final route = _pickerRoute ?? ModalRoute.of(context);
     if (route != null && !route.isActive) return;
+    if (route != null && !route.isCurrent) return;
     final navigator = Navigator.of(context);
     if (!navigator.canPop()) return;
     navigator.pop(result);
   }
 
-  /// The projection now belongs to another inspected device: this window's
-  /// answers can no longer arrive here, so it closes instead of consuming the
-  /// other device's replies. A lost own transport ends the pending save with
-  /// the usual error rather than an endless wait.
+  /// A lost own transport ends the pending save with the usual error rather
+  /// than an endless wait.
   void _onState(BuildContext context, DictationState state) {
-    if (!mounted) return;
-    final projected = widget.cubit.sourceDeviceId;
-    if (projected != null && projected != widget.device.id) {
-      _popPicker(false);
-      return;
-    }
+    if (!mounted || _closed || !_ownership.ensureActive()) return;
     if (widget.cubit.transportOpenFor(widget.device.id)) {
       _sawOwnTransportOpen = true;
       return;
@@ -301,9 +424,10 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   }
 
   void _onEvent(Map<String, dynamic> event) {
-    if (!mounted) return;
+    if (!mounted || _closed || !_ownership.ensureActive()) return;
     final name = event['event'];
     if (name == 'dictation_error') {
+      if (!_eventIsOwnDevice()) return;
       final code = event['code'] == 'unavailable'
           ? event['reason']?.toString()
           : event['code']?.toString();
@@ -318,9 +442,6 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
         return;
       }
       if (_pendingSelectId == null && _pendingSourceId == null) return;
-      // Only this window's own device may answer it.
-      final projected = widget.cubit.sourceDeviceId;
-      if (projected != null && projected != widget.device.id) return;
       final messageCode = event['code']?.toString() ?? '';
       _clearPendingTimer();
       setState(() {
@@ -337,6 +458,7 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       return;
     }
     if (name != 'stt_status') return;
+    if (!_eventIsOwnDevice()) return;
     if (_pendingDeleteId != null) {
       final pending = _pendingDeleteId!;
       final raw = event['models'];
@@ -351,9 +473,6 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       }
     }
     if (_pendingSelectId == null && _pendingSourceId == null) return;
-    // Only this window's own device may answer it.
-    final projected = widget.cubit.sourceDeviceId;
-    if (projected != null && projected != widget.device.id) return;
     final pendingSource = _pendingSourceId;
     if (pendingSource != null) {
       final source = event['source'];
@@ -372,6 +491,7 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   }
 
   void _selectModel(String modelId) {
+    if (!_ownership.ensureActive() || _closed) return;
     if (_pendingSelectId != null ||
         _pendingSourceId != null ||
         _pendingDeleteId != null) {
@@ -387,6 +507,7 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   }
 
   void _selectSource(ProviderPageProviderDto provider) {
+    if (!_ownership.ensureActive() || _closed) return;
     if (_pendingSelectId != null ||
         _pendingSourceId != null ||
         _pendingDeleteId != null) {
@@ -408,15 +529,20 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   }
 
   void _requestAddKey({required String templateId, VoidCallback? callback}) {
+    if (!_ownership.ensureActive() || _closed) return;
     if (callback != null) {
       _popPicker(false);
-      WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _closed || !_ownership.isActive) return;
+        callback();
+      });
       return;
     }
     _popPicker('$_addKeyPrefix$templateId');
   }
 
   Future<void> _confirmAndDelete(DictationModelOption option) async {
+    if (!_ownership.ensureActive() || _closed) return;
     if (_pendingDeleteId != null) return;
     final l10n = AppLocalizations.of(context)!;
     final title = dictationModelTitle(
@@ -425,26 +551,34 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       name: option.name,
       labelCode: option.labelCode,
     );
+    Route<dynamic>? dialogRoute;
     final confirmed = await showDialog<bool>(
       context: context,
       barrierColor: AppGlass.barrier,
-      builder: (dialogContext) => GlassAlertDialog(
-        title: Text(l10n.modelsSanadDeleteTitle),
-        content: Text(l10n.modelsSanadDeleteConfirm(title)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(l10n.cancel),
-          ),
-          TextButton(
-            key: ModelsChangeKeys.sanadConfirmDelete,
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(l10n.delete),
-          ),
-        ],
-      ),
+      builder: (dialogContext) {
+        dialogRoute = ModalRoute.of(dialogContext);
+        _confirmationRoute = dialogRoute;
+        return GlassAlertDialog(
+          title: Text(l10n.modelsSanadDeleteTitle),
+          content: Text(l10n.modelsSanadDeleteConfirm(title)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(l10n.cancel),
+            ),
+            TextButton(
+              key: ModelsChangeKeys.sanadConfirmDelete,
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(l10n.delete),
+            ),
+          ],
+        );
+      },
     );
-    if (confirmed != true || !mounted) return;
+    if (identical(_confirmationRoute, dialogRoute)) _confirmationRoute = null;
+    if (confirmed != true || !mounted || _closed || !_ownership.ensureActive()) {
+      return;
+    }
     setState(() {
       _pendingDeleteId = option.id;
       _error = null;
@@ -453,6 +587,7 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   }
 
   void _openProviderSettings() {
+    if (!_ownership.ensureActive() || _closed) return;
     final router = GoRouter.maybeOf(context);
     _popPicker(false);
     if (widget.fromSettings || router == null) return;
@@ -503,57 +638,68 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       ? l10n.modelsChangeTranscriptionStreaming
       : l10n.modelsChangeTranscriptionBatch;
 
+  bool _hasCloudGroups(bool cloudSupported) =>
+      cloudSupported &&
+      (_providers.isNotEmpty || _showGroqAddKey || _showDeepgramAddKey);
+
   List<Widget> _groupSlivers(
     BuildContext context,
     AppLocalizations l10n,
     DictationModelStatus model,
     List<DictationModelOption> options,
-    bool cloudSupported,
-  ) {
+    bool cloudSupported, {
+    required bool includeLocal,
+  }) {
     final source = model.source;
-    final localActive = source == null || source.isInternal;
+    // Unknown source marks nothing: the check appears only when a real choice
+    // is known. Both the chosen provider header and its row carry it.
+    final localActive = source != null && source.isInternal;
     final slivers = <Widget>[];
 
-    slivers.add(
-      SliverPickerGroup(
-        itemCount: options.length,
-        headerName: l10n.modelsProviderSanad,
-        headerIcon: const TranscriptionProviderIcon(local: true),
-        headerSelected: localActive,
-        headerCountLabel: '${options.length}',
-        itemBuilder: (context, index) {
-          final option = options[index];
-          final installing = model.installingModelId == option.id;
-          final used = localActive && model.selectedModelId == option.id;
-          return TranscriptionModelRow(
-            option: option,
-            used: used,
-            installing: installing,
-            installBusy:
-                model.installingModelId != null && !installing,
-            interactionEnabled:
-                _pendingSelectId == null &&
-                _pendingSourceId == null &&
-                _pendingDeleteId == null,
-            progress: installing ? model.downloadProgress : null,
-            eta: installing ? model.installEta : null,
-            phase: installing ? model.installingPhase : null,
-            canDelete: option.installed && option.hosted && !used,
-            deleteEnabled: _pendingDeleteId == null,
-            onSelect: () => _selectModel(option.id),
-            onDownload: () =>
-                unawaited(widget.cubit.installModel(option.id, device: widget.device)),
-            onCancel: () =>
-                unawaited(widget.cubit.cancelInstallModel(device: widget.device)),
-            onDelete: () => unawaited(_confirmAndDelete(option)),
-          );
-        },
-      ),
-    );
+    if (includeLocal) {
+      slivers.add(
+        SliverPickerGroup(
+          itemCount: options.length,
+          headerName: l10n.modelsProviderSanad,
+          headerIcon: const TranscriptionProviderIcon(local: true),
+          headerSelected: localActive,
+          headerCountLabel: '${options.length}',
+          itemBuilder: (context, index) {
+            final option = options[index];
+            final installing = model.installingModelId == option.id;
+            final isSelectedModel = model.selectedModelId == option.id;
+            final used =
+                isSelectedModel && (source == null || localActive);
+            final marked = localActive && isSelectedModel;
+            return TranscriptionModelRow(
+              option: option,
+              used: used,
+              marked: marked,
+              installing: installing,
+              installBusy:
+                  model.installingModelId != null && !installing,
+              interactionEnabled:
+                  _pendingSelectId == null &&
+                  _pendingSourceId == null &&
+                  _pendingDeleteId == null,
+              progress: installing ? model.downloadProgress : null,
+              eta: installing ? model.installEta : null,
+              phase: installing ? model.installingPhase : null,
+              canDelete: option.installed && option.hosted && !used,
+              deleteEnabled: _pendingDeleteId == null,
+              onSelect: () => _selectModel(option.id),
+              onDownload: () =>
+                  unawaited(widget.cubit.installModel(option.id, device: widget.device)),
+              onCancel: () =>
+                  unawaited(widget.cubit.cancelInstallModel(device: widget.device)),
+              onDelete: () => unawaited(_confirmAndDelete(option)),
+            );
+          },
+        ),
+      );
+    }
 
-    final hasCloudGroups =
-        cloudSupported &&
-        (_providers.isNotEmpty || _showGroqAddKey || _showDeepgramAddKey);
+    final hasCloudGroups = _hasCloudGroups(cloudSupported);
     if (hasCloudGroups) {
       slivers.add(
         SliverToBoxAdapter(
@@ -589,6 +735,10 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
             headerCountLabel: '1',
             itemBuilder: (context, index) => TranscriptionCloudRow(
               provider: provider,
+              title: transcriptionProviderModelName(
+                provider,
+                page: _providerPage,
+              ),
               used: used,
               modeLabel: mode,
               onSelect: () => _selectSource(provider),
@@ -649,9 +799,9 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // One fact each: on-device use, and cloud cost when cloud rows
+              // are present. The repeated on-device lines are gone.
               TranscriptionNote(l10n.modelsSanadNote),
-              TranscriptionNote(l10n.dictationSheetIntro),
-              TranscriptionNote(l10n.modelsChangeAudioNeverLeaves),
               if (hasCloudGroups)
                 TranscriptionNote(l10n.modelsChangeTranscriptionCloudNote),
             ],
@@ -671,9 +821,12 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   ) {
     final channelReason = dictationChannelRefusalLabel(l10n, state.errorCode);
     final options = modelsTranscriptionOrdered(model);
-    final cloudSupported = widget.cubit.sourceSelectionSupportedFor(
-      widget.device.id,
-    );
+    final cloudSupported =
+        widget.cubit.sourceSelectionSupportedFor(widget.device.id) ||
+        _providerPage != null ||
+        _providers.isNotEmpty ||
+        _showGroqAddKey ||
+        _showDeepgramAddKey;
     final neverRead =
         cached == null &&
         model.fetchedAt == null &&
@@ -719,29 +872,35 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
             message:
                 channelReason ??
                 dictationReasonLabel(l10n, state.errorCode!, model: model),
-            onRetry: () =>
-                unawaited(widget.cubit.refreshStatus(widget.device)),
+            onRetry: () => _refreshPicker(),
           ),
         ),
       );
-      return slivers;
-    }
-    if (options.isEmpty && neverRead) {
+    } else if (options.isEmpty && neverRead) {
       slivers.add(const SliverToBoxAdapter(child: ModelsChangeLoading()));
-      return slivers;
-    }
-    if (options.isEmpty) {
+    } else if (options.isEmpty) {
       slivers.add(const SliverToBoxAdapter(child: TranscriptionEmptyState()));
-      return slivers;
     }
-    slivers.addAll(
-      _groupSlivers(context, l10n, model, options, cloudSupported),
-    );
+    final includeLocal = options.isNotEmpty;
+    final hasCloud = _hasCloudGroups(cloudSupported);
+    if (includeLocal || hasCloud) {
+      slivers.addAll(
+        _groupSlivers(
+          context,
+          l10n,
+          model,
+          options,
+          cloudSupported,
+          includeLocal: includeLocal,
+        ),
+      );
+    }
     return slivers;
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_closed) return const SizedBox.shrink();
     final l10n = AppLocalizations.of(context)!;
     return KeyedSubtree(
       key: const Key('dictation_model_sheet'),
@@ -760,14 +919,15 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
                 (sameProjection ? state.model : const DictationModelStatus());
             final updating =
                 widget.cubit.modelReadingFor(widget.device.id) ||
-                (sameProjection && state.modelUpdating);
+                (sameProjection && state.modelUpdating) ||
+                _providerUpdating;
             _syncPreparingRefresh(widget.cubit, model.readinessReason);
             return PickerWindow(
               key: ModelsChangeKeys.transcriptionSheet,
               title: Text(l10n.modelsTaskTranscription),
               isSheet: widget.isSheet,
-              onRefresh: () =>
-                  unawaited(widget.cubit.refreshStatus(widget.device)),
+              fitContent: true,
+              onRefresh: _refreshPicker,
               isRefreshing: updating,
               isUpdating: updating,
               refreshTooltip: updating

@@ -25,6 +25,8 @@ import 'models_image_generation_change_sheet.dart';
 import 'models_read_aloud_change_sheet.dart';
 import 'models_search_change_sheet.dart';
 import 'models_transcription_picker.dart';
+import 'models_transcription_picker_ownership.dart';
+import 'models_transcription_rows.dart';
 import 'provider_manage_page.dart';
 
 class ProvidersPage extends StatefulWidget {
@@ -76,6 +78,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   // device is quiet: the content on screen (and with it the scroll
   // offset and the filter) stays while the new answer arrives.
   String? _pageDeviceId;
+  TranscriptionPickerSession? _transcriptionSession;
 
   @override
   void initState() {
@@ -106,14 +109,22 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   @override
   void dispose() {
+    _closeTranscriptionSession();
     if (_ownsUsageCubit) unawaited(_usageCubit!.close());
     super.dispose();
+  }
+
+  void _closeTranscriptionSession() {
+    final session = _transcriptionSession;
+    _transcriptionSession = null;
+    session?.close();
   }
 
   @override
   void didUpdateWidget(covariant ProvidersPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.device.id != widget.device.id) {
+      _closeTranscriptionSession();
       _readAloudCubit?.stopSample();
       unawaited(_load());
     }
@@ -334,38 +345,41 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (changed && mounted) await _load();
   }
 
-  /// Providers the Agent can use for transcription through the user's key.
-  List<ProviderPageProviderDto> _transcriptionProviders(ProviderPageDto page) {
-    final usable = <ProviderPageProviderDto>[];
-    for (final provider in page.providers) {
-      if (!provider.isInstance) continue;
-      final transcription = provider.abilities.any(
-        (ability) => ability.ability == 'transcription' && ability.enabled && ability.executable,
-      );
-      if (transcription) usable.add(provider);
-    }
-    return usable;
-  }
-
   Future<void> _openTranscriptionChangeSheet() async {
+    if (_transcriptionSession != null) return;
+    final device = widget.device;
     final cubit = context.read<DictationCubit>();
     final page = _page;
+    late final TranscriptionPickerSession session;
+    session = TranscriptionPickerSession(
+      isStillCurrent: () => mounted && widget.device.id == device.id,
+    );
+    _transcriptionSession = session;
     final changed = await showTranscriptionPicker(
       context,
-      device: widget.device,
+      device: device,
       cubit: cubit,
       fromSettings: true,
-      providers: page == null ? const [] : _transcriptionProviders(page),
-      showGroqAddKey: page != null && !page.providers.any((provider) => provider.templateId == 'groq'),
+      pageClient: _pageClient,
+      session: session,
+      providers: page == null ? null : transcriptionProvidersForPage(page),
+      showGroqAddKey:
+          !_isOlderAgent &&
+          page != null &&
+          !page.providers.any((provider) => provider.templateId == 'groq'),
       onAddGroqKey: () => unawaited(
         _openAddProviderSheet(initialTemplateId: 'groq'),
       ),
-      showDeepgramAddKey: page != null && !page.providers.any((provider) => provider.templateId == 'deepgram'),
+      showDeepgramAddKey:
+          !_isOlderAgent &&
+          page != null &&
+          !page.providers.any((provider) => provider.templateId == 'deepgram'),
       onAddDeepgramKey: () => unawaited(
         _openAddProviderSheet(initialTemplateId: 'deepgram'),
       ),
     );
-    if (changed && mounted) await _load();
+    if (identical(_transcriptionSession, session)) _transcriptionSession = null;
+    if (changed && mounted && widget.device.id == device.id) await _load();
   }
 
   Future<void> _openSearchChangeSheet() async {
