@@ -37,6 +37,7 @@ class CloudTtsCall {
     required this.headers,
     required this.body,
     this.requiresCompleteHttpFrame = false,
+    this.requiredContentType,
   });
 
   final Uri uri;
@@ -46,6 +47,10 @@ class CloudTtsCall {
   /// Raw answers need a complete HTTP frame (Content-Length reached or the
   /// chunked encoding ended); a close-delimited end is ambiguous.
   final bool requiresCompleteHttpFrame;
+
+  /// The documented media type of a successful answer; when set, an answer of
+  /// any other type fails before a byte is emitted and never reports done.
+  final String? requiredContentType;
 }
 
 /// One open answer: raw response bytes in arrival order and abort.
@@ -194,6 +199,7 @@ class CloudTtsEngine implements TtsEngine {
               headers: spec.headers,
               body: utf8.encode(jsonEncode(spec.body)),
               requiresCompleteHttpFrame: binding.requiresCompleteHttpFrame,
+              requiredContentType: spec.answerContentType,
             );
           })
           .toList()
@@ -210,13 +216,15 @@ class CloudTtsEngine implements TtsEngine {
           'voice cannot read this language',
         );
       }
-      // A voice list kept on the provider account is one bounded cached GET,
-      // asked only here (a sentence must prove its voice) or by the list
-      // command; a voice it does not list is refused before the paid POST.
+      // A voice list kept on the provider account or in a public list is one
+      // bounded cached GET, asked only here (a sentence must prove its model
+      // and voice) or by the list command; a model or voice it does not list
+      // is refused before the paid POST.
       if (binding.listsAccountVoices) {
         final voices = await binding.voices(
           apiKey: key,
           providerId: providerId,
+          model: model,
           get: voiceListGet,
           now: now,
         );
@@ -432,6 +440,14 @@ class _HttpCloudTtsStream implements CloudTtsStream {
           _bytes.addError(_statusError(response.statusCode, body));
         }
         return;
+      }
+      if (_call.requiredContentType != null &&
+          response.headers.contentType?.mimeType.toLowerCase() !=
+              _call.requiredContentType) {
+        throw TtsException(
+          'failed',
+          'voice answer is not ${_call.requiredContentType}',
+        );
       }
       if (_call.requiresCompleteHttpFrame &&
           response.contentLength < 0 &&

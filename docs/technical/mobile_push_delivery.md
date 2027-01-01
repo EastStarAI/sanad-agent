@@ -324,6 +324,23 @@ It carries only matching identity (`sanad_instruction`, `session_id`, `kind`,
   exists, and a waiting or blocked execution keeps an ask open before its
   complete pending list arrives. On mobile, the resume reconnect resyncs the
   open conversation, and its fresh snapshot re-runs the pass.
+- A finished-work copy painted while the app slept was never a live event,
+  so the same pass registers each delivered result with
+  `NotificationSeenOwner` (on open, resume, loaded-attention changes, and
+  when a conversation surface changes). As soon as its reply end is on
+  screen — phone: window visible and timeline at its end — the owner makes
+  the normal seen report to the Agent and `MobilePushService` removes the
+  local tray copy at once, even when the Agent no longer knows the item
+  (restart) or the report cannot be delivered. A result of another
+  conversation, or one opened scrolled up, stays registered with no report
+  and no removal until its end is reached. A live copy and a tray copy of
+  the same item (shared request or event id) are one sighting, completed
+  tray keys are remembered for the run, and a tray read failure or timeout,
+  a sign-out, or an account switch during the read registers, reports, and
+  removes nothing. Both native readers return results as well as asks:
+  Android by the `session:kind@request_id` tag (the tagged kinds), iOS by
+  envelope or presentation identity of any kind; an untagged Android
+  `background_task_done` copy carries no tag to enumerate.
 - Local ask presentation never gates on "push is active". Before showing a
   local ask on mobile, `NotificationService` reads delivered asks (bounded to
   ~400 ms); a match via `DeliveredPushAsk.matches` skips the post, while a read

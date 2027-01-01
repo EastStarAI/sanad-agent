@@ -143,9 +143,15 @@ class _GroqTtsBinding implements CloudTtsBinding {
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,
+    String? model,
     CloudTtsGet? get,
     DateTime Function()? now,
-  }) async => _voices;
+  }) async => model == null
+      ? _voices
+      : [
+          for (final voice in _voices)
+            if (offers(model: model, voice: voice.id)) voice,
+        ];
 
   @override
   CloudTtsGetSpec keyCheckRequest({required String apiKey}) => CloudTtsGetSpec(

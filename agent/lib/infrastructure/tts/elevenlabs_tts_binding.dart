@@ -38,7 +38,8 @@ class _ElevenLabsTtsBinding implements CloudTtsBinding {
     (id: 'eleven_flash_v2_5', name: 'Eleven Flash v2.5'),
   ];
 
-  final _AccountVoiceCache _cache = _AccountVoiceCache();
+  final _BoundListCache<List<CloudTtsVoice>> _cache =
+      _BoundListCache<List<CloudTtsVoice>>();
 
   @override
   String get templateId => kElevenLabsTemplateId;
@@ -108,9 +109,10 @@ class _ElevenLabsTtsBinding implements CloudTtsBinding {
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,
+    String? model,
     CloudTtsGet? get,
     DateTime Function()? now,
-  }) {
+  }) async {
     if (apiKey == null || apiKey.isEmpty) {
       throw const TtsException('missing_key', 'The voice needs a stored key');
     }
@@ -120,13 +122,13 @@ class _ElevenLabsTtsBinding implements CloudTtsBinding {
     return _cache.read(
       origin: origin,
       cacheKey: '$kElevenLabsTemplateId:$providerId',
-      apiKey: apiKey,
+      credential: apiKey,
       spec: CloudTtsGetSpec(
         path: _elevenLabsVoicesPath,
         query: const {'page_size': '$kCloudTtsVoiceListCap'},
         headers: {kElevenLabsTtsApiKeyHeader: apiKey},
       ),
-      parse: _parseElevenLabsVoices,
+      parse: (json) => _orderedCloudVoices(_parseElevenLabsVoices(json)),
       get: get,
       now: now,
     );
@@ -174,14 +176,12 @@ List<CloudTtsVoice> _parseElevenLabsVoices(Object? json) {
         addToken(item['accent']);
       }
     }
-    voices.add(
-      (
-        id: id,
-        name: name,
-        languages: List<String>.unmodifiable(tokens),
-        gender: gender,
-      ),
-    );
+    voices.add((
+      id: id,
+      name: name,
+      languages: List<String>.unmodifiable(tokens),
+      gender: gender,
+    ));
   }
   return voices;
 }

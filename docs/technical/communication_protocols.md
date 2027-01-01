@@ -104,7 +104,7 @@ All events are formatted in JSON and routed via FastAPI's Socket.IO manager.
       }
     }
     ```
-  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. The local route also supports `read_aloud.speak` and `read_aloud.cancel`. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
+  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. The local and cloud routes also support `read_aloud.speak`, `read_aloud.cancel`, `read_aloud.state`, `read_aloud.options`, `read_aloud.voices`, `read_aloud.select` and `read_aloud.package`, with their read-aloud events. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
   - Every routed command has a canonical `request_id`. The gateway records a
     short-lived private route from that identifier to the originating app
     socket before dispatching the command. It does not broadcast a generic
@@ -342,23 +342,27 @@ requires transport-derived device-owner authority, and a Client-created schedule
     [Workspace File Content Reading](workspace_file_content_reading.md).
 
 
-#### B.7. Read Aloud Commands (Task 1348)
-Read Aloud is released only for Clients connected directly to the local Agent. The Agent sends sound
-only to the requesting Client. Nothing is stored in the conversation and no text is logged.
-Agent-side ownership: see [Read-Aloud](read_aloud.md).
+#### B.7. Read Aloud Commands (Tasks 1348, 1385)
+Read Aloud works on the local route and over the hosted relay, which forwards these commands and
+events untouched. The Agent sends sound only to the requesting Client. Nothing is stored in the
+conversation and no text is logged. Agent-side ownership: see [Read-Aloud](read_aloud.md).
 `capabilities.read_aloud` is a boolean and is true when the chosen voice can work: the installed local
 voice helper, or the chosen cloud connection with a key and a bound model and voice (task 1374).
 
-The hosted path is not released: the Gateway drops the capability, so hosted Clients do not show the
-button or send these commands. The “read aloud from the phone” card must:
+The Gateway capability projection drops `read_aloud`, so a hosted Client (the phone) asks the Agent
+`read_aloud.state` over the generic device command; the local route keeps reading the capability.
 
-- Preserve the `read_aloud` capability through Gateway registration and forwarding.
-- Preserve hosted `speak`/`cancel` arrival order.
-- Cancel only the originating Client’s work when its hosted connection disconnects.
+Task 1384 adds the voice-list and choice commands below. They travel on the same
+explicit-device command envelope (`device_command` / `execute_command`) as every other device command
+and are routed by the Agent on both the local and the cloud connection, with no Gateway change. A Client
+still shows read-aloud only when `capabilities.read_aloud` is true. Every refusal of these commands is
+an `error` event with the request's `request_id`, a typed `code` and a message; one typed code is used
+for an unknown field type or a missing required field (`invalid_request`).
 
 - **Command: `read_aloud.speak`** (Client → Agent)
   - Speaks one sentence: `{"request_id": "uuid", "text": "...", "voice": "male"|"female"}`. `text` has
-    at most 2000 characters (UTF-16 code units).
+    at most 2000 characters (UTF-16 code units). A stored local choice speaks with its recorded
+    `male` or `female` voice; with no stored voice the request's `voice` (or default) stays.
   - Several sentences may be sent at once. The Agent speaks one at a time, in the order it received
     them. The queue is shared by all Clients of the device and holds up to 16 requests total, including
     the active request, with at most four per Client. An excess request gets `read_aloud.error` (`failed`).
@@ -366,6 +370,18 @@ button or send these commands. The “read aloud from the phone” card must:
 - **Command: `read_aloud.cancel`** (Client → Agent)
   - `{"request_id": "uuid"}` ends the sender's own request, waiting or speaking, at once. An unknown or
     finished id gets no answer.
+- **Command: `read_aloud.state`** (Client → Agent) and **Event: `read_aloud.state_result`**
+  (Agent → asking Client)
+  - `{"request_id": "uuid"}` asks whether the Agent can read aloud now with its chosen voice. The
+    answer is `{"request_id", "available": true|false}` and goes only to the sender. An older Agent
+    ignores the command, so the Client shows no button and no error.
+- **Order (Task 1385):** `speak` and `cancel` also carry `reading_id` (one per start and resume) and
+  `seq` (an increasing number per command in that reading). The Agent keeps per Client the highest
+  accepted number of its last four readings, plus up to 32 cancelled request ids for 30 s. A command
+  whose number is not newer than the highest accepted one is dropped, so a late `speak` never starts
+  and a stale `cancel` cannot end a newer request. A `speak` of a cancelled id, or with an older
+  number in that reading, is answered `read_aloud.done {cancelled: true}` and never queued. A Client
+  without `reading_id`/`seq` keeps the older behaviour.
 - **Event: `read_aloud.audio`** (Agent → requesting Client)
   - `{"request_id", "seq", "sample_rate", "pcm"}`. `seq` starts at 0 and grows by 1 inside one request;
     `pcm` is base64 of 16-bit little-endian mono sound, at most 64 KiB of base64 per event.
@@ -378,8 +394,55 @@ button or send these commands. The “read aloud from the phone” card must:
     failure never switches to another voice. Sound may have been sent before an error. A Client that does
     not know a code shows its general failure text.
 - Every event has `delivery.scope = origin`, so another Client never receives it. Disconnecting
-  cancels that local socket’s requests without sending a terminal event to the closed socket.
+  cancels that connection’s requests without sending a terminal event to the closed socket; a hosted
+  Client that is named as departed in the interest set is cancelled and answered. The hosted Client
+  keeps at most one sentence in flight (the next is asked shortly before the present sound ends), so
+  a silent disconnect wastes at most one sentence; the local route keeps asking the next sentence
+  when the present one starts sounding.
 - An older Agent ignores the commands and sends no answer.
+
+**Voice list and choice (Task 1384):**
+
+- **Command: `read_aloud.options`**
+  - `{"request_id"}`. Answers `read_aloud.options_result` — `local_models`: one row (`id:
+    "eghelper"`, `name`, `installed`, `download_bytes`, `voices`: `[{id, name, gender?}]`) — and
+    `providers`: every usable stored connection whose template has a cloud voice binding (key
+    present, sign-in not known invalid), as `{provider_id, name, models: [{id, name}], voice_count}`.
+    `voice_count` is the fixed catalog's count read locally, or `null` when the provider's voices are
+    listed from the account (unknown without asking the account). Disk and provider-runtime reads
+    only; no network.
+- **Command: `read_aloud.voices`**
+  - `{"request_id", "provider_id", "model"}`; `provider_id` is `"local"` or a connection UUID.
+    Answers `read_aloud.voices_result` `{request_id, voices: [{id, name, gender?}]}`; `gender` is
+    present only when the source states it. A fixed catalog answers locally; an account provider
+    performs its binding's bounded voice-list GET. Refusals: `invalid_request`, `provider_not_found`,
+    `unsupported_provider`, `unknown_model`, `missing_key`, `sign_in_invalid`, `provider_changed`,
+    `failed`. Discard a pending account result if the connection is removed or its key changes.
+- **Command: `read_aloud.select`**
+  - `{"request_id", "provider_id", "model", "voice"}`. Validates the connection, binding, local
+    usability rule (key present, sign-in not known invalid), model and voice before writing (an
+    account provider's voice must be in its account list); an unusable connection refuses without
+    replacing the stored choice. Writes the stored choice (writes
+    run one after another; each caller gets the answer of its own write) and answers
+    `read_aloud.select_result` `{request_id, provider_id, provider_name?, model, model_name?, voice,
+    voice_name?, ready, reason?}`. `ready` is false with `reason` one of `invalid_choice`,
+    `not_installed`, `provider_missing`, `unsupported_provider`, `unknown_model`, `unknown_voice`,
+    `missing_key`, `sign_in_invalid`; a stored choice that later becomes unusable stays stored with
+    its reason. Refusals: `invalid_request`, `provider_not_found`, `unsupported_provider`,
+    `missing_key`, `sign_in_invalid`, `unknown_model`, `unknown_voice`, `failed`.
+- **Command: `read_aloud.package`**
+  - `{"request_id", "action"}` with `action` one of `install`, `cancel`, `delete` for the one
+    device package (`eghelper`). Progress is `read_aloud.package_progress` `{package_id,
+    received_bytes, total_bytes, phase, bytes_per_second}`; endings are one
+    `read_aloud.package_status` `{package_id, hosted, installed, installing, download_bytes,
+    installed_bytes, install?}` or one `error` with a closed code (`invalid_request`,
+    `unsupported_platform`, `not_hosted`, `busy`, `storage_full`, `checksum_mismatch`,
+    `download_failed`, `extract_failed`, `failed`) and a fixed message — never both. Progress
+    and endings include `request_id` for origin delivery. While an
+    install runs, `read_aloud.options` carries its snapshot as `local_models[0].install`. The
+    download is daemon-scoped: a client that leaves is detached and hears nothing more, and
+    only `cancel` stops it. Full rules: `docs/technical/read_aloud.md` (task 1397).
+
 
 
 #### C. Reverse Tool Result
@@ -474,7 +537,7 @@ button or send these commands. The “read aloud from the phone” card must:
   - Returns device capabilities (e.g. supported plugins, tools, file browsing).
   - `stream_sequence_v1` advertises that assistant deltas carry `stream_seq` and that the daemon answers `session.stream_state`. It is additive: a consumer that never reads it keeps arrival order, and an older Agent simply omits the key.
   - `background_tools_v1` (`{"version": 1, "tools": ["shell_execute", "system_ask_user", "system_secrets", "system_request_secret"], "task_source": 1}`) advertises the tools that accept `tool_background_request` and `tool_cancel_request` (§4.7) and, in the additive `task_source` member, the Client's background task source (the two task reads, the `sessions_list` counts and the live counts signal, Task 927). `system_request_secret` is the legacy Plan 84 name kept so an older Client keeps the form's background controls. An older Agent omits it; a Client that sees no list shows no background control, and one that sees no `task_source` keeps its history-only view.
-  - `read_aloud` (`true`) advertises that the Agent answers `read_aloud.speak` and `read_aloud.cancel` ([Read Aloud](read_aloud.md)). An older Agent omits it and the Client shows no read-aloud button.
+  - `read_aloud` (`true`) advertises that the Agent answers `read_aloud.speak`, `read_aloud.cancel` and `read_aloud.state` ([Read Aloud](read_aloud.md)). An older Agent omits it and the Client shows no read-aloud button. The Gateway projection drops it, so a hosted Client asks `read_aloud.state` instead (§B.7).
   - `agent_version` is the running Agent release version (for example `1.0.28`), additive inside the nested `capabilities` object and independent of the `bridge_version` protocol sentinel. Older Agents omit it; Clients treat absence as unknown and never substitute the Client version.
   - Must remain safe on first run with zero configured providers or zero legacy data. This event is not allowed to depend on default-provider resolution or live LLM adapter creation.
   - Provider model catalogs are not part of `capabilities`; they are queried through provider-runtime commands such as `model.snapshot` and `model.refresh`.

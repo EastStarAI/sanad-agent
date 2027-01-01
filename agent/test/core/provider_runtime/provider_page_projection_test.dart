@@ -606,4 +606,56 @@ void main() {
     expect(deepgramTask['provider_instance_id'], deepgram.id);
     expect(deepgramTask['provider_name'], 'Deepgram');
   });
+
+  test('the read_aloud task reports the chosen voice, model, provider and readiness', () {
+    final gemini = _create(repo, instances, templateId: 'gemini', name: 'Gemini');
+    Map<String, dynamic> readAloudTask(Map<String, dynamic> snapshot) {
+      final page = ProviderPageProjection(
+        repository: repo,
+        abilities: abilities,
+        readAloudSnapshot: snapshot,
+      ).build();
+      return (page['tasks'] as List).singleWhere(
+        (task) => task['ability'] == 'read_aloud',
+      ) as Map<String, dynamic>;
+    }
+
+    final cloud = readAloudTask({
+      'provider_id': gemini.id,
+      'provider_name': 'Gemini',
+      'model': 'gemini-3.8-flash-lite-tts',
+      'model_name': 'Gemini 3.8 Flash-Lite TTS',
+      'voice': 'Kore',
+      'voice_name': 'Kore',
+      'ready': true,
+    });
+    expect(cloud['state'], 'chosen');
+    expect(cloud['executable'], isTrue);
+    expect(cloud['provider_instance_id'], gemini.id);
+    expect(cloud['provider_name'], 'Gemini');
+    expect(cloud['model'], 'gemini-3.8-flash-lite-tts');
+    expect(cloud['voice'], 'Kore');
+    expect(cloud['ready'], isTrue);
+    expect(cloud.containsKey('source'), isFalse);
+    expect(cloud.containsKey('place'), isFalse);
+    expect(cloud.containsKey('provider_kind'), isFalse);
+
+    final local = readAloudTask({
+      'provider_id': 'local',
+      'model': 'eghelper',
+      'model_name': 'Egyptian Arabic',
+      'voice': 'female',
+      'ready': false,
+      'reason': 'not_installed',
+    });
+    expect(local['state'], 'not_ready');
+    expect(local['executable'], isTrue);
+    expect(local.containsKey('provider_instance_id'), isFalse);
+    expect(local.containsKey('provider_kind'), isFalse);
+    expect(local.containsKey('place'), isFalse);
+    expect(local['model'], 'eghelper');
+    expect(local['voice'], 'female');
+    expect(local['ready'], isFalse);
+    expect(local['reason'], 'not_installed');
+  });
 }

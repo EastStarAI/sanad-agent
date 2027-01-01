@@ -43,17 +43,27 @@ class NotificationPresenceStore {
   }
 
   /// Records the conversation surface currently on screen.
+  ///
+  /// Re-reporting the same session (a route re-present, a resolved
+  /// workspace arriving) keeps its tail and visible-ask state: wiping them
+  /// would make a visible question vanish for a frame and report seen, then
+  /// not seen. A different session starts unreported, as before.
   void reportConversationSurface({
     required String deviceId,
     String? sessionId,
     String? requestId,
   }) {
-    _publish(NotificationPresence(
-      windowVisible: _presence.windowVisible,
-      deviceId: deviceId,
-      sessionId: sessionId,
-      requestId: requestId,
-    ));
+    final sameSession = sessionId != null && _presence.sessionId == sessionId;
+    _publish(
+      NotificationPresence(
+        windowVisible: _presence.windowVisible,
+        deviceId: deviceId,
+        sessionId: sessionId,
+        requestId: requestId,
+        atEnd: sameSession ? _presence.atEnd : null,
+        visibleAskRequestIds: sameSession ? _presence.visibleAskRequestIds : const <String>{},
+      ),
+    );
   }
 
   /// Records whether the visible conversation timeline is at its end.
@@ -63,8 +73,15 @@ class NotificationPresenceStore {
     _publish(_presence.copyWith(atEnd: atEnd));
   }
 
+  int _askVisibilityGeneration = 0;
+
+  /// Advances on every visibility report, even an unchanged one, so a
+  /// disposing reporter can tell a replacement's report from silence.
+  int get askVisibilityGeneration => _askVisibilityGeneration;
+
   /// Records which ask cards are currently visible on screen.
   void reportVisibleAskCards(Set<String> requestIds) {
+    _askVisibilityGeneration++;
     if (_presence.sessionId == null) return;
     final next = Set<String>.unmodifiable(requestIds);
     if (_presence.visibleAskRequestIds.length == next.length &&

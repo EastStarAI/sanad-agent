@@ -9,6 +9,8 @@ import 'codex_image_binding.dart';
 import 'gemini_image_binding.dart';
 import 'image_generation_binding.dart';
 import 'openai_image_binding.dart';
+import 'opencode_zen_image_binding.dart';
+import 'openrouter_image_binding.dart';
 import 'xai_image_binding.dart';
 
 /// Template of the signed-in ChatGPT connection that can make pictures.
@@ -22,6 +24,12 @@ const String geminiImageTemplateId = 'gemini';
 
 /// Template of the xAI API-key connection that can make pictures.
 const String xaiImageTemplateId = 'xai';
+
+/// Template of the OpenRouter API-key connection that can make pictures.
+const String openRouterImageTemplateId = 'openrouter';
+
+/// Template of the OpenCode Zen API-key connection that can make pictures.
+const String openCodeZenImageTemplateId = 'opencode-zen';
 
 /// One connection that can make pictures, and whether it can run now.
 class ImageGenerationProviderChoice {
@@ -52,6 +60,8 @@ class ImageGenerationProviderChoice {
     openAiImageTemplateId,
     geminiImageTemplateId,
     xaiImageTemplateId,
+    openRouterImageTemplateId,
+    openCodeZenImageTemplateId,
   }.contains(instance.templateId);
 }
 
@@ -60,8 +70,8 @@ class ImageGenerationProviderChoice {
 /// A stored choice (`IMAGE_GENERATION_PROVIDER`, the chosen connection's id)
 /// is authoritative: when it cannot run, nothing is sent and the selection
 /// never switches to the other provider. Without a stored choice the signed-in
-/// ChatGPT connection comes first, then the OpenAI API-key connection; Gemini
-/// and xAI are never picked implicitly.
+/// ChatGPT connection comes first, then the OpenAI API-key connection; Gemini,
+/// xAI, OpenRouter, and OpenCode Zen are never picked implicitly.
 class ImageGenerationProviderSelection {
   ImageGenerationProviderSelection({
     required Config config,
@@ -174,6 +184,28 @@ class ImageGenerationProviderSelection {
         providerName: instance.displayName,
       );
     }
+    if (instance.templateId == openRouterImageTemplateId) {
+      return OpenRouterImageBinding(
+        instanceId: instance.id,
+        credentials: _credentials,
+        instances: _instances,
+        clientFactory: _clientFactory,
+        timeout: _timeout ?? openRouterImageTimeout,
+        userAgent: _userAgent,
+        providerName: instance.displayName,
+      );
+    }
+    if (instance.templateId == openCodeZenImageTemplateId) {
+      return OpenCodeZenImageBinding(
+        instanceId: instance.id,
+        credentials: _credentials,
+        instances: _instances,
+        clientFactory: _clientFactory,
+        timeout: _timeout ?? openCodeZenImageTimeout,
+        userAgent: _userAgent,
+        providerName: instance.displayName,
+      );
+    }
     return OpenAiImageBinding(
       instanceId: instance.id,
       credentials: _credentials,
@@ -212,6 +244,20 @@ class ImageGenerationProviderSelection {
         instance: instance,
         model: xaiImageModel,
         reason: _apiKeyNotReadyReason(instance, isXaiImageAddress),
+      );
+    }
+    if (instance.templateId == openRouterImageTemplateId) {
+      return ImageGenerationProviderChoice(
+        instance: instance,
+        model: openRouterImageModel,
+        reason: _apiKeyNotReadyReason(instance, isOpenRouterImageAddress),
+      );
+    }
+    if (instance.templateId == openCodeZenImageTemplateId) {
+      return ImageGenerationProviderChoice(
+        instance: instance,
+        model: openCodeZenImageModel,
+        reason: _apiKeyNotReadyReason(instance, isOpenCodeZenImageAddress),
       );
     }
     return null;

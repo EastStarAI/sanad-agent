@@ -109,6 +109,7 @@ class _GeminiTtsBinding implements CloudTtsBinding {
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,
+    String? model,
     CloudTtsGet? get,
     DateTime Function()? now,
   }) async => _voices;
@@ -244,6 +245,6 @@ class _GeminiSseDecoder implements CloudTtsDecoder {
           throw const TtsException('failed', 'unreadable voice answer');
         }
         if (pcm.isNotEmpty) sound.add(pcm);
-      }
+    }
   }
 }

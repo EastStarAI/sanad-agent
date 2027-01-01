@@ -15,6 +15,7 @@ import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/delivery_presence_controller.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/device_control_command_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart';
+import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/sanad_protocol_bridge.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
@@ -439,6 +440,9 @@ stt:
       getIt.registerSingleton(
         ReadAloudCommandHandler(
           sessions: ReadAloudSessionOwner(engine: () => voice),
+          available: () => true,
+          source: ReadAloudSourceStore(sanadHome: tempDir.path),
+          localInstalled: () => true,
         ),
       );
     });
@@ -509,6 +513,59 @@ stt:
       await settle();
 
       expect(voice.cancelled, [voice.spoken.single.id]);
+    });
+
+    test('read_aloud.state is answered back to the hosted client that asked', () async {
+      await socket.trigger('execute_command', {
+        'device_id': 'test-device-id',
+        'command': 'read_aloud.state',
+        'origin_client': {'version': 1, 'client_instance_id': first},
+        'payload': {'request_id': 'state-1'},
+      });
+      await settle();
+
+      final event = dictationEvents().single;
+      expect(event['event'], 'read_aloud.state_result');
+      expect(event['payload'], {'request_id': 'state-1', 'available': true});
+      expect(event['delivery'], {'scope': 'origin', 'request_id': 'state-1'});
+    });
+
+    // Task 1384: the voice list commands ride the same hosted command path.
+    test('the voice list commands ride the hosted command path', () async {
+      Future<void> send(String command, String requestId, Map<String, dynamic> payload) =>
+          socket.trigger('execute_command', {
+            'device_id': 'test-device-id',
+            'command': command,
+            'origin_client': {'version': 1, 'client_instance_id': first},
+            'payload': {'request_id': requestId, ...payload},
+          });
+
+      Future<Map<String, dynamic>> waitEvent(String type) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (DateTime.now().isBefore(deadline)) {
+          for (final entry in dictationEvents()) {
+            if (entry['event'] == type) return entry;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        fail('no "$type" event within the window');
+      }
+
+      await send('read_aloud.select', 'q1', {
+        'provider_id': 'local',
+        'model': 'eghelper',
+        'voice': 'female',
+      });
+      final state = await waitEvent('read_aloud.select_result');
+      expect((state['payload'] as Map)['provider_id'], 'local');
+      expect((state['payload'] as Map)['voice'], 'female');
+      expect((state['payload'] as Map)['ready'], isTrue);
+      expect(state['delivery'], {'scope': 'origin', 'request_id': 'q1'});
+
+      await send('read_aloud.options', 'q2', {});
+      final options = await waitEvent('read_aloud.options_result');
+      expect((options['payload'] as Map)['local_models'], hasLength(1));
+      expect(options['delivery'], {'scope': 'origin', 'request_id': 'q2'});
     });
   });
 }
