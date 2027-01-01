@@ -381,6 +381,12 @@ void main() {
     expect(tester.getSize(row).height, 48);
     final inputHeight = tester.getSize(find.byKey(const Key('chat_input'))).height;
 
+    // At an intermediate IME frame Flutter still reports part of the inset.
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 10);
+    await _pumpFrames(tester, 8);
+    expect(844 - 10 - tester.getRect(surface).bottom, closeTo(32, 0.01));
+
     // Keyboard opens: the home-indicator area drops out, the body shrinks, and
     // the frame leaves the same 8 pt above the keyboard.
     tester.view.padding = const FakeViewPadding();
@@ -400,7 +406,7 @@ void main() {
     addTearDown(tester.view.resetPadding);
     addTearDown(tester.view.resetViewPadding);
     final messages = _conversation(3);
-    for (final (inset, gap) in [(0.0, 8.0), (24.0, 18.0), (34.0, 28.0), (48.0, 48.0)]) {
+    for (final (inset, gap) in [(0.0, 8.0), (24.0, 24.0), (34.0, 28.0), (48.0, 48.0)]) {
       tester.view.padding = FakeViewPadding(bottom: inset);
       tester.view.viewPadding = FakeViewPadding(bottom: inset);
       await _pumpTimeline(

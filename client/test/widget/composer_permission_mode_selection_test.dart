@@ -163,10 +163,10 @@ void main() {
   ) async {
     const dim = Color(0xFF123456);
     const expectedWarning = <AppThemeStyle, Color>{
-      AppThemeStyle.light: Color(0xFFB45309),
+      AppThemeStyle.light: Color(0xFF996B00),
       AppThemeStyle.dark: Color(0xFFFBBF24),
       AppThemeStyle.midnight: Color(0xFFFBBF24),
-      AppThemeStyle.sepia: Color(0xFFB45309),
+      AppThemeStyle.sepia: Color(0xFF996B00),
     };
     late ColorScheme scheme;
 
@@ -249,6 +249,11 @@ void main() {
       expect(shieldColor(), entry.value);
       expect(shieldDecoration().color, entry.value.withValues(alpha: 0.10));
       expect(shieldDecoration().border, Border.all(color: entry.value.withValues(alpha: 0.20)));
+      expect(
+        AppColorContrast.ratio(entry.value, Color.alphaBlend(shieldDecoration().color!, scheme.surface)),
+        greaterThanOrEqualTo(AppColorContrast.minimumUi),
+        reason: '${entry.key} warning shield is readable on the actual tinted background',
+      );
 
       await pumpThemed(theme, WorkspacePermissionMode.defaultMode, iconOnly: true);
       expect(shieldColor(), dim);
@@ -393,7 +398,7 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('/work/root')), findsOneWidget);
     expect(
       tester.widget<Icon>(find.byIcon(Icons.shield_outlined)).color,
-      const Color(0xFFB45309),
+      const Color(0xFF996B00),
     );
 
     await tester.tap(find.byKey(const Key('permission_mode_selector_button')));

@@ -20,6 +20,7 @@ class ComposerSurface extends StatelessWidget {
     this.color,
     this.borderColor,
     this.joinedTop = false,
+    this.bottomGap = edgeGap,
   });
 
   /// Opacity of the surface over whatever is behind it.
@@ -45,31 +46,21 @@ class ComposerSurface extends StatelessWidget {
   /// card 28 pt from the edge while the indicator itself stays free.
   static const double _gestureInsetReclaim = 6;
 
-  /// A bottom inset at or above a control bar's height (Android's 48 pt
-  /// three-button bar) keeps its full height so its buttons are never covered
-  /// or touched.
-  static const double _controlBarInset = 48;
-
-  /// Gap below the composer card for a real bottom inset, without device
-  /// names: no inset stays at 8 pt, a gesture inset reclaims 6 pt (34 -> 28),
-  /// and a control bar keeps its whole height (48 -> 48).
-  static double bottomGapFor(double bottomInset) {
-    if (bottomInset <= 0) return edgeGap;
-    final gap = bottomInset >= _controlBarInset ? bottomInset : bottomInset - _gestureInsetReclaim;
-    return math.max(edgeGap, gap);
-  }
+  /// Reclaim space only from the approved 34 pt inset; otherwise keep the
+  /// entire reported system area free, even on a shorter navigation bar.
+  static double bottomGapFor(double bottomInset) =>
+      bottomInset == 34 ? bottomInset - _gestureInsetReclaim : math.max(edgeGap, bottomInset);
 
   /// The card follows the display's own corner radius below the frame inset,
   /// so the corners stay concentric instead of cutting across the display curve.
   ///
   /// [joinedTop] squares the top corners when the status bar is attached as
   /// the same outline's upper half (design `b4`).
-  static BorderRadius radiusFor(BuildContext context, {bool joinedTop = false}) {
+  static BorderRadius radiusFor(BuildContext context, {bool joinedTop = false, double bottomGap = edgeGap}) {
     final corners = MediaQuery.maybeDisplayCornerRadiiOf(context);
-    final gap = bottomGapFor(MediaQuery.paddingOf(context).bottom);
     Radius bottom(Radius? corner) {
       final displayRadius = corner?.x ?? 0;
-      return Radius.circular(math.max(topRadius, displayRadius - gap));
+      return Radius.circular(math.max(topRadius, displayRadius - bottomGap));
     }
 
     return BorderRadius.only(
@@ -83,6 +74,7 @@ class ComposerSurface extends StatelessWidget {
   final Widget child;
   final bool blur;
   final bool joinedTop;
+  final double bottomGap;
 
   /// Whether the fill is translucent; without a backdrop filter the composer
   /// keeps its solid surface.
@@ -121,7 +113,7 @@ class ComposerSurface extends StatelessWidget {
     final surface = Container(
       decoration: BoxDecoration(
         color: color ?? fill(scheme, translucent: translucent),
-        borderRadius: radiusFor(context, joinedTop: joinedTop),
+        borderRadius: radiusFor(context, joinedTop: joinedTop, bottomGap: bottomGap),
         // Joined to the status bar the outline is one continuous frame: the
         // bar owns the top edge, so no seam line crosses the join.
         border: Border(

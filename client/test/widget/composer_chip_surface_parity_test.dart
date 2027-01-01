@@ -40,7 +40,6 @@ const _composerSurface = <String>[
   'semantics-button: Add attachments',
   'semantics-button: Provider 1 | gpt-4o',
   'semantics-tooltip: Add attachments',
-  'semantics-tooltip: Provider 1 | gpt-4o',
   'semantics-tooltip: Thinking mode selection is not available for this device.',
   'semantics: Add attachments',
   'semantics: Provider 1 | gpt-4o',

@@ -194,6 +194,7 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
       final chip = InkWell(
         key: const Key('model_selector_btn'),
         onTap: () => _openModelPicker(context),
+        excludeFromSemantics: widget.inComposerRow,
         borderRadius: BorderRadius.circular(widget.inComposerRow ? 12 : 8),
         child: _buildModelChip(context, currentModel, widget.contextUsage, progress, progressColor),
       );
@@ -202,8 +203,9 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
         label: currentModel,
         button: true,
         onTap: () => _openModelPicker(context),
-        excludeSemantics: true,
-        child: Tooltip(message: currentModel, child: chip),
+        container: true,
+        explicitChildNodes: true,
+        child: Tooltip(message: currentModel, excludeFromSemantics: true, child: chip),
       );
     }
 
@@ -447,7 +449,7 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
                         Expanded(
                           child: Directionality(
                             textDirection: TextDirection.ltr,
-                            child: content,
+                            child: ExcludeSemantics(child: content),
                           ),
                         ),
                         const SizedBox(width: 5),

@@ -814,10 +814,10 @@ touch-friendly targets, and the composer grows for multiline input without
 hiding send, stop, permission, provider, model, or thinking controls. The
 composer card is one 8 pt frame from the conversation edges with a 26 pt top
 radius and a bottom radius of `max(26, displayCorner - bottomGap)`; its bottom
-gap follows the real inset: 8 pt with no inset, a gesture inset reclaims 6 pt
-(a 34 pt home indicator leaves 28 pt and stays free), and an inset at or above
-the 48 pt control bar keeps its full height so those buttons are never covered
-or touched; with the keyboard open it sits 8 pt above the keyboard. The text
+gap follows the real inset: 8 pt with no inset, 28 pt for a 34 pt inset, and
+otherwise at least the full inset so system controls stay clear. The keyboard
+retains the previous remaining inset plus 8 pt during its transition and
+leaves 8 pt when fully open. The text
 field and controls share one composer surface border. Its bottom row is a
 single fixed 48 pt-tall row in every state and through every animation frame,
 with 5 pt gaps and no wrapping: add, optional permission chip, free space, the
@@ -849,7 +849,7 @@ ellipsized model line. The full route name remains in the chip tooltip and
 semantic label. Usage fill follows the inner chip edge, not the label
 inset. Permission and thinking icons and the non-recording mic use the
 default-permission neutral grey; Full Access switches to the warning amber
-(`ColorScheme.warningColor`, #FBBF24 on dark and a readable dark amber on light).
+(`ColorScheme.warningColor`, #FBBF24 on dark and golden amber #996B00 on light).
 The schedule editor retains its own chip layout. Phones are
 portrait only, on iPhone and Android alike; iPad and Android 16+ tablets keep
 every orientation, while Android before 16 also locks tablets to portrait.

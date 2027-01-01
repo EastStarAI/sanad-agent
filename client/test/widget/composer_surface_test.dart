@@ -5,13 +5,14 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 void main() {
   test('bottom gap follows the real inset without covering a control bar', () {
     expect(ComposerSurface.bottomGapFor(0), 8);
-    expect(ComposerSurface.bottomGapFor(24), 18);
+    expect(ComposerSurface.bottomGapFor(24), 24);
     expect(ComposerSurface.bottomGapFor(34), 28);
     expect(ComposerSurface.bottomGapFor(48), 48);
+    expect(ComposerSurface.bottomGapFor(29), 29);
   });
 
   testWidgets('surface corners are 26 on top and concentric at the bottom', (tester) async {
-    Future<BorderRadius> radiusFor({BorderRadius? displayCorners, double bottomInset = 0}) async {
+    Future<BorderRadius> radiusFor({BorderRadius? displayCorners, double bottomInset = 0, double bottomGap = 8}) async {
       await tester.pumpWidget(
         MaterialApp(
           home: MediaQuery(
@@ -19,7 +20,9 @@ void main() {
               displayCornerRadii: displayCorners,
               padding: EdgeInsets.only(bottom: bottomInset),
             ),
-            child: const Scaffold(body: ComposerSurface(child: SizedBox(height: 40))),
+            child: Scaffold(
+              body: ComposerSurface(bottomGap: bottomGap, child: const SizedBox(height: 40)),
+            ),
           ),
         ),
       );
@@ -41,10 +44,15 @@ void main() {
         bottomRight: Radius.circular(47),
       ),
     );
+    expect(
+      (await radiusFor(displayCorners: const BorderRadius.all(Radius.circular(55)), bottomInset: 34)).bottomLeft,
+      const Radius.circular(47),
+      reason: 'shared waiting cards do not sit at the composer gap',
+    );
     // The 34 pt home-indicator inset moves the card to a 28 pt bottom gap, so
     // the bottom corner follows that inset instead.
     expect(
-      await radiusFor(displayCorners: const BorderRadius.all(Radius.circular(55)), bottomInset: 34),
+      await radiusFor(displayCorners: const BorderRadius.all(Radius.circular(55)), bottomInset: 34, bottomGap: 28),
       const BorderRadius.only(
         topLeft: Radius.circular(26),
         topRight: Radius.circular(26),
