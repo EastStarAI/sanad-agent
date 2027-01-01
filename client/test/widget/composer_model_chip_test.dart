@@ -2,6 +2,8 @@
 // supplies the state and receives the pick, so the schedule form reuses it
 // instead of forking the model selector.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -203,6 +205,37 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(ModelPickerDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a device change also closes a confirmation nested above the picker', (tester) async {
+    final picks = <(String, String)>[];
+    final agentB = DeviceConfig(id: 'agent-2', name: 'Other', isOnline: true);
+    await tester.pumpWidget(chip(onModelSelected: (p, m) => picks.add((p, m))));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('model_selector_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ModelPickerDialog), findsOneWidget);
+
+    final pickerContext = tester.element(find.byType(ModelPickerDialog));
+    unawaited(
+      showDialog<bool>(
+        context: pickerContext,
+        builder: (_) => const AlertDialog(key: Key('nested_confirm'), title: Text('Confirm?')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('nested_confirm')), findsOneWidget);
+
+    await tester.pumpWidget(chip(agent: agentB, onModelSelected: (p, m) => picks.add((p, m))));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ModelPickerDialog), findsNothing);
+    expect(find.byKey(const Key('nested_confirm')), findsNothing);
+    expect(find.byKey(const Key('model_selector_btn')), findsOneWidget, reason: 'the route below the picker is never popped');
+    expect(picks, isEmpty);
+    expect(client.recentRecords, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

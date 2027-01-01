@@ -332,11 +332,12 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
       if (!mounted || route == null || !route.isActive) return;
       final navigator = route.navigator;
       if (navigator == null) return;
-      if (route.isCurrent) {
-        navigator.pop();
-      } else {
-        navigator.removeRoute(route);
-      }
+      // Close this window and anything nested above it (e.g. its own
+      // confirmation): popUntil stops at this route, so no route below it
+      // is ever popped, then pop this route itself.
+      navigator.popUntil((candidate) => identical(candidate, route));
+      if (!route.isActive || !route.isCurrent) return;
+      navigator.pop();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
