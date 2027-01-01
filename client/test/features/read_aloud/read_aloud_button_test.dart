@@ -1303,13 +1303,23 @@ void main() {
 
   final voiceSheet = find.byKey(const Key('models_change_sheet_read_aloud'));
 
-  Future<void> longPress(WidgetTester tester, {PointerDeviceKind kind = PointerDeviceKind.touch}) async {
+  Future<void> longPress(
+    WidgetTester tester, {
+    PointerDeviceKind kind = PointerDeviceKind.touch,
+    bool answerChoice = true,
+  }) async {
+    if (answerChoice) {
+      agent.cloud.autoAnswerReadAloudCatalogue = true;
+      agent.cloud.autoReadAloudChoice ??= {'provider_id': 'local', 'model': 'eghelper', 'voice': 'male'};
+    }
     await tester.ensureVisible(button);
     await settle(tester);
     await tester.longPress(button, kind: kind);
     await settle(tester);
     await settle(tester);
   }
+
+  bool rowSelected(WidgetTester tester, Key key) => tester.widget<ModelsChangeRow>(find.byKey(key)).selected;
 
   Future<void> closeSheet(WidgetTester tester) async {
     Navigator.of(tester.element(voiceSheet)).pop();
@@ -1360,6 +1370,54 @@ void main() {
     await longPress(tester, kind: PointerDeviceKind.mouse);
     expect(voiceSheet, findsOneWidget);
     expect(agent.speaks, isEmpty);
+  });
+
+  testWidgets('a stored cloud voice is marked in the sheet the long press opens', (tester) async {
+    await pump(tester);
+    agent.cloud.autoReadAloudChoice = {'provider_id': 'gemini-1', 'model': 'flash-lite', 'voice': 'Kore'};
+    await longPress(tester);
+    expect(voiceSheet, findsOneWidget);
+    expect(rowSelected(tester, ModelsChangeKeys.readAloudLocalRow), isFalse);
+    expect(rowSelected(tester, ModelsChangeKeys.readAloudProvider('gemini-1')), isTrue);
+    await tester.tap(find.byKey(ModelsChangeKeys.readAloudProvider('gemini-1')));
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    expect(rowSelected(tester, ModelsChangeKeys.readAloudVoice('Kore')), isTrue);
+    expect(rowSelected(tester, ModelsChangeKeys.readAloudVoice('Puck')), isFalse);
+  });
+
+  testWidgets('an unanswered state marks no voice as chosen', (tester) async {
+    await pump(tester);
+    await longPress(tester, answerChoice: false);
+    // The choice question times out on the existing state timeout.
+    await tester.pump(ReadAloudClient.stateTimeout + const Duration(milliseconds: 100));
+    await settle(tester);
+    await settle(tester);
+    expect(voiceSheet, findsOneWidget);
+    expect(rowSelected(tester, ModelsChangeKeys.readAloudLocalRow), isFalse);
+    expect(rowSelected(tester, ModelsChangeKeys.readAloudProvider('gemini-1')), isFalse);
+  });
+
+  testWidgets('a voice picked in the sheet is the voice of the next reading', (tester) async {
+    await pump(tester, answers: ['Only one.']);
+    await longPress(tester);
+    expect(rowSelected(tester, ModelsChangeKeys.readAloudLocalRow), isTrue);
+    await tester.tap(find.byKey(ModelsChangeKeys.readAloudLocalRow));
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    await tester.tap(find.byKey(ModelsChangeKeys.readAloudVoice('female')));
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    await settle(tester);
+    expect(voiceSheet, findsNothing);
+    expect(cubit.storedChoice?.voice, 'female');
+    await tap(tester);
+    expect(agent.speaks.single['voice'], 'female');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('add provider inside the voice sheet opens the add provider flow', (tester) async {

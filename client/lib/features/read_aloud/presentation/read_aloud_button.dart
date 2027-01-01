@@ -82,14 +82,25 @@ class ReadAloudButton extends StatelessWidget {
   Future<void> _openSheet(BuildContext context, ReadAloudCubit cubit) async {
     final device = cubit.device;
     if (device == null || !context.mounted) return;
-    await showReadAloudChangeSheet(
+    // The choice as this device's Agent states it now, so the sheet marks
+    // the stored voice. An unanswered state marks nothing: the sheet
+    // reads a null provider as the local choice, so it gets an empty id
+    // no row matches instead.
+    final choice = await cubit.refreshChoice(device);
+    if (!context.mounted || cubit.device?.id != device.id) return;
+    final changed = await showReadAloudChangeSheet(
       context,
       device: device,
       client: cubit.client,
       isCurrent: () => cubit.device?.id == device.id,
       cubit: cubit,
+      currentProviderId: choice?.providerId ?? '',
+      currentModel: choice?.model,
+      currentVoice: choice?.voice,
       onAddProvider: () => unawaited(_openAddProvider(context, device)),
     );
+    // Learn what the sheet stored, so the next reading speaks it.
+    if (changed && context.mounted) await cubit.refreshChoice(device);
   }
 
   /// The same Add provider flow the Models page opens, for this device.

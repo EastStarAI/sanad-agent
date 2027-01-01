@@ -27,7 +27,7 @@ so an older Agent shows no button and no error. The icon is a
 speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
 and the speaker again at the end. It is the first footer action, followed by
 Copy, at the leading edge in either text direction.
-Pressing the loading mark pauses too. Nothing is read without a press. A long press on the button in any state (touch, mouse or semantics) opens the Models page voice-choice sheet for this conversation's device through its existing entry point, with the same changed-device guard; a running reading goes on while it is open, and its Add provider row opens the same add-provider flow as from the Models page.
+Pressing the loading mark pauses too. Nothing is read without a press. A long press on the button in any state (touch, mouse or semantics) opens the Models page voice-choice sheet for this conversation's device through its existing entry point, with the same changed-device guard; a running reading goes on while it is open, and its Add provider row opens the same add-provider flow as from the Models page. The sheet opens on the choice `read_aloud.state_result` states at that moment (provider, model, voice, beside `available`), the cubit re-reads it after a pick so the next reading uses it, and an unanswered state marks nothing.
 
 `ReadAloudScope` wraps the open conversation and owns the one cubit, so a
 second answer replaces the first, and another conversation, another device,
