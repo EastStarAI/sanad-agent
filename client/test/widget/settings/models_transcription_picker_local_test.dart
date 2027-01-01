@@ -656,6 +656,9 @@ void main() {
           .data,
       l10n.dictationModelSizeMb('834'),
     );
+    // The local group header carries Sanad's mark on its light tile, the
+    // same shared widget as the voice window.
+    expect(find.byType(SanadProviderIcon), findsOneWidget);
     // The local rows name their provider, the place, and the row's device line.
     expect(find.text(l10n.modelsProviderSanad), findsOneWidget);
     expect(find.text(l10n.modelsStateOnDevice), findsWidgets);
