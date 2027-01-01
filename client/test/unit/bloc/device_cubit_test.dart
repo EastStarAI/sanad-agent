@@ -3,8 +3,12 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/devices/domain/device_client_registry.dart';
+import 'package:sanad_client/features/settings/data/device_settings_client.dart';
+import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/infrastructure/devices/models/device_client.dart';
 
@@ -66,6 +70,19 @@ class _FailOnceDeviceRepository extends FakeDeviceRepository {
     emitAgentsUpdate();
     return agents;
   }
+}
+
+class _EmptyCommands extends Fake implements DeviceCommandClient {
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async => const {};
 }
 
 class _FailingRefreshRepository extends FakeDeviceRepository {
@@ -575,6 +592,41 @@ void main() {
     controlledRepository.completeFetch();
     await Future<void>.delayed(Duration.zero);
     expect((cubit.state as DeviceNoActive).isLoadingFromBackend, isFalse);
+    await cubit.close();
+  });
+
+  test('a device leaving the inventory and logout drop its kept picker answers', () async {
+    final settings = DeviceSettingsClient(_EmptyCommands());
+    final page = ProviderPageClient(_EmptyCommands());
+    getIt.registerSingleton<DeviceSettingsClient>(settings);
+    getIt.registerSingleton<ProviderPageClient>(page);
+    addTearDown(getIt.reset);
+
+    final otherDevice = DeviceConfig(id: 'cloud-device-2', name: 'Other', isOnline: true);
+    repository.seedAgents([cloudDevice, otherDevice], activeAgentId: cloudDevice.id);
+    await settings.load(cloudDevice);
+    await settings.load(otherDevice);
+    await page.load(cloudDevice);
+    await page.load(otherDevice);
+
+    final cubit = buildCubit();
+    await cubit.init();
+    await Future<void>.delayed(Duration.zero);
+    repository.seedAgents([otherDevice], activeAgentId: otherDevice.id);
+    repository.emitAgentsUpdate();
+    await Future<void>.delayed(Duration.zero);
+    expect(settings.cachedSnapshotFor(cloudDevice), isNull);
+    expect(page.cachedSnapshotFor(cloudDevice), isNull);
+    expect(settings.cachedSnapshotFor(otherDevice), isNotNull);
+    expect(page.cachedSnapshotFor(otherDevice), isNotNull);
+
+    await settings.load(cloudDevice);
+    await page.load(cloudDevice);
+    await cubit.resetForLogout();
+    expect(settings.cachedSnapshotFor(cloudDevice), isNull);
+    expect(page.cachedSnapshotFor(cloudDevice), isNull);
+    expect(settings.cachedSnapshotFor(otherDevice), isNull);
+    expect(page.cachedSnapshotFor(otherDevice), isNull);
     await cubit.close();
   });
 
