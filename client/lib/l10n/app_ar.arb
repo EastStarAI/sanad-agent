@@ -850,6 +850,17 @@
       }
     }
   },
+  "dictationDownloadProgressOf": "{done} من {total} م.ب",
+  "@dictationDownloadProgressOf": {
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
   "dictationModelSizeGb": "{size} ج.ب",
   "@dictationModelSizeGb": {
     "placeholders": {

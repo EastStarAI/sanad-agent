@@ -631,7 +631,10 @@ meaning is the localized "Supports pictures" line on hover, long press, and
 for a screen reader. Exactly one check appears in the window: on the
 chosen provider and its chosen model. The chosen provider comes first in the
 Settings chat window without reordering the others, and the chosen model row
-keeps the **Used now** line.
+keeps the **Used now** line. Bare near-white brand marks (OpenAI, Ollama)
+take the theme's onSurface colour on light themes (light and sepia) so they
+stay visible; on dark themes they render exactly as authored, and white
+inside a coloured or dark tile stays white in every theme.
 
 The window is **list first** and **one window is one device**: it opens for
 the device it was opened for and closes when that device changes or leaves the

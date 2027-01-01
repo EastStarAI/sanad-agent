@@ -82,6 +82,10 @@ class ReadAloudButton extends StatelessWidget {
   Future<void> _openSheet(BuildContext context, ReadAloudCubit cubit) async {
     final device = cubit.device;
     if (device == null || !context.mounted) return;
+    // A paused reading owns no sound: opening the choice stops it, so the
+    // window never opens on a paused reading it would only refuse samples
+    // for. A playing or loading reading goes on while the window is open.
+    if (cubit.state.status == ReadAloudStatus.paused) cubit.stop();
     // The choice as this device's Agent states it now, so the sheet marks
     // the stored voice. An unanswered state marks nothing: the sheet
     // reads a null provider as the local choice, so it gets an empty id

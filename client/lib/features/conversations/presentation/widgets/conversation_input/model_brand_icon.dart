@@ -95,7 +95,7 @@ class ModelBrandIcon extends StatelessWidget {
         width: size,
         height: size,
         child: SvgPicture.string(
-          svgData,
+          _svgForTheme(brand, svgData, Theme.of(context)),
           width: size,
           height: size,
           fit: BoxFit.contain,
@@ -109,6 +109,32 @@ class ModelBrandIcon extends StatelessWidget {
       size: size,
       color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
     );
+  }
+
+  /// Brands whose bare shape itself is drawn in near-white, so it vanishes
+  /// on a light surface. On light themes only (light and sepia both have
+  /// light brightness) that shape takes the theme's onSurface instead; on
+  /// dark themes the SVG is used exactly as authored. White inside a mark's
+  /// own coloured or dark tile (kimi, opencode, groq, copilot, deepseek's
+  /// eye) is not a bare shape and stays white in every theme.
+  static const Set<String> _onSurfaceBrands = {'openai', 'ollama'};
+
+  static String _svgForTheme(String brand, String svg, ThemeData theme) {
+    if (theme.brightness != Brightness.light || !_onSurfaceBrands.contains(brand)) {
+      return svg;
+    }
+    final scheme = theme.colorScheme;
+    String hex(Color color) =>
+        '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+    var resolved = svg
+        .replaceAll('#FFFFFF', hex(scheme.onSurface))
+        .replaceAll('#F4F4F5', hex(scheme.onSurface));
+    // Ollama's eye is drawn dark on its light body; invert it with the body
+    // so the eye stays visible once the body takes onSurface.
+    if (brand == 'ollama') {
+      resolved = resolved.replaceAll('#18181B', hex(scheme.surface));
+    }
+    return resolved;
   }
 
   // Authentic brand vector SVG definitions

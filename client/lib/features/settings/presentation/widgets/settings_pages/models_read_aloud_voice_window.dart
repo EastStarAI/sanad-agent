@@ -9,6 +9,7 @@ import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.da
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_brand_icon.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
 import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
 import 'package:sanad_client/features/read_aloud/domain/read_aloud_catalogue.dart';
 import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
@@ -20,68 +21,11 @@ import 'models_change_shell.dart';
 import 'models_read_aloud_change_sheet.dart';
 import 'models_read_aloud_local_group.dart';
 import 'models_read_aloud_package_follow.dart';
+import 'models_read_aloud_row_specs.dart';
 
 const _localProviderId = 'local';
 
 String _codeOf(Object error) => error is DeviceCommandException ? (error.code ?? 'failed') : 'failed';
-
-/// One provider, model or voice row of the window, computed once per build.
-sealed class _RowSpec {
-  const _RowSpec();
-}
-
-class _ModelRowSpec extends _RowSpec {
-  const _ModelRowSpec({
-    required this.providerId,
-    required this.model,
-    required this.isLocal,
-    required this.voices,
-    this.voiceCount,
-    this.packageSize,
-    this.accountVoices = false,
-    this.expanded = false,
-    this.showArrow = true,
-    this.singleVoice,
-  });
-
-  final String providerId;
-  final ReadAloudModel model;
-  final bool isLocal;
-  final List<ReadAloudVoice>? voices;
-  final int? voiceCount;
-  final String? packageSize;
-  final bool accountVoices;
-  final bool expanded;
-  final bool showArrow;
-
-  /// Non-null when the model offers exactly one voice: its play button sits
-  /// in this row and there is no arrow.
-  final ReadAloudVoice? singleVoice;
-}
-
-class _VoiceRowSpec extends _RowSpec {
-  const _VoiceRowSpec({
-    required this.providerId,
-    required this.isLocal,
-    required this.model,
-    required this.voice,
-  });
-
-  final String providerId;
-  final bool isLocal;
-  final ReadAloudModel model;
-  final ReadAloudVoice voice;
-}
-
-class _StatusRowSpec extends _RowSpec {
-  const _StatusRowSpec({required this.providerId, required this.model, this.errorCode});
-
-  final String providerId;
-  final ReadAloudModel model;
-
-  /// Null while the voices are still being read.
-  final String? errorCode;
-}
 
 /// The read-aloud voice window (card 885): every provider with its models
 /// and voices in one place. The chosen provider and its chosen model (or
@@ -182,7 +126,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       onChanged: () {
         if (mounted) setState(() {});
       },
-      onSettled: _load,
+      onSettled: _settlePackage,
       seed: cached?.local?.install,
     );
     _scheduleReveal();
@@ -245,6 +189,29 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
   void _openChosenModel(ReadAloudCatalogue catalogue) {
     final key = _chosenModelKey(catalogue, openingHint: _choicePending);
     if (key != null) _expanded.add(key);
+  }
+
+  /// A settled package change re-reads the catalogue, then refreshes this
+  /// device's capabilities: the conversation scope re-asks `read_aloud.state`
+  /// over the cloud route and re-reads the declared capability over the
+  /// local one, so the read button follows a delete or install at once.
+  Future<void> _settlePackage() async {
+    await _load();
+    if (mounted) await _refreshAvailability();
+  }
+
+  Future<void> _refreshAvailability() async {
+    final DeviceCapabilitiesCubit capabilities;
+    try {
+      capabilities = context.read<DeviceCapabilitiesCubit>();
+    } on ProviderNotFoundException {
+      return;
+    }
+    try {
+      await capabilities.ensureFreshForAgent(widget.device, force: true);
+    } on Object {
+      // A failed refresh leaves the last known availability in place.
+    }
   }
 
   Future<void> _load() async {
@@ -435,6 +402,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       if (answer['provider_id'] != providerId || answer['model'] != model.id || answer['voice'] != voice.id) {
         throw DeviceCommandException('Selection did not match.', code: 'provider_changed');
       }
+      unawaited(_refreshAvailability());
       Navigator.of(context).pop(true);
     } on Object catch (error) {
       if (!mounted) return;
@@ -514,11 +482,23 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       return;
     }
     if (!_scroll.hasClients) return;
+    // A list that fits without scrolling stays at the top.
+    if (_scroll.position.maxScrollExtent <= 0) {
+      _revealed = true;
+      return;
+    }
     for (var attempt = 0; attempt < 24 && mounted; attempt++) {
       final rowContext = _chosenRowKey.currentContext;
       if (rowContext != null) {
         _revealed = true;
-        await Scrollable.ensureVisible(rowContext, alignment: 0.2, duration: Duration.zero);
+        // The sticky provider header (36) pins over the viewport top, and
+        // a chosen voice sits below its model row (and maybe a sibling
+        // voice): place the row far enough down that the rows above it
+        // clear the header instead of a fixed fraction of a short phone
+        // viewport.
+        const revealTop = 36.0 + 120.0;
+        final alignment = (revealTop / _scroll.position.viewportDimension).clamp(0.0, 0.9);
+        await Scrollable.ensureVisible(rowContext, alignment: alignment, duration: Duration.zero);
         return;
       }
       final position = _scroll.position;
@@ -559,20 +539,16 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
   Widget _buildWindow(BuildContext context, ReadAloudState? cubitState) {
     final l10n = AppLocalizations.of(context)!;
     final colors = ModelsChangeColors.of(context);
-    final catalogue = _catalogue;
     final cubit = widget.cubit;
     final errorCode = _errorCode;
     final blocked = cubit != null && cubitState?.sampleVoice == null && cubit.sampleBlocked;
-    final showCostNote = catalogue != null && catalogue.providers.isNotEmpty;
+    // Only a transient error pins under the list; the standing notes are
+    // the last lines of the list itself, so they never take a fixed
+    // footer slot over the rows (see the end of `_slivers`).
     final notes = <Widget>[
       if (errorCode != null) ModelsChangeErrorText(message: readAloudCodeLabel(l10n, errorCode)),
       if (blocked) Text(l10n.modelsReadAloudReadingActive, style: TextStyle(color: colors.error, fontSize: 12.5)),
-      if (showCostNote)
-        Text(l10n.modelsReadAloudSampleCost, style: TextStyle(color: colors.muted, fontSize: 12.5, height: 1.7)),
     ];
-    // The window ends below its content and the action's error/notes stay
-    // in the footer under the list (never over a row): a failure after
-    // choosing or sampling is never hidden off-screen.
     return PickerWindow(
       isSheet: widget.isSheet,
       fitContent: true,
@@ -642,7 +618,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
           voiceTitle: (voice) => _voiceTitle(l10n, voice, isLocal: true),
           modelRow: (model, voices, expanded) => _buildRow(
             l10n,
-            _ModelRowSpec(
+            ReadAloudModelRowSpec(
               providerId: _localProviderId,
               model: model,
               isLocal: true,
@@ -657,7 +633,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
           ),
           voiceRow: (model, voice) => _buildRow(
             l10n,
-            _VoiceRowSpec(providerId: _localProviderId, isLocal: true, model: model, voice: voice),
+            ReadAloudVoiceRowSpec(providerId: _localProviderId, isLocal: true, model: model, voice: voice),
             cubitState,
           ),
         ).build(l10n),
@@ -712,6 +688,17 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
           ),
         ),
       );
+      slivers.add(
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            child: Text(
+              l10n.modelsReadAloudSampleCost,
+              style: TextStyle(color: colors.muted, fontSize: 12.5, height: 1.7),
+            ),
+          ),
+        ),
+      );
     }
     slivers.add(SliverToBoxAdapter(child: SizedBox(height: widget.isSheet ? 20 : 14)));
     return slivers;
@@ -724,7 +711,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
     ReadAloudState? cubitState,
   ) {
     final providerMatches = query.isEmpty || _contains(provider.name, query) || _contains(provider.id, query);
-    final rows = <_RowSpec>[];
+    final rows = <ReadAloudRowSpec>[];
     for (final model in provider.models) {
       final key = _key(provider.id, model.id);
       final voices = _voices[key];
@@ -743,7 +730,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       final accountVoices = model.voiceCount == null && provider.voiceCount == null;
       if (voices != null && voices.length == 1) {
         rows.add(
-          _ModelRowSpec(
+          ReadAloudModelRowSpec(
             providerId: provider.id,
             model: model,
             isLocal: false,
@@ -759,7 +746,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       final voiceOnly = !modelMatches && query.isNotEmpty && matchingVoices.isNotEmpty;
       final expanded = _expanded.contains(key) || voiceOnly;
       rows.add(
-        _ModelRowSpec(
+        ReadAloudModelRowSpec(
           providerId: provider.id,
           model: model,
           isLocal: false,
@@ -773,11 +760,11 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       if (!expanded) continue;
       if (voices == null) {
         rows.add(
-          _StatusRowSpec(providerId: provider.id, model: model, errorCode: _voiceErrors[key]),
+          ReadAloudStatusRowSpec(providerId: provider.id, model: model, errorCode: _voiceErrors[key]),
         );
       } else {
         for (final voice in (voiceOnly ? matchingVoices : voices)) {
-          rows.add(_VoiceRowSpec(providerId: provider.id, isLocal: false, model: model, voice: voice));
+          rows.add(ReadAloudVoiceRowSpec(providerId: provider.id, isLocal: false, model: model, voice: voice));
         }
       }
     }
@@ -822,7 +809,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
     _ => null,
   };
 
-  String? _chosenVoiceLabel(AppLocalizations l10n, _ModelRowSpec spec) {
+  String? _chosenVoiceLabel(AppLocalizations l10n, ReadAloudModelRowSpec spec) {
     final voiceId = _chosenVoiceId;
     if (voiceId == null) return null;
     if (_chosenProviderId != spec.providerId || _chosenModelId != spec.model.id) return null;
@@ -836,7 +823,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
     return voiceId;
   }
 
-  String? _modelSubtitle(AppLocalizations l10n, _ModelRowSpec spec) {
+  String? _modelSubtitle(AppLocalizations l10n, ReadAloudModelRowSpec spec) {
     if (spec.voices?.isEmpty ?? false) return l10n.modelsNotReady;
     final voiceLabel = _chosenVoiceLabel(l10n, spec);
     final parts = [
@@ -854,9 +841,9 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
   bool _isChosenVoice(String providerId, String modelId, String voiceId) =>
       _chosenProviderId == providerId && _chosenModelId == modelId && _chosenVoiceId == voiceId;
 
-  Widget _buildRow(AppLocalizations l10n, _RowSpec spec, ReadAloudState? cubitState) {
+  Widget _buildRow(AppLocalizations l10n, ReadAloudRowSpec spec, ReadAloudState? cubitState) {
     switch (spec) {
-      case _VoiceRowSpec(:final providerId, :final isLocal, :final model, :final voice):
+      case ReadAloudVoiceRowSpec(:final providerId, :final isLocal, :final model, :final voice):
         final row = PickerRow(
           key: ModelsChangeKeys.readAloudVoice(voice.id),
           inset: 14,
@@ -867,9 +854,9 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
           onTap: _selecting == null ? () => unawaited(_selectVoice(providerId, model, voice)) : null,
         );
         return _isChosenVoice(providerId, model.id, voice.id) ? KeyedSubtree(key: _chosenRowKey, child: row) : row;
-      case _StatusRowSpec(:final providerId, :final model, :final errorCode):
+      case ReadAloudStatusRowSpec(:final providerId, :final model, :final errorCode):
         return _statusRow(l10n, providerId, model, errorCode);
-      case _ModelRowSpec(
+      case ReadAloudModelRowSpec(
         :final providerId,
         :final model,
         :final isLocal,

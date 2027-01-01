@@ -102,19 +102,27 @@ class ReadAloudLocalGroup {
       };
       final subtitle =
           phaseText ??
-          [
-            if (progress != null) percentLabel((progress * 100).round()),
-            ?size,
-          ].join(' · ');
+          (total > 0
+              ? l10n.dictationDownloadProgressOf(
+                  (running.receivedBytes / (1024 * 1024)).toStringAsFixed(0),
+                  (total / (1024 * 1024)).toStringAsFixed(0),
+                )
+              : [
+                  if (progress != null) percentLabel((progress * 100).round()),
+                  ?size,
+                ].join(' · '));
       return PickerRow(
         key: ModelsChangeKeys.readAloudLocalRow,
         title: l10n.modelsReadAloudEgyptianVoice,
         subtitle: subtitle.isEmpty ? null : subtitle,
         progress: progress,
-        trailing: TextButton(
+        trailing: IconButton(
           key: ModelsChangeKeys.readAloudLocalCancel,
+          tooltip: l10n.dictationCancelDownload,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 44, height: 44),
           onPressed: onCancel,
-          child: Text(l10n.dictationCancelDownload),
+          icon: const Icon(Symbols.close, size: 20),
         ),
       );
     }
