@@ -1719,7 +1719,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(ModelsChangeKeys.searchOptionSerper),
-          matching: find.byType(ModelsChangeCheckMark),
+          matching: find.byIcon(Icons.check_circle),
         ),
         findsOneWidget,
       );
@@ -1762,6 +1762,59 @@ void main() {
       ]);
       expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
       expect(find.text(_l10n(tester).modelsChangeSaveFailed), findsOneWidget);
+    });
+
+    testWidgets('second opening shows the rows at once with the line while the reload is slow', (
+      tester,
+    ) async {
+      final settings = FakeModelsSettings();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+        settings: settings,
+      );
+      await _openSearch(tester);
+      expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
+
+      settings.gate = Completer<DeviceSettingsSnapshot>();
+      await _openSearch(tester);
+      final sheet = find.byKey(ModelsChangeKeys.searchSheet);
+      expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.searchOptionSerper), findsOneWidget);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byWidgetPredicate(
+            (w) => w is LinearProgressIndicator && w.minHeight == 2,
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      settings.gate!.complete(settings.snapshot);
+      await _frames(tester);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byWidgetPredicate(
+            (w) => w is LinearProgressIndicator && w.minHeight == 2,
+          ),
+        ),
+        findsNothing,
+      );
+
+      // A failed quiet reload keeps the rows that were already shown.
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      settings.gate = null;
+      settings.failLoad = true;
+      await _openSearch(tester);
+      expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
     });
   });
 
@@ -2142,7 +2195,13 @@ void main() {
       );
       expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.imageOption('openai-1')), findsOneWidget);
-      expect(find.byType(ModelsChangeCheckMark), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.sheet('image_generation')),
+          matching: find.byIcon(Icons.check_circle),
+        ),
+        findsNothing,
+      );
       expect(find.byKey(ModelsChangeKeys.imageAddProvider), findsOneWidget);
 
       await tester.tap(find.byKey(ModelsChangeKeys.imageOption('openai-1')));
@@ -2198,7 +2257,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(ModelsChangeKeys.imageOption('codex-1')),
-          matching: find.byType(ModelsChangeCheckMark),
+          matching: find.byIcon(Icons.check_circle),
         ),
         findsOneWidget,
       );
@@ -2269,7 +2328,13 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.imageOption('openai-1')),
+          matching: find.byIcon(Icons.check_circle),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(ModelsChangeKeys.imageOption('openai-1')));
       await _frames(tester);
       expect(settings.updates, isEmpty);
@@ -2294,7 +2359,13 @@ void main() {
       expect(find.descendant(of: action, matching: find.text(l10n.modelsActionChoose)), findsOneWidget);
       await _openImageGeneration(tester);
       expect(find.byKey(ModelsChangeKeys.imageAddProvider), findsOneWidget);
-      expect(find.byType(ModelsChangeCheckMark), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.sheet('image_generation')),
+          matching: find.byIcon(Icons.check_circle),
+        ),
+        findsNothing,
+      );
     });
 
     testWidgets('trial off keeps Coming soon with no action', (tester) async {
@@ -2316,6 +2387,69 @@ void main() {
         find.byKey(ModelsPageKeys.taskAction('image_generation')),
         findsNothing,
       );
+    });
+
+    testWidgets('second opening shows the rows at once with the line while the reload is slow', (
+      tester,
+    ) async {
+      final payload = modelsPayload(
+        page: pageJson(
+          imageTask: task(
+            state: 'chosen',
+            providerId: 'codex-1',
+            providerName: 'ChatGPT',
+            candidates: [
+              candidate(id: 'codex-1', name: 'ChatGPT', templateId: 'openai-codex', selected: true),
+            ],
+          ),
+        ),
+      );
+      final result = await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: payload,
+      );
+      await _openImageGeneration(tester);
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.sheet('image_generation')), findsNothing);
+
+      result.commands.gate = Completer<Map<String, dynamic>>();
+      await _openImageGeneration(tester);
+      final sheet = find.byKey(ModelsChangeKeys.sheet('image_generation'));
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byWidgetPredicate(
+            (w) => w is LinearProgressIndicator && w.minHeight == 2,
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      result.commands.gate!.complete(payload);
+      await _frames(tester);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byWidgetPredicate(
+            (w) => w is LinearProgressIndicator && w.minHeight == 2,
+          ),
+        ),
+        findsNothing,
+      );
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+
+      // A failed quiet reload keeps the rows that were already shown.
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      result.commands.gate = null;
+      result.commands.error = StateError('offline');
+      await _openImageGeneration(tester);
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
     });
 
     testWidgets('an older Agent without candidates shows no button', (tester) async {

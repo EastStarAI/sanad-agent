@@ -193,13 +193,20 @@ class DeviceSettingsClient {
 
   final DeviceCommandClient _commands;
 
+  /// The last answer read for [device] in this run of the app, per device.
+  /// A picker window opens on it at once and re-reads quietly behind the
+  /// progress line; null until the first successful read for that device.
+  final Map<String, DeviceSettingsSnapshot> _lastByDevice = {};
+
+  DeviceSettingsSnapshot? cachedSnapshotFor(DeviceConfig device) => _lastByDevice[device.id];
+
   Future<DeviceSettingsSnapshot> load(DeviceConfig device) async {
     final payload = await _commands.request(
       device: device,
       command: 'device.settings.get',
       expectedEvent: 'device.settings.snapshot',
     );
-    return DeviceSettingsSnapshot.fromJson(payload);
+    return _lastByDevice[device.id] = DeviceSettingsSnapshot.fromJson(payload);
   }
 
   Future<DeviceSettingsSnapshot> update(DeviceConfig device, Map<String, dynamic> changes) async {
@@ -209,7 +216,7 @@ class DeviceSettingsClient {
       expectedEvent: 'device.settings.updated',
       payload: {'changes': changes},
     );
-    return DeviceSettingsSnapshot.fromJson(payload);
+    return _lastByDevice[device.id] = DeviceSettingsSnapshot.fromJson(payload);
   }
 
   Future<bool> requestComputerUsePermissions(DeviceConfig device) async {
