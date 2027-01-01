@@ -12,6 +12,8 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/infrastructure/stt/cloud_provider_directory.dart';
+import 'package:sanad_agent/infrastructure/stt/cloud_transcription_bindings.dart'
+    show kGroqTemplateId;
 import 'package:sanad_agent/infrastructure/tts/cloud_tts_bindings.dart';
 import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
 import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
@@ -28,6 +30,10 @@ import '../../../../support/memory_agent_secret_store.dart';
 import '../../../../tts/support/fake_tts_engine.dart';
 
 const _geminiId = 'conn-gemini';
+const _groqId = 'conn-groq';
+const _openRouterId = 'conn-openrouter';
+const _routerMaiModel = 'microsoft/mai-voice-2.1';
+const _routerMaiFlashModel = 'microsoft/mai-voice-2.1-flash';
 const _key = 'gemini-test-key';
 
 class _TestAuthManager extends AuthManager {
@@ -51,6 +57,16 @@ class _Directory implements CloudProviderDirectory, CloudProviderSignInState {
       templateId: kGeminiTemplateId,
       displayName: 'Gemini',
     ),
+    _groqId => const CloudProviderRecord(
+      id: _groqId,
+      templateId: kGroqTemplateId,
+      displayName: 'Groq',
+    ),
+    _openRouterId => const CloudProviderRecord(
+      id: _openRouterId,
+      templateId: kOpenRouterTemplateId,
+      displayName: 'OpenRouter',
+    ),
     'conn-openai' => const CloudProviderRecord(
       id: 'conn-openai',
       templateId: 'openai',
@@ -68,7 +84,9 @@ class _Directory implements CloudProviderDirectory, CloudProviderSignInState {
   String? apiKey(String providerId) =>
       providerId == _geminiId ||
           providerId == 'conn-openai' ||
-          providerId == 'conn-eleven'
+          providerId == 'conn-eleven' ||
+          providerId == _groqId ||
+          providerId == _openRouterId
       ? key
       : null;
 
@@ -165,6 +183,35 @@ void main() {
   });
 
   group('read_aloud.options', () {
+    test(
+      'lists OpenRouter, Groq and Gemini together with distinct counts',
+      () async {
+        instances = [
+          _instance(_openRouterId, kOpenRouterTemplateId, 'OpenRouter'),
+          _instance(_groqId, kGroqTemplateId, 'Groq'),
+          _instance(_geminiId, kGeminiTemplateId, 'Gemini'),
+        ];
+        send(CanonicalEventTypes.readAloudOptions, {'request_id': 'o-models'});
+        final answer = await next(requestId: 'o-models');
+        expect(answer.event, CanonicalEventTypes.readAloudOptionsResult);
+        final providers = (answer.payload['providers'] as List).cast<Map>();
+        expect(
+          {for (final row in providers) row['provider_id']: row['voice_count']},
+          {_openRouterId: 224, _groqId: 12, _geminiId: 30},
+        );
+        final router = providers.singleWhere(
+          (row) => row['provider_id'] == _openRouterId,
+        );
+        expect(
+          (router['models'] as List).cast<Map>().map((m) => m['id']),
+          containsAll([
+            kOpenRouterDefaultModel,
+            _routerMaiModel,
+            _routerMaiFlashModel,
+          ]),
+        );
+      },
+    );
     test('lists the local model and only usable voice providers', () async {
       send(CanonicalEventTypes.readAloudOptions, {'request_id': 'o1'});
       final answer = await next(requestId: 'o1');
@@ -233,6 +280,66 @@ void main() {
   });
 
   group('read_aloud.voices', () {
+    for (final (provider, model, expected) in [
+      (
+        _openRouterId,
+        kOpenRouterDefaultModel,
+        allOf(
+          hasLength(30),
+          contains('Kore'),
+          everyElement(isNot(contains(':'))),
+        ),
+      ),
+      (
+        _openRouterId,
+        _routerMaiModel,
+        everyElement(endsWith(':MAI-Voice-2.1')),
+      ),
+      (
+        _openRouterId,
+        _routerMaiFlashModel,
+        everyElement(endsWith(':MAI-Voice-2.1-Flash')),
+      ),
+      (
+        _groqId,
+        kGroqEnglishTtsModel,
+        unorderedEquals([
+          'autumn',
+          'diana',
+          'hannah',
+          'austin',
+          'daniel',
+          'troy',
+        ]),
+      ),
+      (
+        _groqId,
+        kGroqArabicSaudiTtsModel,
+        unorderedEquals([
+          'abdullah',
+          'fahad',
+          'sultan',
+          'lulwa',
+          'noura',
+          'aisha',
+        ]),
+      ),
+    ]) {
+      test('lists only the selected model voices for $model', () async {
+        send(CanonicalEventTypes.readAloudVoices, {
+          'request_id': 'v-model',
+          'provider_id': provider,
+          'model': model,
+        });
+        final answer = await next(requestId: 'v-model');
+        expect(answer.event, CanonicalEventTypes.readAloudVoicesResult);
+        final ids = (answer.payload['voices'] as List).cast<Map>().map(
+          (v) => v['id'],
+        );
+        expect(ids, isNotEmpty);
+        expect(ids, expected);
+      });
+    }
     test(
       'answers the local and cloud voices with name and gender only',
       () async {

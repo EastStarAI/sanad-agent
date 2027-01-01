@@ -538,13 +538,14 @@ so no Gateway change is needed.
   (one row: `id: eghelper`, `name`, `installed`, `download_bytes` and its
   `voices` with `id`, `name` and `gender`) and `providers`: every usable stored
   connection whose template has a cloud voice binding, with `provider_id`,
-  `name`, `models` (`id`, `name`) and `voice_count` (the fixed catalog's count,
-  read locally without network; for a provider whose voices are listed from the
-  account the count is unknown, `null`, because options never asks the
-  account). It reads disk and the provider runtime only, never the network.
+  `name`, `models` (`id`, `name`) and `voice_count` (distinct voice IDs across
+  the fixed catalog's models, counted locally; for a provider whose voices are
+  listed from the account the count is unknown, `null`, because options never
+  asks the account). It reads disk and the provider runtime only, never the network.
 - **`read_aloud.voices`** `{provider_id, model}` (`provider_id: local` or a
   connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`
-  and `gender` only when the source states it. A fixed catalog answers locally;
+  and `gender` only when the source states it. A fixed catalog answers locally
+  for the requested model;
   an account provider performs the binding's bounded voice-list GET (the only
   command beside select that may await that list). Refusals: `invalid_request`,
   `provider_not_found`, `unsupported_provider`, `unknown_model`, `missing_key`,
