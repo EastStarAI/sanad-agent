@@ -104,7 +104,7 @@ All events are formatted in JSON and routed via FastAPI's Socket.IO manager.
       }
     }
     ```
-  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. The local route also supports `read_aloud.speak`, `read_aloud.cancel`, `read_aloud.state` and the read-aloud events. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
+  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. The local and cloud routes also support `read_aloud.speak`, `read_aloud.cancel`, `read_aloud.state`, `read_aloud.options`, `read_aloud.voices` and `read_aloud.select`, with their read-aloud events. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
   - Every routed command has a canonical `request_id`. The gateway records a
     short-lived private route from that identifier to the originating app
     socket before dispatching the command. It does not broadcast a generic
@@ -352,9 +352,17 @@ voice helper, or the chosen cloud connection with a key and a bound model and vo
 The Gateway capability projection drops `read_aloud`, so a hosted Client (the phone) asks the Agent
 `read_aloud.state` over the generic device command; the local route keeps reading the capability.
 
+Task 1384 adds the voice-list and choice commands below. They travel on the same
+explicit-device command envelope (`device_command` / `execute_command`) as every other device command
+and are routed by the Agent on both the local and the cloud connection, with no Gateway change. A Client
+still shows read-aloud only when `capabilities.read_aloud` is true. Every refusal of these commands is
+an `error` event with the request's `request_id`, a typed `code` and a message; one typed code is used
+for an unknown field type or a missing required field (`invalid_request`).
+
 - **Command: `read_aloud.speak`** (Client → Agent)
   - Speaks one sentence: `{"request_id": "uuid", "text": "...", "voice": "male"|"female"}`. `text` has
-    at most 2000 characters (UTF-16 code units).
+    at most 2000 characters (UTF-16 code units). A stored local choice speaks with its recorded
+    `male` or `female` voice; with no stored voice the request's `voice` (or default) stays.
   - Several sentences may be sent at once. The Agent speaks one at a time, in the order it received
     them. The queue is shared by all Clients of the device and holds up to 16 requests total, including
     the active request, with at most four per Client. An excess request gets `read_aloud.error` (`failed`).
@@ -392,6 +400,36 @@ The Gateway capability projection drops `read_aloud`, so a hosted Client (the ph
   a silent disconnect wastes at most one sentence; the local route keeps asking the next sentence
   when the present one starts sounding.
 - An older Agent ignores the commands and sends no answer.
+
+**Voice list and choice (Task 1384):**
+
+- **Command: `read_aloud.options`**
+  - `{"request_id"}`. Answers `read_aloud.options_result` — `local_models`: one row (`id:
+    "eghelper"`, `name`, `installed`, `download_bytes`, `voices`: `[{id, name, gender?}]`) — and
+    `providers`: every usable stored connection whose template has a cloud voice binding (key
+    present, sign-in not known invalid), as `{provider_id, name, models: [{id, name}], voice_count}`.
+    `voice_count` is the fixed catalog's count read locally, or `null` when the provider's voices are
+    listed from the account (unknown without asking the account). Disk and provider-runtime reads
+    only; no network.
+- **Command: `read_aloud.voices`**
+  - `{"request_id", "provider_id", "model"}`; `provider_id` is `"local"` or a connection UUID.
+    Answers `read_aloud.voices_result` `{request_id, voices: [{id, name, gender?}]}`; `gender` is
+    present only when the source states it. A fixed catalog answers locally; an account provider
+    performs its binding's bounded voice-list GET. Refusals: `invalid_request`, `provider_not_found`,
+    `unsupported_provider`, `unknown_model`, `missing_key`, `sign_in_invalid`, `provider_changed`,
+    `failed`. Discard a pending account result if the connection is removed or its key changes.
+- **Command: `read_aloud.select`**
+  - `{"request_id", "provider_id", "model", "voice"}`. Validates the connection, binding, local
+    usability rule (key present, sign-in not known invalid), model and voice before writing (an
+    account provider's voice must be in its account list); an unusable connection refuses without
+    replacing the stored choice. Writes the stored choice (writes
+    run one after another; each caller gets the answer of its own write) and answers
+    `read_aloud.select_result` `{request_id, provider_id, provider_name?, model, model_name?, voice,
+    voice_name?, ready, reason?}`. `ready` is false with `reason` one of `invalid_choice`,
+    `not_installed`, `provider_missing`, `unsupported_provider`, `unknown_model`, `unknown_voice`,
+    `missing_key`, `sign_in_invalid`; a stored choice that later becomes unusable stays stored with
+    its reason. Refusals: `invalid_request`, `provider_not_found`, `unsupported_provider`,
+    `missing_key`, `sign_in_invalid`, `unknown_model`, `unknown_voice`, `failed`.
 
 
 #### C. Reverse Tool Result

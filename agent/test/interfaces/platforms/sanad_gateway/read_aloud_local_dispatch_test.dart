@@ -12,6 +12,8 @@ import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/di_read_aloud.dart';
+import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
+import 'package:sanad_agent/infrastructure/tts/tts_engine.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_daemon_server_platform.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
@@ -63,12 +65,13 @@ void main() {
 
   tearDown(() => platform.dispose());
 
-  void useFakeEngine() {
+  void useFakeEngine({ReadAloudSourceStore? source}) {
     getIt.unregister<ReadAloudCommandHandler>();
     getIt.registerSingleton(
       ReadAloudCommandHandler(
         sessions: ReadAloudSessionOwner(engine: () => engine),
         available: () => true,
+        source: source,
       ),
     );
   }
@@ -167,6 +170,58 @@ void main() {
     expect((await staying.next())['event'], 'read_aloud.done');
     await staying.close();
   });
+
+  // Task 1384: the voice list commands answer over the same local envelope.
+  test('the voice list commands answer their sender and keep the choice', () async {
+    final client = await _Client.connect(port);
+    client.send('read_aloud.options', {'request_id': 'o1'});
+    final options = await client.next();
+    expect(options['event'], 'read_aloud.options_result');
+    expect(options['request_id'], 'o1');
+    expect(options['delivery'], {'scope': 'origin', 'request_id': 'o1'});
+    expect((options['payload'] as Map)['local_models'], hasLength(1));
+
+    client.send('read_aloud.select', {
+      'request_id': 's1',
+      'provider_id': 'local',
+      'model': 'eghelper',
+      'voice': 'male',
+    });
+    final selected = await client.next();
+    expect(selected['event'], 'read_aloud.select_result');
+    expect((selected['payload'] as Map)['provider_id'], 'local');
+    expect((selected['payload'] as Map)['voice'], 'male');
+    expect((selected['payload'] as Map)['ready'], isFalse);
+    await client.close();
+  });
+
+  // Finding 3: an ordinary reading follows the stored Egyptian speaker, and
+  // without a stored choice keeps the caller's voice as today.
+  test('a stored local voice drives the next ordinary reading', () async {
+    final source = ReadAloudSourceStore(sanadHome: getIt<ReadAloudSourceStore>().sanadHome);
+    useFakeEngine(source: source);
+    final client = await _Client.connect(port);
+    client.speak('legacy', voice: 'male');
+    await engine.waitForSpoken(1);
+    expect(engine.spoken[0].voice, TtsVoice.male);
+    engine.spoken[0].sound.add(Uint8List.fromList([1]));
+    await engine.spoken[0].sound.close();
+
+    await source.write(const ReadAloudChoice.local(voice: 'female'));
+    client.speak('female', voice: 'male');
+    await engine.waitForSpoken(2);
+    expect(engine.spoken[1].voice, TtsVoice.female);
+    engine.spoken[1].sound.add(Uint8List.fromList([2]));
+    await engine.spoken[1].sound.close();
+
+    await source.write(const ReadAloudChoice.local(voice: 'male'));
+    client.speak('male', voice: 'female');
+    await engine.waitForSpoken(3);
+    expect(engine.spoken[2].voice, TtsVoice.male);
+    engine.spoken[2].sound.add(Uint8List.fromList([3]));
+    await engine.spoken[2].sound.close();
+    await client.close();
+  });
 }
 
 extension on FakeTtsEngine {
@@ -227,10 +282,11 @@ class _Client {
     }),
   );
 
-  void speak(String requestId, {String text = 'sentence'}) => send(
-    'read_aloud.speak',
-    {'request_id': requestId, 'text': text, 'voice': 'female'},
-  );
+  void speak(String requestId, {String text = 'sentence', String voice = 'female'}) =>
+      send(
+        'read_aloud.speak',
+        {'request_id': requestId, 'text': text, 'voice': voice},
+      );
 
   Future<Map<String, dynamic>> next() async {
     if (!await _frames.moveNext().timeout(_deadline)) {

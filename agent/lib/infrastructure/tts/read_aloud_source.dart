@@ -22,7 +22,7 @@ String readAloudSourcePath(String sanadHome) =>
 
 /// One stored choice: the local voice, or a connection with model and voice.
 class ReadAloudChoice {
-  const ReadAloudChoice.local() : providerId = null, model = null, voice = null;
+  const ReadAloudChoice.local({this.voice}) : providerId = null, model = null;
 
   const ReadAloudChoice.cloud({
     required String this.providerId,
@@ -33,7 +33,8 @@ class ReadAloudChoice {
   final String? providerId;
   final String? model;
 
-  /// Provider voice id of the chosen connection; null for the local voice.
+  /// Provider voice id of the chosen connection, or the chosen local voice
+  /// (`male` / `female`) when one was recorded; null for the unspoken default.
   final String? voice;
 
   bool get isCloud => providerId != null;
@@ -69,7 +70,13 @@ class ReadAloudSourceStore {
       final decoded = jsonDecode(File(path).readAsStringSync());
       if (decoded is! Map) return const ReadAloudSourceState.invalid();
       if (decoded['source'] == 'local') {
-        return const ReadAloudSourceState(ReadAloudChoice.local());
+        final voice = decoded['voice'];
+        if (voice != null && voice != 'male' && voice != 'female') {
+          return const ReadAloudSourceState.invalid();
+        }
+        return ReadAloudSourceState(
+          ReadAloudChoice.local(voice: voice as String?),
+        );
       }
       final providerId = decoded['provider_id'];
       final model = decoded['model'];
@@ -95,11 +102,22 @@ class ReadAloudSourceStore {
     }
   }
 
-  /// Writes atomically: a flushed temporary file beside the target is renamed
-  /// over it, so a crash leaves the previous choice or the new one. Choosing
-  /// a cloud voice checks the connection and its bound model in the caller,
-  /// beside the settings command that offers them.
-  Future<void> write(ReadAloudChoice choice) async {
+  /// Atomic writes run one after another, each returning its own choice state.
+  Future<ReadAloudSourceState> write(
+    ReadAloudChoice choice, {
+    void Function()? beforeCommit,
+  }) {
+    final next = _writes.then((_) => _writeNow(choice, beforeCommit));
+    _writes = next.then((_) {}, onError: (Object _) {});
+    return next.then((_) => ReadAloudSourceState(choice));
+  }
+
+  Future<void> _writes = Future<void>.value();
+
+  Future<void> _writeNow(
+    ReadAloudChoice choice,
+    void Function()? beforeCommit,
+  ) async {
     final target = File(path);
     await target.parent.create(recursive: true);
     final temp = File('${target.path}.tmp.$pid');
@@ -111,11 +129,14 @@ class ReadAloudSourceStore {
             'provider_id': choice.providerId,
             'model': choice.model,
             'voice': choice.voice,
-          },
+          } else if (choice.voice != null)
+            'voice': choice.voice,
         }),
         flush: true,
       );
-      await temp.rename(target.path);
+      // Do not yield between the last provider check and the atomic rename.
+      beforeCommit?.call();
+      temp.renameSync(target.path);
     } on Object {
       if (temp.existsSync()) temp.deleteSync();
       rethrow;
@@ -123,8 +144,20 @@ class ReadAloudSourceStore {
   }
 }
 
-/// Whether the chosen voice can work now: the local helper is installed, or
-/// the chosen connection has a key and offers the selected model and voice.
+/// Why a cloud connection cannot be used locally (missing key or invalid sign-in).
+String? readAloudCloudProblem({
+  required String providerId,
+  required CloudProviderDirectory providers,
+}) {
+  if (providers case CloudProviderSignInState state
+      when state.signInInvalid(providerId)) {
+    return 'sign_in_invalid';
+  }
+  if (providers.apiKey(providerId) == null) return 'missing_key';
+  return null;
+}
+
+/// Whether the chosen voice can work now, under the same local-only rule.
 bool readAloudVoiceReady({
   required ReadAloudSourceState state,
   required bool localInstalled,
@@ -134,7 +167,12 @@ bool readAloudVoiceReady({
   final choice = state.choice;
   if (choice == null || !choice.isCloud) return localInstalled;
   final instance = providers?.find(choice.providerId!);
-  if (instance == null || providers!.apiKey(choice.providerId!) == null) {
+  if (instance == null) return false;
+  if (readAloudCloudProblem(
+        providerId: choice.providerId!,
+        providers: providers!,
+      ) !=
+      null) {
     return false;
   }
   final binding = boundCloudTtsBinding(instance.templateId);
@@ -154,6 +192,13 @@ TtsEngine readAloudEngineFor({
   if (choice == null || !choice.isCloud) return local;
   final instance = providers?.find(choice.providerId!);
   if (instance == null) return const UnavailableTtsEngine('missing_key');
+  final problem = providers == null
+      ? null
+      : readAloudCloudProblem(
+          providerId: choice.providerId!,
+          providers: providers,
+        );
+  if (problem != null) return UnavailableTtsEngine(problem);
   final binding = boundCloudTtsBinding(instance.templateId);
   if (binding == null ||
       !binding.offers(model: choice.model!, voice: choice.voice!)) {
