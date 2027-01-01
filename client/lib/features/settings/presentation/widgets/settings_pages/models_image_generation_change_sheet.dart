@@ -78,6 +78,8 @@ class _ImageGenerationPicker extends StatefulWidget {
 
 class _ImageGenerationPickerState extends State<_ImageGenerationPicker> {
   late List<ProviderPageImageCandidateDto> _candidates;
+  bool _hasAnswer = false;
+  bool _loadFailed = false;
   bool _updating = false;
   bool _saving = false;
   String? _error;
@@ -85,21 +87,34 @@ class _ImageGenerationPickerState extends State<_ImageGenerationPicker> {
   @override
   void initState() {
     super.initState();
-    _candidates = widget.candidates;
+    // The per-device answer ProviderPageClient keeps opens the window at
+    // once; the caller's candidates are only the fallback.
+    final cached = widget.pageClient?.cachedSnapshotFor(widget.device)?.page?.imageCandidates;
+    _candidates = cached ?? widget.candidates;
+    _hasAnswer = cached != null || widget.candidates.isNotEmpty;
     if (widget.pageClient != null) unawaited(_reload());
   }
 
   Future<void> _reload() async {
     final pageClient = widget.pageClient;
     if (pageClient == null || _updating) return;
-    setState(() => _updating = true);
+    setState(() {
+      _updating = true;
+      _loadFailed = false;
+    });
     try {
       final snapshot = await pageClient.load(widget.device);
       final fresh = snapshot.page?.imageCandidates;
       if (!mounted || fresh == null) return;
-      setState(() => _candidates = fresh);
+      setState(() {
+        _candidates = fresh;
+        _hasAnswer = true;
+      });
     } catch (_) {
-      // A failed quiet read keeps the list already on screen.
+      if (!mounted) return;
+      // A failed quiet read keeps the list already on screen; the retry
+      // card is only for a device whose answer was never read.
+      setState(() => _loadFailed = !_hasAnswer);
     } finally {
       if (mounted) setState(() => _updating = false);
     }
@@ -259,7 +274,14 @@ class _ImageGenerationPickerState extends State<_ImageGenerationPicker> {
               hasModel: candidate.model?.trim().isNotEmpty == true,
             ),
           ),
-        if (_candidates.isEmpty)
+        if (_loadFailed && _candidates.isEmpty)
+          SliverToBoxAdapter(
+            child: ModelsChangeRetryCard(
+              message: l10n.modelsChangeLoadError,
+              onRetry: () => unawaited(_reload()),
+            ),
+          )
+        else if (_candidates.isEmpty)
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),

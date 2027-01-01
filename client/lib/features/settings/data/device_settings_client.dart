@@ -200,6 +200,11 @@ class DeviceSettingsClient {
 
   DeviceSettingsSnapshot? cachedSnapshotFor(DeviceConfig device) => _lastByDevice[device.id];
 
+  /// Drops the kept answers of every device not in [liveDeviceIds].
+  void retainDevices(Set<String> liveDeviceIds) {
+    _lastByDevice.removeWhere((id, _) => !liveDeviceIds.contains(id));
+  }
+
   Future<DeviceSettingsSnapshot> load(DeviceConfig device) async {
     final payload = await _commands.request(
       device: device,

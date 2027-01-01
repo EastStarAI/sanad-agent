@@ -9,6 +9,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_image_generation_change_sheet.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
@@ -2486,6 +2487,90 @@ void main() {
       await _frames(tester);
       expect(find.byKey(ModelsChangeKeys.sheet('image_generation')), findsNothing);
       expect(find.byType(ProvidersPage), findsOneWidget);
+    });
+
+    Future<void> pumpImageSheet(
+      WidgetTester tester, {
+      required ProviderPageClient pageClient,
+      required FakeModelsSettings settings,
+      List<dynamic> candidates = const [],
+    }) async {
+      await pumpTestApp(
+        tester,
+        locale: const Locale('en'),
+        child: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => unawaited(
+              showImageGenerationChangeSheet(
+                context,
+                device: modelsPageDevice,
+                client: settings,
+                candidates: candidates.cast(),
+                pageClient: pageClient,
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await _frames(tester);
+    }
+
+    testWidgets('opens on the per-device answer ProviderPageClient keeps, not on empty candidates', (tester) async {
+      final payload = modelsPayload(
+        page: pageJson(
+          imageTask: task(
+            state: 'chosen',
+            providerId: 'codex-1',
+            providerName: 'ChatGPT',
+            candidates: [
+              candidate(id: 'codex-1', name: 'ChatGPT', templateId: 'openai-codex', selected: true),
+            ],
+          ),
+        ),
+      );
+      final commands = FakeModelsCommands(response: payload);
+      final pageClient = ProviderPageClient(commands);
+      await pageClient.load(modelsPageDevice);
+      commands.gate = Completer<Map<String, dynamic>>();
+
+      await pumpImageSheet(tester, pageClient: pageClient, settings: FakeModelsSettings());
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      expect(
+        find.byWidgetPredicate((w) => w is LinearProgressIndicator && w.minHeight == 2),
+        findsOneWidget,
+      );
+      commands.gate!.complete(payload);
+      await _frames(tester);
+    });
+
+    testWidgets('a failed first read with nothing kept shows the retry card and retry loads the list', (
+      tester,
+    ) async {
+      final payload = modelsPayload(
+        page: pageJson(
+          imageTask: task(
+            state: 'chosen',
+            providerId: 'codex-1',
+            providerName: 'ChatGPT',
+            candidates: [
+              candidate(id: 'codex-1', name: 'ChatGPT', templateId: 'openai-codex', selected: true),
+            ],
+          ),
+        ),
+      );
+      final commands = FakeModelsCommands(error: StateError('offline'));
+      final pageClient = ProviderPageClient(commands);
+      await pumpImageSheet(tester, pageClient: pageClient, settings: FakeModelsSettings());
+      expect(find.byKey(ModelsChangeKeys.retry), findsOneWidget);
+
+      commands.error = null;
+      commands.response = payload;
+      await tester.tap(find.byKey(ModelsChangeKeys.retry));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
     });
 
     testWidgets('an older Agent without candidates shows no button', (tester) async {

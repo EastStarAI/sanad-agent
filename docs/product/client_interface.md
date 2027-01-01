@@ -581,7 +581,8 @@ key-saved or needs-key line, the inline Serper key editor under its row,
 and the managed-externally state disabling entry). Both windows open at
 once on the last answer read for that device in this run — held by
 `DeviceSettingsClient`/`ProviderPageClient` per device, never by the
-widget — and re-read quietly behind the 2 px progress line
+widget, and dropped when its device leaves the inventory or the account
+signs out — and re-read quietly behind the 2 px progress line
 (`PickerWindow.isUpdating`), keeping rows, scroll and any typed search;
 a failed quiet read keeps the list, and a spinner or retry card appears
 only when nothing was ever read for that device. The gear of both
