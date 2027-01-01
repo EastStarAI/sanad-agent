@@ -548,7 +548,7 @@ so no Gateway change is needed.
   when ready, or `state: not_ready` with its `reason` when not; the row carries
   cloud `provider_instance_id` and `provider_name`, `model`, `model_name`,
   `voice`, `voice_name` and `ready`. The row never asks the network: for an
-  account provider   `voice_name` is unknown and omitted; for a fixed catalog it
+  account provider `voice_name` is unknown and omitted; for a fixed catalog it
   is the voice id. Without the snapshot the row stays `not_ready`,
   `executable: false`.
 
@@ -588,11 +588,11 @@ owner on both transports; there is no Gateway change.
 - **Leaving detaches, never cancels**: the download belongs to the daemon.
   A local close, a hosted departure and a relay loss each detach that
   client's package channel, so it receives no further progress or ending;
-  a failed send is contained the same way. The client that returns asks
-  `read_aloud.options`, sees the live `install` snapshot there, and follows
-  the install from there. One lease per client at most; a hosted channel's
-  emit is refreshed by its next command because a hosted emit is bound to
-  one operation.
+  a failed send detaches that request's route. A returning client asks
+  `read_aloud.options`, sees the live `install` snapshot, and follows the
+  running install from there. Progress and endings keep the request ID and
+  reply route that registered them; `cancel`, `delete`, and `options` never
+  replace an outstanding install reply. Excess joins on one client get `busy`.
 
 ## Voice-only providers: ElevenLabs and Cartesia (task 1383)
 

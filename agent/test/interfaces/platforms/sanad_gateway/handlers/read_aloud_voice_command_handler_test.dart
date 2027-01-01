@@ -575,6 +575,7 @@ void main() {
     late TtsVoicePackage? pkg;
     late Map<Object, List<({String event, Map<String, dynamic> payload})>> taps;
     late Set<Object> failingSends;
+    late List<({Object? envelope, Object? origin})> replyRoutes;
 
     List<({String event, Map<String, dynamic> payload})> tapOf(Object client) =>
         taps.putIfAbsent(client, () => []);
@@ -588,10 +589,16 @@ void main() {
             if (failingSends.contains(client)) {
               throw StateError('${sentinel}send failed');
             }
-            tapOf(client).add((
-              event: envelope['event'] as String,
-              payload: Map<String, dynamic>.from(envelope['payload'] as Map),
+            final answer = Map<String, dynamic>.from(
+              envelope['payload'] as Map,
+            );
+            replyRoutes.add((
+              envelope: envelope['request_id'],
+              origin: (envelope['delivery'] as Map)['request_id'],
             ));
+            tapOf(
+              client,
+            ).add((event: envelope['event'] as String, payload: answer));
           },
         );
 
@@ -620,6 +627,7 @@ void main() {
       store = _FakeVoiceStore(home);
       taps = {};
       failingSends = {};
+      replyRoutes = [];
       pkg = const TtsVoicePackage(
         target: 'macos-arm64',
         version: '1.0.0',
@@ -665,6 +673,8 @@ void main() {
         'local-1',
         CanonicalEventTypes.readAloudPackageStatus,
       ).single;
+      expect(status['request_id'], 'p1');
+      expect(replyRoutes, everyElement((envelope: 'p1', origin: 'p1')));
       expect(status['package_id'], 'eghelper');
       expect(status['installed'], isTrue);
       expect(status['installing'], isFalse);
@@ -855,6 +865,13 @@ void main() {
             2,
         why: 'settled status after cancel',
       );
+      expect(
+        eventsOf(
+          'local-1',
+          CanonicalEventTypes.readAloudPackageStatus,
+        ).map((answer) => answer['request_id']),
+        ['p15', 'p14'],
+      );
       expect(eventsOf('local-1', 'error'), isEmpty);
       expect(store.installedFlag, isFalse);
     });
@@ -903,6 +920,68 @@ void main() {
       expect(store.installedFlag, isTrue);
     });
 
+    test(
+      'joined installs retain their own hosted and local request IDs',
+      () async {
+        store.gate = Completer<void>();
+        const phone = (instanceId: 'phone-1');
+        sendPkg(phone, {'request_id': 'phone-a', 'action': 'install'});
+        sendPkg(phone, {'request_id': 'phone-b', 'action': 'install'});
+        sendPkg('local-1', {'request_id': 'desktop', 'action': 'install'});
+        expect(store.installCalls, 1);
+        final progress = CanonicalEventTypes.readAloudPackageProgress;
+        expect(eventsOf(phone, progress).first['request_id'], 'phone-a');
+        store.gate!.complete();
+        final status = CanonicalEventTypes.readAloudPackageStatus;
+        await waitFor(() => eventsOf('local-1', status).isNotEmpty);
+        expect(
+          eventsOf(phone, status).map((e) => e['request_id']),
+          unorderedEquals(['phone-a', 'phone-b']),
+        );
+        expect(eventsOf('local-1', status).single['request_id'], 'desktop');
+      },
+    );
+
+    test(
+      'relay loss with options in flight cannot revive the old route',
+      () async {
+        store.gate = Completer<void>();
+        sendPkg('local-1', {'request_id': 'download', 'action': 'install'});
+        final flushed = Completer<void>();
+        final staleEvents = <Object?>[];
+        const phone = (instanceId: 'phone-1');
+        pkgHandler.handle(
+          command: CanonicalEventTypes.readAloudOptions,
+          payload: {'request_id': 'old-options'},
+          client: phone,
+          emitEnvelope: (envelope) async {
+            staleEvents.add(envelope['event']);
+            await flushed.future;
+          },
+        );
+        pkgHandler.relayLost();
+        flushed.complete();
+        await Future<void>.delayed(Duration.zero);
+        sendPkg(phone, {'request_id': 'new-install', 'action': 'install'});
+        store.gate!.complete();
+        final status = CanonicalEventTypes.readAloudPackageStatus;
+        await waitFor(() => eventsOf(phone, status).isNotEmpty);
+        expect(staleEvents, [CanonicalEventTypes.readAloudOptionsResult]);
+        expect(eventsOf(phone, status).single['request_id'], 'new-install');
+      },
+    );
+
+    test('a delete completing after phone departure sends nothing', () async {
+      store.deleteGate = Completer<void>();
+      const phone = (instanceId: 'phone-1');
+      sendPkg(phone, {'request_id': 'delete', 'action': 'delete'});
+      expect(store.deleteCalls, 1);
+      pkgHandler.hostedClientsLeft({'phone-1'});
+      store.deleteGate!.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(tapOf(phone), isEmpty);
+    });
+
     test('hosted departure and relay loss detach only theirs', () async {
       store.gate = Completer<void>();
       const phone = (instanceId: 'phone-1');
@@ -914,6 +993,7 @@ void main() {
       expect(tapOf(phone), hasLength(seen));
       store.gate!.complete();
       await waitFor(() => store.installedFlag, why: 'install kept running');
+      expect(tapOf(phone), hasLength(seen));
 
       store.installedFlag = false;
       store.gate = Completer<void>();
@@ -928,6 +1008,7 @@ void main() {
         () => store.installedFlag,
         why: 'install survives relay loss',
       );
+      expect(tapOf(phone), hasLength(seen2));
     });
 
     test('a failing send is contained and detaches that channel', () async {

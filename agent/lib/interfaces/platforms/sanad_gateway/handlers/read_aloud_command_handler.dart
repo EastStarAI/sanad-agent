@@ -75,9 +75,8 @@ class ReadAloudCommandHandler {
     onSettled: _publishPackageSettled,
   );
 
-  /// Package channels and install leases, at most one per client.
-  final Map<Object, _PackageChannel> _channels = {};
-  final Map<Object, SttInstallLease> _observers = {};
+  // Each pending command owns its reply route; disconnect detaches all of them.
+  final Map<_PackageChannel, SttInstallLease?> _channels = {};
 
   /// Latest phase for the wire; the control's phases cannot name extracting.
   TtsVoiceInstallPhase _installPhase = TtsVoiceInstallPhase.downloading;
@@ -153,38 +152,35 @@ class ReadAloudCommandHandler {
   }
 
   Future<void> _options(Object client, String requestId, _Emit emit) async {
-    // Registered before the answer is built so a returning client follows the
-    // install from this command on; attached after the answer, so its first
-    // sight is the snapshot below, not a progress tick ahead of it.
-    final channel = _registerChannel(client, emit, requestId);
-    final providers = <Map<String, dynamic>>[];
-    final directory = _providers;
-    if (directory != null) {
-      for (final instance in _instances?.call() ?? const <ProviderInstance>[]) {
-        final binding = boundCloudTtsBinding(instance.templateId);
-        if (binding == null) continue;
-        final problem = readAloudCloudProblem(
-          providerId: instance.id,
-          providers: directory,
-        );
-        if (problem != null) continue;
-        final voiceCount = binding.listsAccountVoices
-            ? null
-            : (await binding.voices()).length;
-        providers.add({
-          'provider_id': instance.id,
-          'name': instance.displayName,
-          'models': [
-            for (final model in binding.models)
-              {'id': model.id, 'name': model.name},
-          ],
-          'voice_count': voiceCount,
-        });
+    final channel = _registerChannel(client, emit, requestId, options: true);
+    try {
+      final providers = <Map<String, dynamic>>[];
+      final directory = _providers;
+      if (directory != null) {
+        for (final instance
+            in _instances?.call() ?? const <ProviderInstance>[]) {
+          final binding = boundCloudTtsBinding(instance.templateId);
+          if (binding == null) continue;
+          final problem = readAloudCloudProblem(
+            providerId: instance.id,
+            providers: directory,
+          );
+          if (problem != null) continue;
+          final voiceCount = binding.listsAccountVoices
+              ? null
+              : (await binding.voices()).length;
+          providers.add({
+            'provider_id': instance.id,
+            'name': instance.displayName,
+            'models': [
+              for (final model in binding.models)
+                {'id': model.id, 'name': model.name},
+            ],
+            'voice_count': voiceCount,
+          });
+        }
       }
-    }
-    await emit(
-      _event(CanonicalEventTypes.readAloudOptionsResult, {
-        'request_id': requestId,
+      await _send(channel, CanonicalEventTypes.readAloudOptionsResult, {
         'local_models': [
           {
             'id': kLocalReadAloudModelId,
@@ -200,9 +196,11 @@ class ReadAloudCommandHandler {
           },
         ],
         'providers': providers,
-      }),
-    );
-    _observeInstall(channel);
+      });
+      _observeInstall(channel);
+    } finally {
+      if (_channels[channel] == null) _detachChannel(channel);
+    }
   }
 
   Future<void> _voices(
@@ -353,7 +351,7 @@ class ReadAloudCommandHandler {
   };
 
   static String _safePackageCode(String? code) =>
-      _packageCodes.contains(code) && code != 'cancelled' ? code! : 'failed';
+      _packageCodes.contains(code) ? code! : 'failed';
 
   static String _packageMessage(String code) => switch (code) {
     'invalid_request' => 'action must be install, cancel or delete.',
@@ -368,14 +366,8 @@ class ReadAloudCommandHandler {
   };
 
   /// One terminal answer for a refusal: the error only, never a status too.
-  Future<void> _packageFail(_PackageChannel channel, String code) => _send(
-    channel,
-    _event('error', {
-      'request_id': channel.requestId,
-      'code': code,
-      'message': _packageMessage(code),
-    }),
-  );
+  Future<void> _packageFail(_PackageChannel channel, String code) =>
+      _send(channel, 'error', {'code': code, 'message': _packageMessage(code)});
 
   Future<void> _packageAction(
     Object client,
@@ -384,61 +376,67 @@ class ReadAloudCommandHandler {
     _Emit emit,
   ) async {
     final channel = _registerChannel(client, emit, requestId);
-    final action = _text(payload['action']);
-    if (action != 'install' && action != 'cancel' && action != 'delete') {
-      return _packageFail(channel, 'invalid_request');
+    try {
+      final action = _text(payload['action']);
+      if (action != 'install' && action != 'cancel' && action != 'delete') {
+        return await _packageFail(channel, 'invalid_request');
+      }
+      final package = _package();
+      final store = _voiceStore;
+      if (package == null || store == null) {
+        return await _packageFail(channel, 'unsupported_platform');
+      }
+      switch (action) {
+        case 'cancel':
+          _installs.cancel();
+          await _sendStatus(channel, package, _installs.isRunning);
+        case 'delete':
+          if (_installs.isRunning || _deleting) {
+            return await _packageFail(channel, 'busy');
+          }
+          _deleting = true;
+          try {
+            await store.delete(package);
+          } finally {
+            _deleting = false;
+          }
+          await _sendStatus(channel, package, false);
+        case 'install':
+          if (!package.hosted) return await _packageFail(channel, 'not_hosted');
+          // Keep pending replies bounded without replacing an earlier request.
+          if (_deleting ||
+              _channels.entries
+                      .where(
+                        (entry) =>
+                            entry.key.client == client && entry.value != null,
+                      )
+                      .length >=
+                  8) {
+            return await _packageFail(channel, 'busy');
+          }
+          if (!_installs.isRunning) {
+            _installPhase = TtsVoiceInstallPhase.downloading;
+          }
+          final lease = _installs.start(
+            package.target,
+            observer: _PackageObserver(this, channel),
+            seedReceived: _seed(store, package),
+            seedTotal: package.packedBytes,
+          );
+          if (lease == null) return await _packageFail(channel, 'busy');
+          if (_channels.containsKey(channel)) {
+            _channels[channel] = lease;
+          } else {
+            lease.detach();
+          }
+      }
+    } on SttException catch (error) {
+      await _packageFail(channel, _safePackageCode(error.code));
+    } on Object {
+      await _packageFail(channel, 'failed');
+    } finally {
+      if (_channels[channel] == null) _detachChannel(channel);
     }
-    final package = _package();
-    final store = _voiceStore;
-    if (package == null || store == null) {
-      return _packageFail(channel, 'unsupported_platform');
-    }
-    switch (action) {
-      case 'cancel':
-        _installs.cancel();
-        await _sendStatus(channel, package, _installs.isRunning);
-      case 'delete':
-        if (_installs.isRunning || _deleting) {
-          return _packageFail(channel, 'busy');
-        }
-        _deleting = true;
-        try {
-          await store.delete(package);
-        } on SttException catch (error) {
-          return _packageFail(channel, _safePackageCode(error.code));
-        } on Object {
-          return _packageFail(channel, 'failed');
-        } finally {
-          _deleting = false;
-        }
-        await _sendStatus(channel, package, false);
-      case 'install':
-        await _installPackage(channel, package, store);
-    }
-  }
-
-  Future<void> _installPackage(
-    _PackageChannel channel,
-    TtsVoicePackage package,
-    TtsVoiceStore store,
-  ) async {
-    if (!package.hosted) {
-      return _packageFail(channel, 'not_hosted');
-    }
-    if (_deleting) return _packageFail(channel, 'busy');
-    if (!_installs.isRunning) _installPhase = TtsVoiceInstallPhase.downloading;
-    final lease = _installs.start(
-      package.target,
-      observer: _PackageObserver(this, channel),
-      seedReceived: _seed(store, package),
-      seedTotal: package.packedBytes,
-    );
-    if (lease == null) return _packageFail(channel, 'busy');
-    _observers.remove(channel.client)?.detach();
-    _observers[channel.client] = lease;
-    // Joining and starting end the same way: the one terminal answer arrives
-    // from _publishPackageSettled when the install settles.
-    await lease.done;
   }
 
   /// The runner the shared control drives, keeping the honest phase name.
@@ -476,28 +474,42 @@ class ReadAloudCommandHandler {
   /// the install: a status, or one safe error — never both.
   void _publishPackageSettled(SttInstallOutcome outcome) {
     final package = _package();
-    final channels = [for (final client in _observers.keys) ?_channels[client]];
-    _observers.clear();
-    final error = outcome.error;
+    final channels = [
+      for (final entry in _channels.entries)
+        if (entry.value != null) entry.key,
+    ];
     for (final channel in channels) {
-      if (package == null) continue;
-      if (error == null || outcome.cancelled) {
-        unawaited(_sendStatus(channel, package, false));
+      unawaited(_finishInstall(channel, package, outcome));
+    }
+  }
+
+  Future<void> _finishInstall(
+    _PackageChannel channel,
+    TtsVoicePackage? package,
+    SttInstallOutcome outcome,
+  ) async {
+    // The install is idle now; the reply is still guarded by the channel.
+    if (!_channels.containsKey(channel)) return;
+    _channels[channel] = null;
+    try {
+      if (package == null) {
+        await _packageFail(channel, 'unsupported_platform');
+      } else if (outcome.error == null || outcome.cancelled) {
+        await _sendStatus(channel, package, false);
       } else {
-        unawaited(_packageFail(channel, _safePackageCode(error.code)));
+        await _packageFail(channel, _safePackageCode(outcome.error!.code));
       }
+    } finally {
+      _detachChannel(channel);
     }
   }
 
   void _onPackageProgress(_PackageChannel channel, SttInstallState state) {
     unawaited(
-      _send(
-        channel,
-        _event(CanonicalEventTypes.readAloudPackageProgress, {
-          'package_id': TtsVoicePackage.id,
-          ..._installWire(state),
-        }),
-      ),
+      _send(channel, CanonicalEventTypes.readAloudPackageProgress, {
+        'package_id': TtsVoicePackage.id,
+        ..._installWire(state),
+      }),
     );
   }
 
@@ -505,13 +517,18 @@ class ReadAloudCommandHandler {
     _PackageChannel channel,
     TtsVoicePackage package,
     bool installing,
-  ) => _send(
-    channel,
-    _event(
-      CanonicalEventTypes.readAloudPackageStatus,
-      _packageStatus(package, installing: installing),
-    ),
-  );
+  ) async {
+    if (!_channels.containsKey(channel)) return;
+    try {
+      await _send(
+        channel,
+        CanonicalEventTypes.readAloudPackageStatus,
+        _packageStatus(package, installing: installing),
+      );
+    } on Object {
+      await _packageFail(channel, 'failed');
+    }
+  }
 
   Map<String, dynamic> _packageStatus(
     TtsVoicePackage package, {
@@ -547,51 +564,56 @@ class ReadAloudCommandHandler {
     }
   }
 
-  /// The channel for [client], refreshed with this command's emit (a hosted
-  /// emit is bound to one operation, so the destination is replaced in place).
   _PackageChannel _registerChannel(
     Object client,
     _Emit emit,
-    String requestId,
-  ) {
-    final existing = _channels[client];
-    if (existing != null) {
-      existing.emit = emit;
-      existing.requestId = requestId;
-      return existing;
-    }
-    final channel = _PackageChannel(client, emit, requestId);
-    _channels[client] = channel;
+    String requestId, {
+    bool options = false,
+  }) {
+    final channel = _PackageChannel(client, emit, requestId, options: options);
+    _channels[channel] = null;
     return channel;
   }
 
   void _observeInstall(_PackageChannel channel) {
-    if (_observers.containsKey(channel.client)) return;
+    if (!_channels.containsKey(channel) || !_installs.isRunning) return;
+    for (final previous in _channels.keys.toList()) {
+      if (previous.client == channel.client &&
+          previous.options &&
+          _channels[previous] != null) {
+        _detachChannel(previous);
+      }
+    }
     final lease = _installs.attach(observer: _PackageObserver(this, channel));
-    if (lease != null) _observers[channel.client] = lease;
-  }
-
-  void _detachWhere(bool Function(Object client) test) {
-    for (final client in _channels.keys.toList(growable: false)) {
-      if (test(client)) _detachChannel(client);
+    if (_channels.containsKey(channel)) {
+      _channels[channel] = lease;
+    } else {
+      lease?.detach();
     }
   }
 
-  /// Detaches [client]'s messages; the download is the daemon's, not theirs.
-  void _detachChannel(Object client) {
-    _channels.remove(client);
-    _observers.remove(client)?.detach();
+  void _detachWhere(bool Function(Object client) test) {
+    for (final channel in _channels.keys.toList()) {
+      if (test(channel.client)) _detachChannel(channel);
+    }
   }
 
-  /// Sends, containing a failed send: a dead channel detaches, install runs.
+  void _detachChannel(_PackageChannel channel) =>
+      _channels.remove(channel)?.detach();
+
   Future<void> _send(
     _PackageChannel channel,
-    Map<String, dynamic> envelope,
+    String event,
+    Map<String, dynamic> fields,
   ) async {
+    if (!_channels.containsKey(channel)) return;
     try {
-      await channel.emit(envelope);
+      await channel.emit(
+        _event(event, {'request_id': channel.requestId, ...fields}),
+      );
     } on Object {
-      _detachChannel(channel.client);
+      // A failed old send must not detach a new request after reconnect.
+      _detachChannel(channel);
     }
   }
 
@@ -620,7 +642,7 @@ class ReadAloudCommandHandler {
   }
 
   void localClientLeft(Object client) {
-    _detachChannel(client);
+    _detachWhere((other) => other == client);
     _sessions.cancelClients((other) => other == client, answer: false);
   }
 
@@ -647,14 +669,19 @@ class ReadAloudCommandHandler {
   }
 }
 
-/// One client's package destination, held by its observer so a later command
-/// can replace the emit in place; a channel that leaves hears nothing more.
+/// An immutable package reply route, valid only while registered.
 class _PackageChannel {
-  _PackageChannel(this.client, this.emit, this.requestId);
+  _PackageChannel(
+    this.client,
+    this.emit,
+    this.requestId, {
+    required this.options,
+  });
 
   final Object client;
-  _Emit emit;
-  String requestId;
+  final _Emit emit;
+  final String requestId;
+  final bool options;
 }
 
 /// Maps ticks onto `read_aloud.package_progress`; the one ending belongs to

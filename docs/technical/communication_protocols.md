@@ -429,7 +429,7 @@ for an unknown field type or a missing required field (`invalid_request`).
     `not_installed`, `provider_missing`, `unsupported_provider`, `unknown_model`, `unknown_voice`,
     `missing_key`, `sign_in_invalid`; a stored choice that later becomes unusable stays stored with
     its reason. Refusals: `invalid_request`, `provider_not_found`, `unsupported_provider`,
-    `missing_key`,     `sign_in_invalid`, `unknown_model`, `unknown_voice`, `failed`.
+    `missing_key`, `sign_in_invalid`, `unknown_model`, `unknown_voice`, `failed`.
 - **Command: `read_aloud.package`**
   - `{"request_id", "action"}` with `action` one of `install`, `cancel`, `delete` for the one
     device package (`eghelper`). Progress is `read_aloud.package_progress` `{package_id,
@@ -437,7 +437,8 @@ for an unknown field type or a missing required field (`invalid_request`).
     `read_aloud.package_status` `{package_id, hosted, installed, installing, download_bytes,
     installed_bytes, install?}` or one `error` with a closed code (`invalid_request`,
     `unsupported_platform`, `not_hosted`, `busy`, `storage_full`, `checksum_mismatch`,
-    `download_failed`, `extract_failed`, `failed`) and a fixed message — never both. While an
+    `download_failed`, `extract_failed`, `failed`) and a fixed message — never both. Progress
+    and endings include `request_id` for origin delivery. While an
     install runs, `read_aloud.options` carries its snapshot as `local_models[0].install`. The
     download is daemon-scoped: a client that leaves is detached and hears nothing more, and
     only `cancel` stops it. Full rules: `docs/technical/read_aloud.md` (task 1397).
