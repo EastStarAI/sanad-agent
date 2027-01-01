@@ -17,6 +17,7 @@ class PickerRow extends StatelessWidget {
     required this.title,
     this.titleKey,
     this.subtitle,
+    this.centerSingleLine = false,
     this.leading,
     this.trailing,
     this.selected = false,
@@ -34,6 +35,9 @@ class PickerRow extends StatelessWidget {
   final String title;
   final Key? titleKey;
   final String? subtitle;
+
+  /// Centre title-only content in the minimum row height.
+  final bool centerSingleLine;
 
   /// Optional leading slot (brand mark, play button, ...).
   final Widget? leading;
@@ -82,9 +86,9 @@ class PickerRow extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 44),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          // A single-line row centres its content in the 44 pt minimum
-          // height; a second line (or the progress bar) keeps top alignment.
-          mainAxisAlignment: subtitle == null && progress == null ? MainAxisAlignment.center : MainAxisAlignment.start,
+          mainAxisAlignment: centerSingleLine && subtitle == null && progress == null
+              ? MainAxisAlignment.center
+              : MainAxisAlignment.start,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(

@@ -852,6 +852,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     return PickerRow(
       key: widget.keys.recentFor(item.modelId),
       title: label,
+      centerSingleLine: true,
       leading: ModelBrandIcon(
         providerId: item.instanceId,
         displayName: item.instanceDisplayName,
@@ -874,6 +875,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
       key: widget.keys.optionFor(group.providerId, model),
       title: model,
       titleKey: Key('model_title_$model'),
+      centerSingleLine: true,
       subtitle: isSelected ? widget.chosenSubtitle : null,
       leading: ModelBrandIcon(
         providerId: group.providerId,

@@ -119,13 +119,20 @@ void main() {
             PickerRow(
               key: Key('row-single'),
               title: 'single-model',
+              centerSingleLine: true,
               leading: SizedBox(width: 24, height: 24),
               selected: true,
+            ),
+            PickerRow(
+              key: Key('row-default'),
+              title: 'default-model',
+              leading: SizedBox(width: 24, height: 24),
             ),
             PickerRow(
               key: Key('row-double'),
               title: 'double-model',
               subtitle: 'second line',
+              centerSingleLine: true,
               leading: SizedBox(width: 24, height: 24),
               selected: true,
             ),
@@ -139,6 +146,12 @@ void main() {
                 tester.getCenter(singleRow).dy)
             .abs();
     expect(singleOffset, lessThan(2), reason: 'title, leading slot and check centre in the 58 pt row');
+    final defaultRow = find.byKey(const Key('row-default'));
+    expect(
+      tester.getCenter(defaultRow).dy - tester.getCenter(find.text('default-model')).dy,
+      closeTo(10, 0.1),
+      reason: 'unchanged for callers that do not opt into centring',
+    );
     final doubleRow = find.byKey(const Key('row-double'));
     final doubleOffset =
         tester.getCenter(doubleRow).dy -
