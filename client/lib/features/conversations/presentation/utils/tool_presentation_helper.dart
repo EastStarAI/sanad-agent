@@ -65,7 +65,7 @@ class ToolPresentationHelper {
     'View Image',
   };
 
-  static const Set<String> _mediaToolNames = {'view_image', 'system_screenshot'};
+  static const Set<String> _mediaToolNames = {'view_image', 'show_image', 'system_screenshot'};
 
   static const List<String> _preferredMainInputKeys = ['query', 'name', 'action', 'id'];
 
@@ -660,6 +660,7 @@ class ToolPresentationHelper {
         cleanName == 'patch' ||
         cleanName.contains('content') ||
         cleanName == 'view_image' ||
+        cleanName == 'show_image' ||
         cleanName.contains('view_image')) {
       final mapOutput = _decodeLooseMap(event.toolOutput);
       final path = mapInput['path'] ?? mapOutput['filePath'] ?? mapOutput['path'];
@@ -757,6 +758,9 @@ class ToolPresentationHelper {
     if (cleanTitle == 'Generate image') {
       return lookupAppLocalizations(Locale(isArabic ? 'ar' : 'en')).toolTitleGenerateImage;
     }
+    if (cleanTitle == 'Show image') {
+      return lookupAppLocalizations(Locale(isArabic ? 'ar' : 'en')).toolTitleShowImage;
+    }
     if (!isArabic) return cleanTitle;
     return switch (cleanTitle) {
       'Read' => 'قراءة',
@@ -851,6 +855,7 @@ class ToolPresentationHelper {
     if (name == 'skill_load') return 'Skill Load';
     if (name == 'memory') return 'Memory';
     if (name == 'generate_image') return 'Generate image';
+    if (name == 'show_image') return 'Show image';
 
     return formatToolWord(name);
   }

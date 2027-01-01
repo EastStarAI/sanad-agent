@@ -46,11 +46,14 @@ class GeneratedPictureSlot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(generatedPictureRadius);
+    final shown =
+        ToolPresentationHelper.resolveToolCall(event).name == 'show_image';
     if (event.status == EventStatus.running) {
       return AspectRatio(
         aspectRatio: _aspectRatio(),
         child: GeneratedPictureLoadingFrame(
           key: ValueKey('generated_picture_loading_${event.id}'),
+          animated: !shown,
         ),
       );
     }
@@ -64,6 +67,7 @@ class GeneratedPictureSlot extends StatelessWidget {
         retryKey: ValueKey('generated_picture_retry_${event.id}'),
         loadingBuilder: (_) => GeneratedPictureLoadingFrame(
           key: ValueKey('generated_picture_loading_${event.id}'),
+          animated: !shown,
         ),
         builder: (context, bytes) => Semantics(
           button: true,

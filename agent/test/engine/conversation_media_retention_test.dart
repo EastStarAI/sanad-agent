@@ -48,7 +48,8 @@ final Uint8List _jpegBytes = base64.decode(
 const String _pngSummary = 'Image loaded (1×1, image/png, auto).';
 const String _jpegSummary = 'Image loaded (1×1, image/jpeg, auto).';
 
-ToolImageBlock _pngBlock() => ToolImageBlock(
+ToolImageBlock _pngBlock({bool clientOnly = false}) => ToolImageBlock(
+  clientOnly: clientOnly,
   dataBase64: base64.encode(_pngBytes),
   mimeType: 'image/png',
   width: 1,
@@ -221,6 +222,49 @@ void main() {
     state.dispose();
     setSanadHomeOverride(null);
     if (tempDir.existsSync()) await tempDir.delete(recursive: true);
+  });
+
+  group('show_image retention', () {
+    test('prunes to a durable copy, projects available, and forks', () async {
+      const sessionId = 'session-show';
+      const callId = 'call-show';
+      final liveId = _liveMediaId(sessionId, callId);
+      final history = [
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [ToolCall(id: callId, name: 'show_image', arguments: const {})],
+        ),
+        _liveToolImage(callId, summary: 'The picture is shown to the user.', image: _pngBlock(clientOnly: true)),
+        _completedAssistant('a'),
+      ];
+      final result = pruneHistoryWithDurableMedia(history, sessionId: sessionId, mediaStore: mediaStore);
+      expect(result.changed, isTrue);
+      expect(result.messages[1].content, 'The picture is shown to the user.');
+      final refs = PersistedToolImageMedia.readFromMetadata(result.messages[1].metadata);
+      expect(refs.single.mediaId, liveId);
+      expect(mediaStore.readVerifiedSync(sessionId: sessionId, media: refs.single), _pngBytes);
+      final projected = ViewImageMediaProjection.project(
+        sessionId: sessionId,
+        toolName: 'show_image',
+        toolCallId: callId,
+        result: result.messages[1].toolResult,
+        persisted: refs,
+      );
+      expect(projected?.mediaId, liveId);
+      expect(projected?.availability, CanonicalMediaAvailability.available);
+      expect(
+        mediaStore.copyForForkSync(
+          sourceSessionId: sessionId,
+          targetSessionId: 'session-show-fork',
+          media: refs.single,
+        ),
+        isTrue,
+      );
+      expect(
+        mediaStore.readVerifiedSync(sessionId: 'session-show-fork', media: refs.single),
+        _pngBytes,
+      );
+    });
   });
 
   group('durable media store', () {

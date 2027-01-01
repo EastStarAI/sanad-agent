@@ -314,13 +314,16 @@ bool _isGeneratedPicture(
   Map<String, List<DeviceSuspendedRequest>> pendingByCallId,
 ) {
   if (event.kind != EventKind.toolCall) return false;
-  if (ToolPresentationHelper.resolveToolCall(event).name != 'generate_image') {
+  final toolName = ToolPresentationHelper.resolveToolCall(event).name;
+  if (toolName != 'generate_image' && toolName != 'show_image') {
     return false;
   }
+  final shown = toolName == 'show_image';
   switch (event.status) {
     case EventStatus.cancelled:
+    // A failed shown picture stays inside the tool group as a normal row.
     case EventStatus.error:
-      return true;
+      return !shown;
     case EventStatus.done:
       return event.viewImageMedia != null;
     case EventStatus.running:
@@ -599,6 +602,8 @@ class ToolGroupSummary {
     for (final event in events) {
       final resolved = ToolPresentationHelper.resolveToolCall(event);
       final name = resolved.name.isEmpty ? 'tool' : resolved.name;
+      // A shown picture never counts in the group title.
+      if (name == 'show_image') continue;
       final label = _summaryLabel(name);
       toolCounts[label] = (toolCounts[label] ?? 0) + 1;
 

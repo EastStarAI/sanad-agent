@@ -41,7 +41,9 @@ delegation, and permissioned platform actions remain unsafe unless their exact
 contract proves otherwise.
 
 **Tool families.** The registered catalog covers workspace file operations,
-shell execution, web search and fetch, image inspection (`view_image`), the
+shell execution, web search and fetch, image inspection (`view_image`) and
+user-facing picture showing (`show_image`, same scope and authorization, no
+model vision, pixels never sent to the model), the
 off-by-default trial image generation tool (`generate_image`), long-term memory,
 interactive user questions, schedule management, and the three owner-only
 user-secret tools described below. `generate_image` enters the catalog only

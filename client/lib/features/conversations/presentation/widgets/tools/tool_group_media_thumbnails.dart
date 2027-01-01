@@ -41,7 +41,7 @@ class ToolGroupMediaThumbnails extends StatelessWidget {
 }
 
 bool _showsThumbnail(CanonicalEvent event) {
-  if (event.kind != EventKind.toolCall || event.toolName != 'view_image' || event.isError) return false;
+  if (event.kind != EventKind.toolCall || (event.toolName != 'view_image' && event.toolName != 'show_image') || event.isError) return false;
   if (event.status == EventStatus.running) return true;
   final media = event.viewImageMedia;
   return media != null && media.isAvailable && (event.sessionId ?? '').isNotEmpty;

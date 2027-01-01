@@ -362,6 +362,18 @@ const Map<String, Map<String, Object?>> _workspaceTurnSchemas = {
       'additionalProperties': false,
     },
   },
+  'show_image': {
+    'description':
+        'Show one picture file to the user in the conversation, when the user asks to see it or must choose between pictures. To look at a picture yourself, use view_image.',
+    'parameters': {
+      'type': 'object',
+      'properties': {
+        'path': {'type': 'string'},
+      },
+      'required': ['path'],
+      'additionalProperties': false,
+    },
+  },
   'view_image': {
     'description':
         'Inspect one local PNG, JPEG, or WebP image from the current workspace or admitted session attachments.',
@@ -557,6 +569,7 @@ void main() {
         'search_glob',
         'search_grep',
         'shell_execute',
+        'show_image',
         'skill_load',
         'system_ask_user',
         'view_image',
@@ -614,7 +627,7 @@ void main() {
     },
   );
 
-  test('an attachment-only turn offers view_image and admitted read tools', () async {
+  test('an attachment-only turn offers view_image, show_image and admitted read tools', () async {
     final attachmentCatalog = LocalRuntimeCatalog(
       workspaceRuntimeService: LocalWorkspaceRuntimeService(
         sanadHomePath: sanadHome.path,
@@ -644,6 +657,7 @@ void main() {
         'file_read',
         'search_glob',
         'search_grep',
+        'show_image',
         'skill_load',
         'system_ask_user',
         'view_image',
@@ -679,6 +693,7 @@ void main() {
           'required': ['pattern', 'path'],
         },
       },
+      'show_image': _workspaceTurnSchemas['show_image']!,
       'skill_load': _workspaceTurnSchemas['skill_load']!,
       'system_ask_user': _workspaceTurnSchemas['system_ask_user']!,
       'view_image': _workspaceTurnSchemas['view_image']!,

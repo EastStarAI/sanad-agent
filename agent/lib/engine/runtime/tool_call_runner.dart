@@ -119,7 +119,7 @@ class ToolCallRunner {
     String toolName,
     Map<String, dynamic> arguments,
   ) {
-    if (toolName != 'view_image') return arguments;
+    if (toolName != 'view_image' && toolName != 'show_image') return arguments;
     final decoded = jsonDecode(
       eventInputFor(ToolCall(id: 'hook', name: toolName, arguments: arguments)),
     );
@@ -146,7 +146,9 @@ class ToolCallRunner {
   }
 
   static String eventInputFor(ToolCall toolCall) {
-    if (toolCall.name != 'view_image') return jsonEncode(toolCall.arguments);
+    if (toolCall.name != 'view_image' && toolCall.name != 'show_image') {
+      return jsonEncode(toolCall.arguments);
+    }
     return jsonEncode({
       'path': '[local image path redacted]',
       if (toolCall.arguments['detail'] != null)

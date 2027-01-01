@@ -25,8 +25,8 @@ BaseTool buildGenerateImageTool({
     name: 'generate_image',
     displayName: 'Generate Image',
     description:
-        'Generate one image from a text prompt using the signed-in ChatGPT '
-        'subscription image service. Defaults to low quality and a square '
+        'Generate one image from a text prompt using the configured image '
+        'generation service. Defaults to low quality and a square '
         '1024x1024 image. Each call asks before spending one paid image.',
     inputSchema: const {
       'type': 'object',
