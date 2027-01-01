@@ -559,8 +559,23 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
   Widget _buildWindow(BuildContext context, ReadAloudState? cubitState) {
     final l10n = AppLocalizations.of(context)!;
     final colors = ModelsChangeColors.of(context);
-    final window = PickerWindow(
+    final catalogue = _catalogue;
+    final cubit = widget.cubit;
+    final errorCode = _errorCode;
+    final blocked = cubit != null && cubitState?.sampleVoice == null && cubit.sampleBlocked;
+    final showCostNote = catalogue != null && catalogue.providers.isNotEmpty;
+    final notes = <Widget>[
+      if (errorCode != null) ModelsChangeErrorText(message: readAloudCodeLabel(l10n, errorCode)),
+      if (blocked) Text(l10n.modelsReadAloudReadingActive, style: TextStyle(color: colors.error, fontSize: 12.5)),
+      if (showCostNote)
+        Text(l10n.modelsReadAloudSampleCost, style: TextStyle(color: colors.muted, fontSize: 12.5, height: 1.7)),
+    ];
+    // The window ends below its content and the action's error/notes stay
+    // in the footer under the list (never over a row): a failure after
+    // choosing or sampling is never hidden off-screen.
+    return PickerWindow(
       isSheet: widget.isSheet,
+      fitContent: true,
       title: Text(l10n.modelsTaskReadAloud),
       onRefresh: () {
         unawaited(_readChoice());
@@ -576,41 +591,18 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       searchFieldKey: ModelsChangeKeys.readAloudSearchField,
       scrollController: _scroll,
       slivers: _slivers(context, l10n, cubitState),
-    );
-    final catalogue = _catalogue;
-    final cubit = widget.cubit;
-    final errorCode = _errorCode;
-    final blocked = cubit != null && cubitState?.sampleVoice == null && cubit.sampleBlocked;
-    final showCostNote = catalogue != null && catalogue.providers.isNotEmpty;
-    if (errorCode == null && !blocked && !showCostNote) return window;
-    final horizontal = widget.isSheet ? 16.0 : 18.0;
-    final notes = <Widget>[
-      if (errorCode != null) ModelsChangeErrorText(message: readAloudCodeLabel(l10n, errorCode)),
-      if (blocked) Text(l10n.modelsReadAloudReadingActive, style: TextStyle(color: colors.error, fontSize: 12.5)),
-      if (showCostNote)
-        Text(l10n.modelsReadAloudSampleCost, style: TextStyle(color: colors.muted, fontSize: 12.5, height: 1.7)),
-    ];
-    // The action's error and the notes stay pinned under the list: a
-    // failure after choosing or sampling is never hidden off-screen.
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Flexible(child: window),
-        Padding(
-          padding: EdgeInsets.fromLTRB(horizontal + 4, 8, horizontal + 4, widget.isSheet ? 20 : 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < notes.length; i++) ...[
-                if (i > 0) const SizedBox(height: 4),
-                notes[i],
+      footer: notes.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < notes.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 4),
+                  notes[i],
+                ],
               ],
-            ],
-          ),
-        ),
-      ],
+            ),
     );
   }
 
@@ -697,6 +689,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
               children: [
                 PickerRow(
                   key: ModelsChangeKeys.readAloudAddProvider,
+                  centerSingleLine: true,
                   title: l10n.modelsAddProvider,
                   leading: Icon(Symbols.add, size: 18, color: Theme.of(context).colorScheme.primary),
                   onTap: _addProvider,
@@ -743,6 +736,11 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
                 if (query.isEmpty || _contains(voice.id, query) || _contains(voice.name, query)) voice,
             ];
       if (query.isNotEmpty && !modelMatches && matchingVoices.isEmpty) continue;
+      // The model's own count wins; an older Agent states none, so a
+      // single-model provider falls back to its provider count and a
+      // multi-model one shows no number at all.
+      final modelVoiceCount = model.voiceCount ?? (provider.models.length == 1 ? provider.voiceCount : null);
+      final accountVoices = model.voiceCount == null && provider.voiceCount == null;
       if (voices != null && voices.length == 1) {
         rows.add(
           _ModelRowSpec(
@@ -750,8 +748,8 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
             model: model,
             isLocal: false,
             voices: voices,
-            voiceCount: provider.voiceCount,
-            accountVoices: provider.voiceCount == null,
+            voiceCount: modelVoiceCount,
+            accountVoices: accountVoices,
             singleVoice: voices.single,
             showArrow: false,
           ),
@@ -766,8 +764,8 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
           model: model,
           isLocal: false,
           voices: voices,
-          voiceCount: provider.voiceCount,
-          accountVoices: provider.voiceCount == null,
+          voiceCount: modelVoiceCount,
+          accountVoices: accountVoices,
           expanded: expanded,
           showArrow: voices == null || voices.length > 1,
         ),
@@ -838,18 +836,19 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
     return voiceId;
   }
 
-  String _modelSubtitle(AppLocalizations l10n, _ModelRowSpec spec) {
+  String? _modelSubtitle(AppLocalizations l10n, _ModelRowSpec spec) {
     if (spec.voices?.isEmpty ?? false) return l10n.modelsNotReady;
-    final countText = spec.accountVoices
-        ? l10n.modelsReadAloudAccountVoices
-        : l10n.modelsReadAloudVoiceCount(spec.voiceCount ?? 0);
     final voiceLabel = _chosenVoiceLabel(l10n, spec);
-    // An isolate keeps a Latin voice name in its own order inside Arabic.
-    return [
+    final parts = [
+      // An isolate keeps a Latin voice name in its own order inside Arabic.
       if (voiceLabel != null) l10n.modelsReadAloudVoiceOf('\u2068$voiceLabel\u2069'),
-      countText,
+      if (spec.accountVoices)
+        l10n.modelsReadAloudAccountVoices
+      else if (spec.voiceCount case final count?)
+        l10n.modelsReadAloudVoiceCount(count),
       ?spec.packageSize,
-    ].join(' · ');
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
   }
 
   bool _isChosenVoice(String providerId, String modelId, String voiceId) =>

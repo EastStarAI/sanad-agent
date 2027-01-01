@@ -192,13 +192,27 @@ class ReadAloudCommandHandler {
             providers: directory,
           );
           if (problem != null) continue;
-          final voiceCount = binding.listsAccountVoices
-              ? null
+          // One count per model (null where the account's list decides);
+          // the provider field stays the union across models for older
+          // Clients that read only it.
+          final modelVoices = binding.listsAccountVoices
+              ? <String, Set<String>>{}
               : {
                   for (final model in binding.models)
-                    for (final voice in await binding.voices(model: model.id))
-                      voice.id,
-                }.length;
+                    model.id: {
+                      for (final voice in await binding.voices(model: model.id))
+                        voice.id,
+                    },
+                };
+          final modelCounts = <String, int?>{
+            for (final model in binding.models)
+              model.id: binding.listsAccountVoices
+                  ? null
+                  : modelVoices[model.id]!.length,
+          };
+          final voiceCount = binding.listsAccountVoices
+              ? null
+              : {for (final ids in modelVoices.values) ...ids}.length;
           providers.add({
             'provider_id': instance.id,
             'name': instance.displayName,
@@ -206,7 +220,11 @@ class ReadAloudCommandHandler {
             'default_voice': binding.defaultVoice,
             'models': [
               for (final model in binding.models)
-                {'id': model.id, 'name': model.name},
+                {
+                  'id': model.id,
+                  'name': model.name,
+                  'voice_count': modelCounts[model.id],
+                },
             ],
             'voice_count': voiceCount,
           });

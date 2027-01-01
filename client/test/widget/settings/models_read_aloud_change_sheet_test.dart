@@ -169,8 +169,8 @@ Map<String, dynamic> _optionsPayload({
           'default_model': 'flash-lite',
           'default_voice': 'Kore',
           'models': [
-            {'id': 'flash-lite', 'name': 'Flash-Lite'},
-            {'id': 'flash', 'name': 'Flash'},
+            {'id': 'flash-lite', 'name': 'Flash-Lite', 'voice_count': 30},
+            {'id': 'flash', 'name': 'Flash', 'voice_count': 1},
           ],
           'voice_count': 30,
         },
@@ -507,12 +507,19 @@ void main() {
       final l10n = _l10n(tester);
       final local = find.byKey(ModelsChangeKeys.readAloudLocalRow);
       expect(local, findsOneWidget);
-      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).subtitle, l10n.dictationModelSizeMb('97'));
+      expect(
+        _row(tester, ModelsChangeKeys.readAloudLocalRow).subtitle,
+        '${l10n.dictationModelSizeMb('97')} · ${l10n.modelsReadAloudVoiceCount(2)}',
+      );
       expect(
         find.descendant(of: local, matching: find.byKey(ModelsChangeKeys.readAloudLocalDownload)),
         findsOneWidget,
       );
-      expect(find.descendant(of: local, matching: find.byType(IconButton)), findsNothing);
+      expect(
+        tester.widget<IconButton>(find.byKey(ModelsChangeKeys.readAloudLocalDownload)).tooltip,
+        l10n.dictationDownload,
+      );
+      expect(find.descendant(of: local, matching: find.byType(ModelsChangeActionButton)), findsNothing);
       // Scroll back to the top so the pinned local header does not cover it.
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
       await tester.pump();
@@ -738,6 +745,83 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsNothing);
     });
 
+    testWidgets('each model row shows its own voice count, never the provider union', (
+      tester,
+    ) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      client.voicesByModel['gemini-1|flash-lite'] = [
+        {'id': 'Kore', 'name': 'Kore', 'gender': 'female'},
+        {'id': 'Puck', 'name': 'Puck', 'gender': 'male'},
+      ];
+      client.voicesByModel['gemini-1|mai'] = [
+        {'id': 'A', 'name': 'A'},
+        {'id': 'B', 'name': 'B'},
+      ];
+      final payload = _optionsPayload(installed: true);
+      final gemini = Map<String, dynamic>.from((payload['providers'] as List).first as Map);
+      gemini['models'] = [
+        {'id': 'flash-lite', 'name': 'Flash-Lite', 'voice_count': 30},
+        {'id': 'mai', 'name': 'Microsoft Voice', 'voice_count': 97},
+      ];
+      gemini['voice_count'] = 224;
+      payload['providers'] = [gemini];
+      client.optionsPayload = payload;
+      await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      final l10n = _l10n(tester);
+      expect(
+        _row(tester, ModelsChangeKeys.readAloudModel('mai')).subtitle,
+        l10n.modelsReadAloudVoiceCount(97),
+      );
+      expect(find.text(l10n.modelsReadAloudVoiceCount(224)), findsNothing);
+      // The window takes only the height its content needs, with the cost
+      // note in the footer below the list rather than over a row.
+      final window = tester.widget<PickerWindow>(find.byType(PickerWindow));
+      expect(window.fitContent, isTrue);
+      expect(window.footer, isNotNull);
+      final noteRect = tester.getRect(find.text(l10n.modelsReadAloudSampleCost));
+      final addRect = tester.getRect(find.byKey(ModelsChangeKeys.readAloudAddProvider));
+      expect(noteRect.top, greaterThanOrEqualTo(addRect.bottom));
+      // Sanad's mark sits on its light tile in the provider header.
+      final tile = find.descendant(
+        of: find.byKey(ModelsChangeKeys.readAloudProvider('local')),
+        matching: find.byType(SanadProviderIcon),
+      );
+      expect(tile, findsOneWidget);
+      expect(
+        tester.widget<Container>(find.descendant(of: tile, matching: find.byType(Container))).decoration,
+        isA<BoxDecoration>(),
+      );
+    });
+
+    testWidgets('an older Agent shows no number for a multi-model provider', (
+      tester,
+    ) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      client.voicesByModel['gemini-1|mai'] = [
+        {'id': 'A', 'name': 'A'},
+        {'id': 'B', 'name': 'B'},
+      ];
+      final payload = _optionsPayload(installed: true);
+      final gemini = Map<String, dynamic>.from((payload['providers'] as List).first as Map);
+      gemini['models'] = [
+        {'id': 'flash-lite', 'name': 'Flash-Lite'},
+        {'id': 'mai', 'name': 'Microsoft Voice'},
+      ];
+      gemini['voice_count'] = 224;
+      payload['providers'] = [gemini];
+      client.optionsPayload = payload;
+      await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      final l10n = _l10n(tester);
+      expect(_row(tester, ModelsChangeKeys.readAloudModel('mai')).subtitle, isNull);
+      expect(find.text(l10n.modelsReadAloudVoiceCount(224)), findsNothing);
+    });
+
     testWidgets('add provider row opens the add-provider flow', (tester) async {
       await _pumpPage(tester);
       await _openReadAloud(tester);
@@ -923,11 +1007,11 @@ void main() {
       await _frames(tester);
       expect(client.packageActions, ['install']);
       final row = _row(tester, ModelsChangeKeys.readAloudLocalRow);
-      expect(row.subtitle, l10n.dictationModelSizeMb('97'));
+      expect(row.subtitle, '${l10n.dictationModelSizeMb('97')} · ${l10n.modelsReadAloudVoiceCount(2)}');
       expect(row.progress, isNull);
       expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
-      final button = tester.widget<ModelsChangeActionButton>(
+      final button = tester.widget<IconButton>(
         find.byKey(ModelsChangeKeys.readAloudLocalDownload),
       );
       expect(button.onPressed, isNull);

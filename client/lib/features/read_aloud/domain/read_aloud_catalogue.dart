@@ -24,10 +24,14 @@ class ReadAloudVoice {
 }
 
 class ReadAloudModel {
-  const ReadAloudModel({required this.id, required this.name});
+  const ReadAloudModel({required this.id, required this.name, this.voiceCount});
 
   final String id;
   final String name;
+
+  /// This model's own voice count, or null when the Agent states none
+  /// (an older Agent, or a provider whose voices come from the account).
+  final int? voiceCount;
 }
 
 /// One live install snapshot of the local voice package, as the Agent
@@ -140,6 +144,7 @@ List<ReadAloudModel> _modelsOf(Object? raw) => [
         ReadAloudModel(
           id: _text(entry['id'])!,
           name: _text(entry['name']) ?? _text(entry['id'])!,
+          voiceCount: entry['voice_count'] is int ? entry['voice_count'] as int : null,
         ),
 ];
 
