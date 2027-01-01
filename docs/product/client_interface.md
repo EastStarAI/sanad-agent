@@ -888,9 +888,10 @@ hiding send, stop, permission, provider, model, or thinking controls. The
 composer card is one 8 pt frame from the conversation edges with a 26 pt top
 radius and a bottom radius of `max(26, displayCorner - bottomGap)`; its bottom
 gap follows the real inset: 8 pt with no inset, 28 pt for a 34 pt inset, and
-otherwise at least the full inset so system controls stay clear. The keyboard
-retains the previous remaining inset plus 8 pt during its transition and
-leaves 8 pt when fully open. The text
+otherwise at least the full inset so system controls stay clear. Its distance
+from the screen bottom stays the greater of the keyboard inset plus 8 pt and
+its rest gap during the keyboard's transition, leaving 8 pt above the
+keyboard when fully open and settling onto the rest place in one motion. The text
 field and controls share one composer surface border. Its bottom row is a
 single fixed 48 pt-tall row in every state and through every animation frame,
 with 5 pt gaps and no wrapping: add, optional permission chip, free space, the
