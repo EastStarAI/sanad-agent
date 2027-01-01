@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -241,6 +243,9 @@ class _StaticDeviceCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> impl
            capabilitiesByAgentId: {deviceId: const Capability()},
          ),
        );
+
+  @override
+  Stream<String> get refreshedDevices => const Stream.empty();
 
   @override
   Future<void> ensureFreshForAgent(DeviceConfig agent, {bool force = false}) async {}

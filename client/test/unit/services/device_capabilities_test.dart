@@ -37,10 +37,16 @@ void main() {
     );
 
     cloudSocket.autoCapabilitiesPayload = null;
+    final refreshed = <String>[];
+    final updates = <Map<String, Capability>>[];
+    final refreshSubscription = capabilities.onRefreshed.listen(refreshed.add);
+    final updateSubscription = capabilities.onUpdate.listen(updates.add);
     final beforeOnline = await capabilities.ensureFreshForAgent(remoteAgent);
 
     expect(beforeOnline, const Capability());
     expect(capabilities.capabilitiesByAgentId, isNot(contains(remoteAgent.id)));
+    expect(refreshed, isEmpty);
+    expect(updates, isEmpty);
 
     cloudSocket.autoCapabilitiesPayload = const {
       'supports_model_change': true,
@@ -58,6 +64,13 @@ void main() {
       hasLength(2),
     );
 
+    final sameCaps = await capabilities.fetchForAgent(remoteAgent.copyWith(isOnline: true));
+    expect(sameCaps, afterOnline);
+    expect(refreshed, [remoteAgent.id, remoteAgent.id]);
+    expect(updates, [{remoteAgent.id: afterOnline}]);
+
+    await refreshSubscription.cancel();
+    await updateSubscription.cancel();
     capabilities.dispose();
     resolver.dispose();
     cloudSocket.dispose();
