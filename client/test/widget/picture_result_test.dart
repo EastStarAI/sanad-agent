@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_cu
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/picture_result_loading_frame.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/picture_result_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -108,6 +109,29 @@ CanonicalEvent _generateImage(
     if (status == EventStatus.done) 'media': {..._media(mediaChar, availability: availability), 'width': width, 'height': height},
     if (error != null) 'isError': true,
     if (displayError != null) 'displayError': displayError,
+    if (status == EventStatus.running && executionStarted) 'execution_started': true,
+  },
+  timestamp: DateTime.utc(2026, 12, 31),
+);
+
+CanonicalEvent _showImage(
+  String id, {
+  EventStatus status = EventStatus.done,
+  String mediaChar = 'a',
+  String? error,
+  bool executionStarted = true,
+}) => CanonicalEvent(
+  id: id,
+  kind: EventKind.toolCall,
+  status: status,
+  sessionId: 'session-1',
+  text: error ?? '',
+  tool: {
+    'name': 'show_image',
+    'input': jsonEncode({'path': '/workspace/shot.png'}),
+    if (status == EventStatus.done) 'output': 'The picture is shown to the user.',
+    if (status == EventStatus.done) 'media': _media(mediaChar),
+    if (error != null) 'isError': true,
     if (status == EventStatus.running && executionStarted) 'execution_started': true,
   },
   timestamp: DateTime.utc(2026, 12, 31),
@@ -321,6 +345,83 @@ void main() {
     final picture = tester.getRect(find.byKey(const ValueKey('generated_picture_gen-1')));
     final reply = tester.getRect(find.byKey(const Key('assistant_message_body:answer-1')));
     expect(picture.width, closeTo(reply.width, 1), reason: 'as wide as the reply');
+  });
+
+  testWidgets('a shown picture stands outside the group as wide as the reply', (tester) async {
+    await pumpTimeline(
+      tester,
+      [
+        _user('user-1', 'show me the forest'),
+        _tool('read', 'file_read'),
+        _tool('shell', 'shell_execute'),
+        _showImage('show-1'),
+        _reply('answer-1', 'Here it is.'),
+      ],
+      locale: const Locale('ar'),
+      size: const Size(390, 1400),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ToolGroupTile), findsOneWidget);
+    expect(find.byType(GeneratedPicturesTile), findsOneWidget);
+    expect(find.byKey(const ValueKey('generated_picture_show-1')), findsOneWidget);
+    final picture = tester.getRect(find.byKey(const ValueKey('generated_picture_show-1')));
+    final reply = tester.getRect(find.byKey(const Key('assistant_message_body:answer-1')));
+    expect(picture.width, closeTo(reply.width, 1));
+  });
+
+  testWidgets('two shown pictures sit in one row in call order', (tester) async {
+    await pumpTimeline(
+      tester,
+      [
+        _user('user-1', 'show both'),
+        _showImage('show-1', mediaChar: 'a'),
+        _showImage('show-2', mediaChar: 'b'),
+        _reply('answer-1', 'Both.'),
+      ],
+      size: const Size(390, 1200),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(GeneratedPicturesTile), findsOneWidget);
+    final first = tester.getRect(find.byKey(const ValueKey('generated_picture_show-1')));
+    final second = tester.getRect(find.byKey(const ValueKey('generated_picture_show-2')));
+    expect(second.top, closeTo(first.top, 1));
+    expect(second.left, greaterThan(first.right));
+  });
+
+  testWidgets('a failed shown picture stays inside the group with no frame', (tester) async {
+    await pumpTimeline(
+      tester,
+      [
+        _user('user-1', 'show it'),
+        _tool('read', 'file_read'),
+        _showImage('show-1', status: EventStatus.error, error: 'Image file was not found.'),
+        _tool('shell', 'shell_execute'),
+        _reply('answer-1', 'Sorry.'),
+      ],
+      size: const Size(390, 1200),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(GeneratedPicturesTile), findsNothing);
+    expect(find.byType(ToolGroupTile), findsOneWidget);
+    await tester.tap(find.byKey(const Key('tool_group_header_read')));
+    await tester.pump();
+    expect(find.byKey(const Key('view_image_error')), findsOneWidget);
+  });
+
+  testWidgets('a running shown picture uses the plain frame without the sweep', (tester) async {
+    await pumpTimeline(
+      tester,
+      [
+        _user('user-1', 'show it'),
+        _showImage('show-1', status: EventStatus.running),
+      ],
+      size: const Size(390, 1200),
+    );
+    await tester.pump();
+    final frame = tester.widget<GeneratedPictureLoadingFrame>(
+      find.byType(GeneratedPictureLoadingFrame),
+    );
+    expect(frame.animated, isFalse);
   });
 
   for (final locale in const [Locale('en'), Locale('ar')]) {

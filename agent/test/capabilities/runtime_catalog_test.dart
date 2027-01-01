@@ -1293,7 +1293,8 @@ Use the review skill.''');
               .withTool('file_read', enabled: false)
               .withTool('search_grep', enabled: false)
               .withTool('search_glob', enabled: false)
-              .withTool('view_image', enabled: false),
+              .withTool('view_image', enabled: false)
+              .withTool('show_image', enabled: false),
         );
         expect(builder.hasAttachmentTools(withAttachments), isFalse);
 

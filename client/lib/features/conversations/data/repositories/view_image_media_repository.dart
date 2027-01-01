@@ -55,7 +55,7 @@ class ViewImageMedia {
 }
 
 /// Tools whose rows render through the shared image media card.
-const Set<String> mediaToolNames = {'view_image', 'system_screenshot'};
+const Set<String> mediaToolNames = {'view_image', 'show_image', 'system_screenshot'};
 
 extension ViewImageMediaEvent on CanonicalEvent {
   ViewImageMedia? get viewImageMedia => ViewImageMedia.fromJson(tool?['media']);
@@ -75,7 +75,7 @@ extension ViewImageMediaEvent on CanonicalEvent {
   bool get rendersAsMediaCard {
     if (!isMediaToolEvent) return false;
     if (status == EventStatus.running || isError) return true;
-    return toolName == 'view_image' || tool?['media'] != null;
+    return toolName == 'view_image' || toolName == 'show_image' || tool?['media'] != null;
   }
 }
 

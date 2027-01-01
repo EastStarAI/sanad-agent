@@ -98,6 +98,26 @@ void main() {
     );
   });
 
+  test('model projection strips shown pictures in any window, keeps viewed', () {
+    final history = [
+      Message(
+        role: MessageRole.assistant,
+        toolCalls: [
+          ToolCall(id: 'show-1', name: 'show_image', arguments: const {}),
+          ToolCall(id: 'view-1', name: 'view_image', arguments: const {}),
+        ],
+      ),
+      imageResult('show-1'),
+      imageResult('view-1'),
+    ];
+    final projected = HistoryImagePruner.projectForModel(history);
+    expect(projected[1].toolResult!.blocks.whereType<ToolImageBlock>(), isEmpty);
+    expect(projected[1].toolResult!.displayText, contains('before-show-1'));
+    expect(projected[2].toolResult!.blocks.whereType<ToolImageBlock>(), hasLength(1));
+    // Canonical history keeps the shown pixels for the user.
+    expect(history[1].toolResult!.blocks.whereType<ToolImageBlock>(), hasLength(1));
+  });
+
   test('canonical prune records the durable reference it replaced', () {
     final old = imageResult('old', isError: true);
     final history = [

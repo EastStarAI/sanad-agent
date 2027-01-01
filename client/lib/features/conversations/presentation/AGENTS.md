@@ -157,7 +157,7 @@ This contract applies to `client/lib/features/conversations/presentation/`.
   status, no spinner, and raw output only in details. Live and history rows project the same.
   The per-call owners are `GeneratedPictureSlot`/`GeneratedPictureUnsuccessfulTile`
   (`widgets/tools/picture_result_slot.dart`) and
-  `GeneratedPictureLoadingFrame` (`widgets/tools/picture_result_loading_frame.dart`).
+  `GeneratedPictureLoadingFrame` (`widgets/tools/picture_result_loading_frame.dart`). A completed `show_image` shares this outside path (plain frame without the sweep while running on positive `execution_started` evidence, two-per-row grid for adjacent calls), but a failed or cancelled shown picture stays inside the tool group as a normal media-card row and `show_image` never counts in a group title; its localized title is `toolTitleShowImage`.
   Unavailable and failed loads reuse `MediaHydration` (`widgets/media/media_hydration.dart`)
   and the `UnavailableViewImage`/`TemporaryMediaSurface` owners
   (`widgets/media/media_failure_surface.dart`) that `ViewImageToolCard` uses,

@@ -223,6 +223,51 @@ void main() {
     if (tempDir.existsSync()) await tempDir.delete(recursive: true);
   });
 
+  group('show_image retention', () {
+    test('prunes to a durable copy, projects available, and forks', () async {
+      const sessionId = 'session-show';
+      const callId = 'call-show';
+      final liveId = _liveMediaId(sessionId, callId);
+      final history = [
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [ToolCall(id: callId, name: 'show_image', arguments: const {})],
+        ),
+        _liveToolImage(callId, summary: 'The picture is shown to the user.', image: _pngBlock()),
+        _completedAssistant('a'),
+        _completedAssistant('b'),
+        _completedAssistant('c'),
+        _completedAssistant('d'),
+      ];
+      final result = pruneHistoryWithDurableMedia(history, sessionId: sessionId, mediaStore: mediaStore);
+      expect(result.changed, isTrue);
+      final refs = PersistedToolImageMedia.readFromMetadata(result.messages[1].metadata);
+      expect(refs.single.mediaId, liveId);
+      expect(mediaStore.readVerifiedSync(sessionId: sessionId, media: refs.single), _pngBytes);
+      final projected = ViewImageMediaProjection.project(
+        sessionId: sessionId,
+        toolName: 'show_image',
+        toolCallId: callId,
+        result: result.messages[1].toolResult,
+        persisted: refs,
+      );
+      expect(projected?.mediaId, liveId);
+      expect(projected?.availability, CanonicalMediaAvailability.available);
+      expect(
+        mediaStore.copyForForkSync(
+          sourceSessionId: sessionId,
+          targetSessionId: 'session-show-fork',
+          media: refs.single,
+        ),
+        isTrue,
+      );
+      expect(
+        mediaStore.readVerifiedSync(sessionId: 'session-show-fork', media: refs.single),
+        _pngBytes,
+      );
+    });
+  });
+
   group('durable media store', () {
     test('stores verified bytes idempotently and rejects deceptive input', () {
       final mediaId = _liveMediaId('session-store', 'call-1');
