@@ -1,12 +1,12 @@
-/// The cloud read-aloud engine behind `tts_engine.dart`: one POST per sentence
-/// on the binding's pinned origin, decoded by the binding into 24 kHz mono
+/// The cloud read-aloud engine behind `tts_engine.dart`: ordered POSTs on
+/// the binding's pinned origin, decoded by the binding into 24 kHz mono
 /// 16-bit little-endian PCM.
 ///
 /// The engine is the single owner of POST, cancel, redirect, answer size and
 /// answer time limits. The key is read from the provider runtime at speak
 /// time and travels only in the request headers, never in a URL, log or
 /// error. An answer succeeds only with valid sound and the provider's own
-/// end; anything else is `failed` and never a second POST. Cancel closes the
+/// end; a failure prevents any further POST for the sentence. Cancel closes the
 /// request and the output stream at once, and late sound is dropped.
 library;
 
@@ -167,19 +167,11 @@ class CloudTtsEngine implements TtsEngine {
       if (!controller.isClosed) unawaited(controller.close());
     }
 
-    bool aborted() =>
-        controller.isClosed || _cancelledStarting.contains(id);
+    bool aborted() => controller.isClosed || _cancelledStarting.contains(id);
 
-    final CloudTtsStream stream;
-    final CloudTtsDecoder decoder;
+    final Iterator<CloudTtsCall> calls;
     try {
-      if (text.length > binding.maxCharacters) {
-        throw TtsException(
-          'failed',
-          'sentence longer than the voice limit of '
-          '${binding.maxCharacters} characters',
-        );
-      }
+      final parts = cloudTtsRequestParts(binding, text);
       final provider = _providers.find(providerId);
       final key = _providers.apiKey(providerId);
       if (provider == null ||
@@ -189,12 +181,23 @@ class CloudTtsEngine implements TtsEngine {
       }
       // The binding validates the voice id and builds the headers before any
       // provider request, so a malformed id sends nothing at all.
-      final spec = binding.request(
-        apiKey: key,
-        model: model,
-        voice: voiceId,
-        text: text,
-      );
+      calls = parts
+          .map((part) {
+            final spec = binding.request(
+              apiKey: key,
+              model: model,
+              voice: voiceId,
+              text: part,
+            );
+            return CloudTtsCall(
+              uri: pinnedCloudTtsUri(binding.origin, spec.path, spec.query),
+              headers: spec.headers,
+              body: utf8.encode(jsonEncode(spec.body)),
+              requiresCompleteHttpFrame: binding.requiresCompleteHttpFrame,
+            );
+          })
+          .toList()
+          .iterator;
       if (aborted()) {
         closeSilently();
         return;
@@ -228,15 +231,6 @@ class CloudTtsEngine implements TtsEngine {
           );
         }
       }
-      stream = _transport.open(
-        CloudTtsCall(
-          uri: pinnedCloudTtsUri(binding.origin, spec.path, spec.query),
-          headers: spec.headers,
-          body: utf8.encode(jsonEncode(spec.body)),
-          requiresCompleteHttpFrame: binding.requiresCompleteHttpFrame,
-        ),
-      );
-      decoder = binding.decoder();
     } on TtsException catch (error) {
       failNow(error);
       return;
@@ -248,70 +242,92 @@ class CloudTtsEngine implements TtsEngine {
       _cancelledStarting.remove(id);
     }
 
-    final active = _ActiveTts(stream, controller);
+    final active = _ActiveTts(controller);
     _active[id] = active;
     var answerBytes = 0;
-    var soundBytes = 0;
 
     void stopActive(TtsException error) {
       if (identical(_active[id], active)) _active.remove(id);
       active.stop(error: error);
     }
 
+    void listenNext() {
+      if (active.stopped) return;
+      if (!calls.moveNext()) {
+        if (identical(_active[id], active)) _active.remove(id);
+        active.finish();
+        return;
+      }
+      final CloudTtsStream stream;
+      final CloudTtsDecoder decoder;
+      try {
+        decoder = binding.decoder();
+        stream = _transport.open(calls.current);
+        active.stream = stream;
+      } on Object {
+        stopActive(const TtsException('failed', 'voice request failed'));
+        return;
+      }
+      var soundBytes = 0;
+      active.subscription = stream.bytes.listen(
+        (chunk) {
+          if (active.stopped) return;
+          answerBytes += chunk.length;
+          if (answerBytes > maxAnswerBytes) {
+            stopActive(const TtsException('failed', 'voice answer too large'));
+            return;
+          }
+          final List<Uint8List> pieces;
+          try {
+            pieces = decoder.add(chunk);
+          } on TtsException catch (error) {
+            stopActive(error);
+            return;
+          } on Object {
+            stopActive(const TtsException('failed', 'unreadable voice answer'));
+            return;
+          }
+          for (final pcm in pieces) {
+            if (active.stopped || pcm.isEmpty) continue;
+            soundBytes += pcm.length;
+            controller.add(pcm);
+          }
+        },
+        onError: (Object error) {
+          stopActive(
+            error is TtsException
+                ? error
+                : const TtsException('failed', 'voice answer failed'),
+          );
+        },
+        onDone: () {
+          if (active.stopped) return;
+          try {
+            decoder.close();
+          } on TtsException catch (error) {
+            stopActive(error);
+            return;
+          }
+          if (soundBytes == 0 || soundBytes.isOdd) {
+            stopActive(
+              const TtsException(
+                'failed',
+                'voice answer has no complete sound',
+              ),
+            );
+            return;
+          }
+          listenNext();
+        },
+        cancelOnError: true,
+      );
+    }
+
     active.deadline = Timer(
       answerDeadline,
       () => stopActive(const TtsException('failed', 'voice answer timed out')),
     );
-    active.subscription = stream.bytes.listen(
-      (chunk) {
-        if (active.stopped) return;
-        answerBytes += chunk.length;
-        if (answerBytes > maxAnswerBytes) {
-          stopActive(const TtsException('failed', 'voice answer too large'));
-          return;
-        }
-        final List<Uint8List> pieces;
-        try {
-          pieces = decoder.add(chunk);
-        } on TtsException catch (error) {
-          stopActive(error);
-          return;
-        } on Object {
-          stopActive(const TtsException('failed', 'unreadable voice answer'));
-          return;
-        }
-        for (final pcm in pieces) {
-          if (active.stopped || pcm.isEmpty) continue;
-          soundBytes += pcm.length;
-          controller.add(pcm);
-        }
-      },
-      onError: (Object error) {
-        stopActive(
-          error is TtsException
-              ? error
-              : const TtsException('failed', 'voice answer failed'),
-        );
-      },
-      onDone: () {
-        if (active.stopped) return;
-        try {
-          decoder.close();
-        } on TtsException catch (error) {
-          stopActive(error);
-          return;
-        }
-        if (soundBytes == 0 || soundBytes.isOdd) {
-          stopActive(
-            const TtsException('failed', 'voice answer has no complete sound'),
-          );
-          return;
-        }
-        if (identical(_active[id], active)) _active.remove(id);
-        active.finish();
-      },
-      cancelOnError: true,
-    );
+    listenNext();
   }
 
   void _cancel(String id) {
@@ -336,9 +352,9 @@ class CloudTtsEngine implements TtsEngine {
 }
 
 class _ActiveTts {
-  _ActiveTts(this.stream, this.controller);
+  _ActiveTts(this.controller);
 
-  final CloudTtsStream stream;
+  CloudTtsStream? stream;
   final StreamController<Uint8List> controller;
   StreamSubscription<List<int>>? subscription;
   Timer? deadline;
@@ -352,7 +368,7 @@ class _ActiveTts {
     deadline?.cancel();
     deadline = null;
     unawaited(subscription?.cancel());
-    stream.abort();
+    stream?.abort();
     if (controller.isClosed) return;
     if (error != null) controller.addError(error);
     unawaited(controller.close());

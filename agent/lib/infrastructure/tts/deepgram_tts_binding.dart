@@ -147,12 +147,6 @@ _deepgramVoices = [
   (id: 'aura-zeus-en', name: 'zeus', language: 'en-us', gender: 'masculine'),
 ];
 
-/// Arabic script letters anywhere in the sentence: an Aura voice never lists
-/// Arabic, so such a sentence is refused before a paid request.
-final RegExp _arabicScript = RegExp(
-  r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]',
-);
-
 List<String> _deepgramLanguageTokens(String locale) {
   final separator = locale.indexOf('-');
   if (separator <= 0) return [locale];
@@ -227,14 +221,8 @@ class _DeepgramTtsBinding implements CloudTtsBinding {
   }) async => _voices;
 
   @override
-  bool acceptsLanguage({required String voice, required String text}) {
-    if (!_arabicScript.hasMatch(text)) return true;
-    final offered = _voices.where((candidate) => candidate.id == voice);
-    if (offered.isEmpty) return true;
-    return offered.first.languages.any(
-      (language) => language.toLowerCase().startsWith('ar'),
-    );
-  }
+  bool acceptsLanguage({required String voice, required String text}) =>
+      _acceptsVoiceScript(voice.split('-').last, text);
 
   @override
   CloudTtsGetSpec keyCheckRequest({required String apiKey}) => CloudTtsGetSpec(

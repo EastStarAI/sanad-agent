@@ -409,7 +409,7 @@ each provider wire lives in its own part file (`gemini_tts_binding.dart`,
 `groq_tts_binding.dart`, `deepgram_tts_binding.dart`), so adding a
 provider does not reopen the others. A binding describes one provider only:
 its pinned HTTPS origin,
-one POST request for one sentence (relative path, query, every header with the
+one POST request per sentence or part (relative path, query, every header with the
 credential included, JSON body) and a decoder that turns the answer bytes into
 24 kHz mono 16-bit little-endian PCM, plus a default model and voice, the
 models it offers, its voices (id, name, provider-stated language/accent tokens
@@ -450,15 +450,15 @@ URL, log or error), and refuses redirects through the shared
 `denyCloudRedirects` helper of `cloud_batch_transport.dart`. An answer is
 successful only with valid non-empty even-length sound **and** the provider's
 own end: an empty answer, metadata only, a cut stream, an unreadable event or a
-refused format is `failed`, and no sentence is ever posted twice. The answer
-has a size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
+refused format is `failed`, with no retry. All parts of a sentence share a
+size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
 (`kCloudTtsAnswerDeadline`, 60 s); past either the request is aborted and the
 sentence fails without a retry. A 429, or a 403 whose body mentions quota, is
 the typed `limit`; a missing connection or key is `missing_key`. A text longer
-than the binding's `maxCharacters` is `failed` before any request (for Groq's
-200-character limit, a client sentence of 201–250 characters is refused
-clearly), and a text the binding's `acceptsLanguage` refuses is
-`unsupported_language` before any request (Deepgram's Arabic refusal).
+than the binding's `maxCharacters` is `failed` before any request unless Groq
+can split it as described below. The Agent refuses an incompatible script
+before any paid call (`unsupported_language`); it does not identify languages
+that share a script.
 `cancel(id)` closes the HTTP request and the output stream at once, and late
 sound is dropped; the session owner still speaks one sentence at a time, so no
 batching is added. Dart's opt-in non-product HTTP profiler captures request
@@ -573,14 +573,14 @@ binding's key check. No live or paid request was made; fixtures only.
   — any other container, channel count, bit depth or sample rate is a clear
   `failed` before any sound — then the `data` chunk is streamed without a
   resampler, unknown chunks are skipped with their pad byte, and an unfinished
-  header or data chunk fails. The offline fixture is
-  `agent/test/tts/fixtures/groq_orpheus.wav`. **Long sentences:** the Client's
-  sentence cut is about 250 characters (`client/lib/features/read_aloud/domain/sentence_cutter.dart`),
-  so a normal long sentence of 201–250 characters is refused by the Groq voice
-  with a clear `failed` before any request. Making that cut honour the
-  binding's 200-character limit needs a Client change (the binding limit
-  reaching the cut); that is not part of task 1394 and is reported for a later
-  card.
+  RIFF container (including any trailing chunks) or a chunk outside its
+  declared boundary fails. The offline fixture is
+  `agent/test/tts/fixtures/groq_orpheus.wav`. **Long sentences:** the Agent
+  splits a 201–250 character Client sentence at whitespace into two parts of
+  at most 200 characters. It starts the second POST only after a complete
+  first WAV and HTTP frame. Stop aborts the current POST and prevents any
+  unsent part; an error in either part fails the whole sentence without retry.
+  A sentence without a valid split is refused before the first POST.
 - **Deepgram binding** (`agent/lib/infrastructure/tts/deepgram_tts_binding.dart`):
   `POST https://api.deepgram.com/v1/speak` with `Authorization: Token`, query
   `model` (the Aura voice id), `encoding=linear16`, `sample_rate=24000`,
@@ -594,3 +594,9 @@ binding's key check. No live or paid request was made; fixtures only.
   answered `unsupported_language` by the engine before any request (never a
   paid call). The answer is raw linear16 24 kHz and requires a complete HTTP
   frame.
+
+Published USD per 1,000 characters (pay as you go, checked 2027-01-01):
+[Groq Orpheus](https://console.groq.com/docs/text-to-speech/orpheus#pricing)
+English **$0.022**, Arabic Saudi **$0.040**;
+[Deepgram Aura](https://deepgram.com/product/text-to-speech) Aura-1 **$0.015**,
+Aura-2 **$0.030**. Volume or contract rates may differ.

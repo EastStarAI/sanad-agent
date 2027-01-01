@@ -162,6 +162,7 @@ List<int> _wav({
     ..._ascii('data'),
     ..._le32(dataSize ?? pcm.length),
     ...pcm,
+    if (pcm.length.isOdd) 0,
   ];
   final extra = unknownChunkBytes > 0
       ? <int>[
@@ -461,6 +462,10 @@ void main() {
         'before data': valid.sublist(0, 40),
         'inside data': valid.sublist(0, valid.length - 4),
         'fmt only, no data': valid.sublist(0, 36),
+        'RIFF declares missing bytes': [...valid]
+          ..setRange(4, 8, _le32(valid.length)),
+        'data shorter than its RIFF ownership': _wav(dataSize: 2),
+        'data exceeds its RIFF ownership': _wav(dataSize: 6),
       };
       for (final entry in cases.entries) {
         final transport = _FakeTransport();
@@ -477,7 +482,75 @@ void main() {
       }
     });
 
-    test('over 200 characters is refused before any request', () async {
+    for (final outcome in ['complete', 'cut first', 'cut second', 'cancel']) {
+      test('a 250-character sentence: $outcome', () async {
+        final transport = _FakeTransport();
+        final engine = _engine(
+          boundCloudTtsBinding(kGroqTemplateId)!,
+          transport,
+        );
+        final first = 'Read this sentence word by word. ' * 6;
+        final left = first.trimRight();
+        final right = ('Finish the sentence with the rest of the words now.')
+            .padRight(250 - first.length, '.');
+        final text = '$first$right';
+        expect(text.length, 250);
+        final sound = <int>[];
+        final errors = <Object>[];
+        final end = Completer<void>();
+        engine
+            .speak(text, id: 'long')
+            .listen(sound.addAll, onError: errors.add, onDone: end.complete);
+        expect(transport.calls, hasLength(1));
+        String input(CloudTtsCall call) =>
+            (jsonDecode(utf8.decode(call.body)) as Map)['input'] as String;
+        for (final call in transport.calls) {
+          expect(
+            call.uri.toString(),
+            'https://api.groq.com/openai/v1/audio/speech',
+          );
+          expect(call.headers['Authorization'], 'Bearer $_key');
+        }
+        expect(input(transport.calls.single), left);
+        final firstAnswer = _wav(pcm: [1, 0]);
+        final stream = transport.streams.single;
+        stream.controller.add(
+          outcome == 'cut first'
+              ? firstAnswer.sublist(0, firstAnswer.length - 1)
+              : firstAnswer,
+        );
+        await _settle();
+        expect(transport.calls, hasLength(1));
+        expect(end.isCompleted, isFalse);
+        if (outcome == 'cancel') await engine.cancel('long');
+        await stream.controller.close();
+        if (outcome == 'complete' || outcome == 'cut second') {
+          expect(transport.calls, hasLength(2));
+          expect(end.isCompleted, isFalse);
+          expect(input(transport.calls.last), right);
+          final secondAnswer = _wav(pcm: [2, 0]);
+          final second = transport.streams.last.controller;
+          second.add(
+            outcome == 'cut second'
+                ? secondAnswer.sublist(0, secondAnswer.length - 1)
+                : secondAnswer,
+          );
+          await second.close();
+        } else {
+          expect(transport.calls, hasLength(1));
+          expect(stream.aborted, isTrue);
+        }
+        await end.future;
+        if (outcome.startsWith('cut')) {
+          expect(errors.single, isA<TtsException>());
+        } else {
+          expect(errors, isEmpty);
+          expect(sound, outcome == 'complete' ? [1, 0, 2, 0] : [1, 0]);
+        }
+      });
+    }
+
+    test('an unsplittable word over 200 is refused before any request', () async {
       final binding = boundCloudTtsBinding(kGroqTemplateId)!;
       final wav = _fixtureWav();
 
@@ -509,6 +582,39 @@ void main() {
         expect(transport.calls, isEmpty, reason: '$length');
       }
     });
+  });
+
+  test('a script the selected voice cannot read spends no request', () async {
+    for (final (template, model, voice, text) in [
+      (kGroqTemplateId, kGroqEnglishTtsModel, 'autumn', 'مرحبا بكم'),
+      (kGroqTemplateId, kGroqArabicSaudiTtsModel, 'noura', 'Good morning'),
+      (kDeepgramTemplateId, kDeepgramAura2Model, 'aura-2-thalia-en', 'こんにちは'),
+      (
+        kDeepgramTemplateId,
+        kDeepgramAura2Model,
+        'aura-2-thalia-en',
+        'Доброе утро',
+      ),
+    ]) {
+      final transport = _FakeTransport();
+      final engine = _engine(
+        boundCloudTtsBinding(template)!,
+        transport,
+        model: model,
+        voice: voice,
+      );
+      final result = await _speak(engine, transport, const [], text: text);
+      expect(
+        result.error,
+        isA<TtsException>().having(
+          (e) => e.code,
+          'code',
+          'unsupported_language',
+        ),
+        reason: '$voice: $text',
+      );
+      expect(transport.calls, isEmpty);
+    }
   });
 
   group('Deepgram binding', () {

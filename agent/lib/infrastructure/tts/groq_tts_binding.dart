@@ -29,6 +29,29 @@ const String kGroqDefaultVoice = 'autumn';
 /// Largest input one request may carry, from the official page.
 const int kGroqTtsMaxCharacters = 200;
 
+/// Fit a normal Client sentence in at most two Groq requests without cutting
+/// a word. Other bindings still get one request per sentence.
+List<String> cloudTtsRequestParts(CloudTtsBinding binding, String text) {
+  final limit = binding.maxCharacters;
+  if (text.length <= limit) return [text];
+  if (binding is _GroqTtsBinding && text.length <= 250) {
+    final space = text.lastIndexOf(_groqWordSpace, limit);
+    if (space > 0) {
+      final left = text.substring(0, space).trimRight();
+      final right = text.substring(space + 1).trimLeft();
+      if (left.isNotEmpty && right.isNotEmpty && right.length <= limit) {
+        return [left, right];
+      }
+    }
+  }
+  throw TtsException(
+    'failed',
+    'sentence longer than the voice limit of $limit characters',
+  );
+}
+
+final _groqWordSpace = RegExp(r'[ \t\n\r\u00A0]');
+
 class _GroqTtsBinding implements CloudTtsBinding {
   static const List<CloudTtsModel> _models = [
     (id: kGroqEnglishTtsModel, name: 'Orpheus V1 English'),
@@ -95,7 +118,11 @@ class _GroqTtsBinding implements CloudTtsBinding {
   bool get requiresCompleteHttpFrame => true;
 
   @override
-  bool acceptsLanguage({required String voice, required String text}) => true;
+  bool acceptsLanguage({required String voice, required String text}) =>
+      _acceptsVoiceScript(
+        _arabic.any((row) => row.id == voice) ? 'ar' : 'en',
+        text,
+      );
 
   @override
   bool offers({required String model, String? voice}) {
@@ -171,7 +198,9 @@ class _GroqWavDecoder implements CloudTtsDecoder {
   int _fmtBytes = 0;
   int _skipBytes = 0;
   int _dataRemaining = 0;
+  int _riffRemaining = 0;
   bool _fmtSeen = false;
+  bool _dataSeen = false;
 
   @override
   List<Uint8List> add(List<int> bytes) {
@@ -206,7 +235,7 @@ class _GroqWavDecoder implements CloudTtsDecoder {
           final take = min(_skipBytes, bytes.length - index);
           index += take;
           _skipBytes -= take;
-          if (_skipBytes == 0) _phase = _WavPhase.chunkHeader;
+          if (_skipBytes == 0) _nextChunk();
           break;
         case _WavPhase.data:
           final take = min(_dataRemaining, bytes.length - index);
@@ -215,10 +244,10 @@ class _GroqWavDecoder implements CloudTtsDecoder {
             index += take;
             _dataRemaining -= take;
           }
-          if (_dataRemaining == 0) _phase = _WavPhase.done;
+          if (_dataRemaining == 0) _nextChunk();
           break;
         case _WavPhase.done:
-          return sound;
+          throw const TtsException('failed', 'bytes after RIFF WAVE end');
       }
     }
     return sound;
@@ -227,14 +256,33 @@ class _GroqWavDecoder implements CloudTtsDecoder {
   void _parseRiff() {
     if (String.fromCharCodes(_pending.sublist(0, 4)) != 'RIFF' ||
         String.fromCharCodes(_pending.sublist(8, 12)) != 'WAVE') {
-      throw const TtsException('failed', 'voice answer is not a RIFF WAVE file');
+      throw const TtsException(
+        'failed',
+        'voice answer is not a RIFF WAVE file',
+      );
     }
-    _phase = _WavPhase.chunkHeader;
+    _riffRemaining = _uint32(_pending, 4) - 4; // WAVE tag already read.
+    _nextChunk();
+  }
+
+  void _nextChunk() {
+    if (_riffRemaining == 0) {
+      _phase = _WavPhase.done;
+    } else if (_riffRemaining < _chunkHeaderBytes) {
+      throw const TtsException('failed', 'invalid RIFF WAVE size');
+    } else {
+      _phase = _WavPhase.chunkHeader;
+    }
   }
 
   void _parseChunkHeader() {
     final id = String.fromCharCodes(_pending.sublist(0, 4));
     final size = _uint32(_pending, 4);
+    final paddedSize = size + (size & 1);
+    _riffRemaining -= _chunkHeaderBytes + paddedSize;
+    if (_riffRemaining < 0) {
+      throw const TtsException('failed', 'WAV chunk extends past RIFF end');
+    }
     if (id == 'fmt ') {
       if (_fmtSeen || size < 16 || size > _maxFmtBytes) {
         throw const TtsException('failed', 'unsupported voice answer format');
@@ -246,20 +294,20 @@ class _GroqWavDecoder implements CloudTtsDecoder {
     if (id == 'data') {
       // 16-bit mono PCM needs whole samples, and a data chunk before the fmt
       // cannot be decoded.
-      if (!_fmtSeen || size <= 0 || size.isOdd) {
+      if (!_fmtSeen || _dataSeen || size <= 0 || size.isOdd) {
         throw const TtsException('failed', 'unsupported voice answer format');
       }
+      _dataSeen = true;
       _dataRemaining = size;
       _phase = _WavPhase.data;
       return;
     }
-    final skip = size + (size & 1);
-    if (skip == 0) {
-      _phase = _WavPhase.chunkHeader;
-      return;
+    if (paddedSize == 0) {
+      _nextChunk();
+    } else {
+      _skipBytes = paddedSize;
+      _phase = _WavPhase.skip;
     }
-    _skipBytes = skip;
-    _phase = _WavPhase.skip;
   }
 
   void _parseFmt() {
@@ -282,18 +330,21 @@ class _GroqWavDecoder implements CloudTtsDecoder {
         'voice answer sample rate is not $kTtsSampleRate Hz',
       );
     }
+    if (_uint32(_pending, 8) != sampleRate * 2 || _uint16(_pending, 12) != 2) {
+      throw const TtsException('failed', 'invalid WAV PCM sample layout');
+    }
     _fmtSeen = true;
     if (_fmtBytes.isOdd) {
       _skipBytes = 1;
       _phase = _WavPhase.skip;
     } else {
-      _phase = _WavPhase.chunkHeader;
+      _nextChunk();
     }
   }
 
   @override
   void close() {
-    if (_phase != _WavPhase.done) {
+    if (_phase != _WavPhase.done || !_dataSeen) {
       throw const TtsException(
         'failed',
         'voice answer ended before the WAV data completed',

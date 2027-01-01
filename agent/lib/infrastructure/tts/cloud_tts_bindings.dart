@@ -219,15 +219,13 @@ abstract class CloudTtsBinding {
     DateTime Function()? now,
   });
 
-  /// Whether [voice] can read [text] before any request is sent. A binding
-  /// whose voices carry one language (Deepgram Aura) refuses a text none of
-  /// its voices lists; every other binding answers true.
+  /// Whether the binding can admit [text] for [voice] before dispatch.
   bool acceptsLanguage({required String voice, required String text});
 
   /// One cheap authenticated GET that proves [apiKey] without a paid request.
   CloudTtsGetSpec keyCheckRequest({required String apiKey});
 
-  /// The one request for one sentence; [apiKey] goes only in a header.
+  /// One request for a sentence or part; [apiKey] goes only in a header.
   CloudTtsRequestSpec request({
     required String apiKey,
     required String model,
@@ -238,6 +236,34 @@ abstract class CloudTtsBinding {
   /// A fresh decoder for one answer.
   CloudTtsDecoder decoder();
 }
+
+// Script checks can rule out incompatible text without guessing among
+// languages that share a script. Mixed Arabic/Japanese may contain Latin names.
+final _letter = RegExp(r'\p{L}', unicode: true);
+final _nonLatinLetter = RegExp(
+  r'(?!\p{Script_Extensions=Latin})\p{L}',
+  unicode: true,
+);
+final _nonArabicOrLatinLetter = RegExp(
+  r'(?![\p{Script_Extensions=Arabic}\p{Script_Extensions=Latin}])\p{L}',
+  unicode: true,
+);
+final _nonJapaneseOrLatinLetter = RegExp(
+  r'(?![\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Script_Extensions=Katakana}\p{Script_Extensions=Latin}])\p{L}',
+  unicode: true,
+);
+
+bool _acceptsVoiceScript(String language, String text) => switch (language) {
+  'ar' =>
+    !_letter.hasMatch(text) ||
+        (_nonLatinLetter.hasMatch(text) &&
+            !_nonArabicOrLatinLetter.hasMatch(text)),
+  'ja' =>
+    !_letter.hasMatch(text) ||
+        (_nonLatinLetter.hasMatch(text) &&
+            !_nonJapaneseOrLatinLetter.hasMatch(text)),
+  _ => !_nonLatinLetter.hasMatch(text),
+};
 
 /// One voice id is a short safe token: never a path or query escape.
 final RegExp _cloudVoiceIdPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
@@ -317,12 +343,7 @@ class _AccountVoiceCache {
     if (cached != null) return cached.voices;
     final pending = _pending[key];
     if (pending != null) return pending;
-    final future = _fetch(
-      origin: origin,
-      spec: spec,
-      parse: parse,
-      get: get,
-    );
+    final future = _fetch(origin: origin, spec: spec, parse: parse, get: get);
     _pending[key] = future;
     try {
       final voices = await future;
