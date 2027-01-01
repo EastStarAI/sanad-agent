@@ -44,12 +44,18 @@ class _FakeProviderSetupClient extends ProviderSetupClient {
   Completer<void>? refreshGate;
   Object? snapshotError;
   int snapshotCalls = 0;
+  String? bindingKey;
+  final List<Future<ModelCacheSnapshotDto> Function()> snapshotPlan = [];
   final List<({String providerInstanceId, bool manual, DeviceConfig? agent})> refreshCalls = [];
   final List<({String providerInstanceId, String modelId, DeviceConfig? agent})> recentRecords = [];
 
   @override
+  String? modelSnapshotCurrentBindingKey({DeviceConfig? agent}) => bindingKey;
+
+  @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     snapshotCalls++;
+    if (snapshotPlan.isNotEmpty) return snapshotPlan.removeAt(0)();
     final gate = snapshotGate;
     if (gate != null) return gate.future;
     if (snapshotError != null) throw snapshotError!;
@@ -1116,6 +1122,82 @@ void main() {
     expect(fakeClient.refreshCalls.length, refreshesBefore + 1);
     expect(fakeClient.snapshotCalls, snapshotsBefore + 1, reason: 'one fresh snapshot for the joined read');
     expect(find.text('start-model'), findsOneWidget);
+  });
+
+  test('a slow read on the same binding is joined, not restarted', () async {
+    ModelCacheSnapshotDto snapshotOf(String model) => ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: model)],
+        ),
+      ],
+      recent: const [],
+    );
+    fakeClient.bindingKey = 'binding-1';
+    fakeClient.snapshotResult = snapshotOf('fresh-model');
+    final gate = Completer<ModelCacheSnapshotDto>();
+    fakeClient.snapshotPlan.add(() => gate.future);
+    final agent = DeviceConfig(id: 'dev-a', name: 'Device A');
+
+    final first = fakeClient.readPickerCatalog(agent: agent);
+    final second = fakeClient.readPickerCatalog(agent: agent);
+    expect(identical(first, second), isTrue);
+    expect(fakeClient.snapshotCalls, 1);
+
+    gate.complete(snapshotOf('base-model'));
+    final answers = await Future.wait([first, second]);
+    expect(identical(answers[0], answers[1]), isTrue);
+    expect(answers[0].snapshot.instances.single.models.single.id, 'fresh-model');
+    expect(fakeClient.snapshotCalls, 2, reason: 'one base read plus its one fresh snapshot');
+  });
+
+  test('a reconnect during a slow read starts a new read and the late old answer changes nothing', () async {
+    ModelCacheSnapshotDto snapshotOf(String model) => ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: model)],
+        ),
+      ],
+      recent: const [],
+    );
+    fakeClient.bindingKey = 'binding-1';
+    final oldGate = Completer<ModelCacheSnapshotDto>();
+    fakeClient.snapshotPlan.add(() => oldGate.future);
+    fakeClient.snapshotPlan.add(() async => snapshotOf('new-base'));
+    fakeClient.snapshotResult = snapshotOf('new-model');
+    final agent = DeviceConfig(id: 'dev-a', name: 'Device A');
+    final baseAnswers = <String>[];
+
+    final oldRead = fakeClient.readPickerCatalog(
+      agent: agent,
+      onBaseAnswer: (answer) => baseAnswers.add(answer.snapshot.instances.single.models.single.id),
+    );
+    expect(fakeClient.snapshotCalls, 1);
+
+    fakeClient.bindingKey = 'binding-2';
+    final newRead = fakeClient.readPickerCatalog(
+      agent: agent,
+      onBaseAnswer: (answer) => baseAnswers.add(answer.snapshot.instances.single.models.single.id),
+    );
+    expect(identical(oldRead, newRead), isFalse);
+    final newAnswer = await newRead;
+    expect(newAnswer.snapshot.instances.single.models.single.id, 'new-model');
+    expect(fakeClient.cachedPickerCatalog(agent: agent)?.snapshot.instances.single.models.single.id, 'new-model');
+
+    oldGate.complete(snapshotOf('old-model'));
+    await expectLater(oldRead, throwsA(isA<ModelPickerCatalogRetired>()));
+    expect(baseAnswers, ['new-base'], reason: 'the overtaken read never publishes');
+    expect(fakeClient.cachedPickerCatalog(agent: agent)?.snapshot.instances.single.models.single.id, 'new-model');
   });
 
   testWidgets('a known empty list stays empty when the quiet read fails offline', (tester) async {

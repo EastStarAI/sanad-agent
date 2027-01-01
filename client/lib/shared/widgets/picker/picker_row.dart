@@ -82,6 +82,9 @@ class PickerRow extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 44),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          // A single-line row centres its content in the 44 pt minimum
+          // height; a second line (or the progress bar) keeps top alignment.
+          mainAxisAlignment: subtitle == null && progress == null ? MainAxisAlignment.center : MainAxisAlignment.start,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(

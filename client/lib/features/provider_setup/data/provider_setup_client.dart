@@ -26,6 +26,17 @@ class ModelPickerCatalogRetired implements Exception {
   const ModelPickerCatalogRetired();
 }
 
+/// One in-flight picker catalog read and the transport binding it started
+/// on. The map slot doubles as the read's publish token: a read that a
+/// newer-binding successor replaced is no longer the slot holder and must
+/// never publish its answer over the successor's.
+class _PickerCatalogFlight {
+  _PickerCatalogFlight(this.binding);
+
+  final String? binding;
+  Future<ModelPickerCatalogAnswer>? future;
+}
+
 /// Abstract data-layer contract for the provider/model socket commands.
 /// Extended in Plan 29 for multi-instance support and persistent model caching.
 abstract class ProviderSetupClient {
@@ -34,7 +45,7 @@ abstract class ProviderSetupClient {
   /// the updating line; [DeviceCubit] drops answers of devices that leave the
   /// inventory or on sign-out, and retires late reads.
   final Map<String, ModelPickerCatalogAnswer> _pickerAnswers = {};
-  final Map<String, Future<ModelPickerCatalogAnswer>> _pickerReads = {};
+  final Map<String, _PickerCatalogFlight> _pickerReads = {};
   final Map<String, int> _pickerGenerations = {};
   Set<String>? _livePickerDevices;
   int _pickerSession = 0;
@@ -45,6 +56,18 @@ abstract class ProviderSetupClient {
       session == _pickerSession &&
       (_livePickerDevices?.contains(key) ?? true) &&
       generation == (_pickerGenerations[key] ?? 0);
+
+  /// The device's present transport binding, as the snapshot client already
+  /// tells its generations apart; null when this client does not model
+  /// binding provenance (legacy fakes). Never throws: a client that cannot
+  /// answer simply qualifies no read by binding.
+  String? _presentPickerBinding(DeviceConfig? agent) {
+    try {
+      return modelSnapshotCurrentBindingKey(agent: agent);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// The last catalog answer read for [agent]'s device, null until read.
   ModelPickerCatalogAnswer? cachedPickerCatalog({DeviceConfig? agent}) {
@@ -69,13 +92,17 @@ abstract class ProviderSetupClient {
       if (reset || !liveDeviceIds.contains(key)) {
         _pickerGenerations[key] = (_pickerGenerations[key] ?? 0) + 1;
         _pickerAnswers.remove(key);
-        _pickerReads.remove(key)?.ignore();
+        _pickerReads.remove(key)?.future?.ignore();
       }
     }
   }
 
   /// Reads the picker catalog for [agent]'s device once: a request already
-  /// running for the same device is joined instead of starting another.
+  /// running for the same device on the same transport binding is joined
+  /// instead of starting another; on a newer binding (a reconnect or an
+  /// endpoint change) a new read starts and the overtaken read never
+  /// publishes over its successor nor delivers its failure to it. The saved
+  /// answer stays keyed by device alone.
   ///
   /// A device with a remembered answer refreshes its known providers and then
   /// reads one fresh snapshot and recent list; a first read takes the snapshot
@@ -88,26 +115,30 @@ abstract class ProviderSetupClient {
     void Function(ModelPickerCatalogAnswer answer)? onBaseAnswer,
   }) {
     final key = _pickerDeviceKey(agent);
+    final binding = _presentPickerBinding(agent);
     final running = _pickerReads[key];
-    if (running != null) return running;
+    final runningFuture = running?.future;
+    if (running != null && runningFuture != null && running.binding == binding) {
+      return runningFuture;
+    }
     final session = _pickerSession;
     final generation = _pickerGenerations[key] ?? 0;
-    late final Future<ModelPickerCatalogAnswer> future;
-    future = _runPickerCatalogRead(
+    final flight = _PickerCatalogFlight(binding);
+    _pickerReads[key] = flight;
+    final future = _runPickerCatalogRead(
       agent: agent,
       key: key,
+      flight: flight,
       manual: manual,
       session: session,
       generation: generation,
       onBaseAnswer: onBaseAnswer,
     );
-    _pickerReads[key] = future;
+    flight.future = future;
     unawaited(
-      future
-          .then<void>((_) {}, onError: (Object _) {})
-          .whenComplete(() {
-            if (identical(_pickerReads[key], future)) _pickerReads.remove(key)?.ignore();
-          }),
+      future.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+        if (identical(_pickerReads[key], flight)) _pickerReads.remove(key)?.future?.ignore();
+      }),
     );
     return future;
   }
@@ -115,13 +146,17 @@ abstract class ProviderSetupClient {
   Future<ModelPickerCatalogAnswer> _runPickerCatalogRead({
     required DeviceConfig? agent,
     required String key,
+    required _PickerCatalogFlight flight,
     required bool manual,
     required int session,
     required int generation,
     required void Function(ModelPickerCatalogAnswer answer)? onBaseAnswer,
   }) async {
     void ensureLive() {
-      if (!_pickerLive(key, session, generation)) {
+      // A read a newer-binding successor replaced in the slot is retired:
+      // it publishes nothing (no cache write, no base answer) and its
+      // failure reaches only its own caller.
+      if (!_pickerLive(key, session, generation) || !identical(_pickerReads[key], flight)) {
         throw const ModelPickerCatalogRetired();
       }
     }

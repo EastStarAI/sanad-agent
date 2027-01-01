@@ -108,6 +108,44 @@ void main() {
     );
   });
 
+  testWidgets('single-line row content is vertically centred; a second line stays top-aligned', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PickerRow(
+              key: Key('row-single'),
+              title: 'single-model',
+              leading: SizedBox(width: 24, height: 24),
+              selected: true,
+            ),
+            PickerRow(
+              key: Key('row-double'),
+              title: 'double-model',
+              subtitle: 'second line',
+              leading: SizedBox(width: 24, height: 24),
+              selected: true,
+            ),
+          ],
+        ),
+      ),
+    );
+    final singleRow = find.byKey(const Key('row-single'));
+    final singleOffset =
+        (tester.getCenter(find.descendant(of: singleRow, matching: find.text('single-model'))).dy -
+                tester.getCenter(singleRow).dy)
+            .abs();
+    expect(singleOffset, lessThan(2), reason: 'title, leading slot and check centre in the 58 pt row');
+    final doubleRow = find.byKey(const Key('row-double'));
+    final doubleOffset =
+        tester.getCenter(doubleRow).dy -
+        tester.getCenter(find.descendant(of: doubleRow, matching: find.text('double-model'))).dy;
+    expect(doubleOffset, greaterThan(4), reason: 'a row with a second line keeps its top alignment');
+  });
+
   testWidgets('long row title wraps instead of being cut', (tester) async {
     const longTitle =
         'a-very-long-model-name-with-many-segments-that-keeps-going-and-going '
