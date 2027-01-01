@@ -528,6 +528,38 @@ gets no answer (a brief disconnect after saving) never restarts the steps:
 the finished step stays and asks again after the reconnect or when its Done
 button is pressed.
 
+### Picker windows: the shared parts
+
+Every picker window (chat model, read-aloud voice, transcription, search,
+image generation) is built from one set of shared parts in
+`client/lib/shared/widgets/picker/`, so all windows share one glass surface,
+one sticky provider header, one group box and one row:
+
+- `showPickerWindow` / `PickerWindow` — the window frame: a grab-handle
+  bottom sheet on a phone, a centred dialog on a wide screen, on the same
+  blurred window glass as the conversation model picker (never a flat
+  solid colour). Title, optional refresh and gear buttons, close, an
+  optional search field with a text callback, and a body of slivers.
+- `PickerProviderHeader` (+ `PickerProviderHeaderDelegate` for the sticky
+  sliver form) — the coloured see-through provider tint: icon slot, name,
+  a check only when something in the group is chosen, an error-sign slot,
+  the usage slot, and the count at the far end. While stuck it turns opaque
+  so rows beneath stay unreadable.
+- `PickerGroup` — one rounded box holding a header and its rows with thin
+  dividers, plus the optional "show more / show less" row.
+- `PickerRow` — one choice row: leading and trailing sign slots, title,
+  optional second line, chosen tint and check, disabled/progress states,
+  optional inset for a row nested under its parent (a voice under its
+  model), expand arrow, keyboard highlight and semantics. Rows are at
+  least 44 high; long titles wrap rather than being cut, and Latin names
+  keep their order inside Arabic text.
+- `PickerUsageRing` — the usage ring, orange from 70% used and red from
+  90%, with tap-to-reveal details.
+
+Use these parts for any new picker window; do not build a private frame,
+header or row for one surface. The present windows keep their existing
+code paths until their own tasks switch them over.
+
 Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
 allowances and reset times through this interface.
