@@ -569,7 +569,7 @@ void main() {
       );
     });
 
-    testWidgets('the menu follows an anchor that grows and shrinks without a window resize', (tester) async {
+    testWidgets('the menu follows an anchor that grows and shrinks and updates the height cap without a window resize', (tester) async {
       final anchor = GlobalKey();
       final height = ValueNotifier(120.0);
       addTearDown(height.dispose);
@@ -586,9 +586,9 @@ void main() {
                   key: _buttonKey,
                   icon: const Icon(Icons.more_vert),
                   openAboveAnchorKey: anchor,
-                  menuBuilder: (_) => const AppMenu(
+                  menuBuilder: (_) => AppMenu<String>(
                     width: 210,
-                    entries: [AppMenuItem(value: 'a', label: 'A')],
+                    entries: [for (var i = 0; i < 30; i++) AppMenuItem(value: '$i', label: 'Row $i')],
                   ),
                 ),
               ),
@@ -600,7 +600,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getRect(_panel()).bottom, closeTo(tester.getRect(find.byKey(anchor)).top - 8, 0.01));
 
-      height.value = 180;
+      height.value = 400;
       await tester.pumpAndSettle();
       expect(
         tester.getRect(_panel()).bottom,

@@ -313,8 +313,8 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
     final generation = ++_openGeneration;
     _openOnSelected = widget.onSelected;
     _placedAnchorRect = null;
-    double? anchoredCap;
     final usesAnchor = widget.openAboveSelf || (widget.openAboveAnchorKey != null && menu.width != null);
+    final anchoredCap = ValueNotifier<double?>(usesAnchor ? _aboveAnchorPlacement(menu)?.maxHeight : null);
     unawaited(
       showMenu<T>(
         context: context,
@@ -327,7 +327,8 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
         items: <PopupMenuEntry<T>>[
           AppMenuPanelEntry<T>(
             menu: menu,
-            maxHeightBuilder: () => anchoredCap ?? (mounted ? _screenCap(context) : null),
+            heightChanges: anchoredCap,
+            maxHeightBuilder: () => mounted ? _screenCap(context) : null,
           ),
         ],
         positionBuilder: (routeContext, constraints) {
@@ -339,7 +340,14 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
           if (usesAnchor) {
             final placement = _aboveAnchorPlacement(menu);
             if (placement != null) {
-              anchoredCap = placement.maxHeight;
+              if (anchoredCap.value != placement.maxHeight) {
+                // positionBuilder runs during layout; notify the route entry after it.
+                SchedulerBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && generation == _openGeneration && _isMenuExpanded) {
+                    anchoredCap.value = placement.maxHeight;
+                  }
+                });
+              }
               return placement.position;
             }
           }

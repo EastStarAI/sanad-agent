@@ -651,7 +651,7 @@
   "workspacePermissionModeFullAccess": "وصول كامل",
   "workspacePermissionModeMenuTitle": "مستوى الإذن",
   "workspacePermissionModeDefaultHint": "يسأل قبل الأوامر الحساسة",
-  "workspacePermissionModeFullAccessHint": "ينفذ الأوامر دون أن يسأل",
+  "workspacePermissionModeFullAccessHint": "لا يطلب إذنًا للأوامر",
   "thinkingModeUnavailableLabel": "غير متاح",
   "thinkingModeUnavailableTooltip": "اختيار نمط التفكير غير متاح لهذا الجهاز.",
   "thinkingModeLoadingLabel": "جارٍ التحميل...",

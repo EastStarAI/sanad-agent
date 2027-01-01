@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:sanad_client/shared/widgets/app_menu_core.dart';
@@ -234,7 +235,9 @@ class AppMenuPanel<T> extends StatelessWidget {
 /// route semantics and closing outside; this entry only paints the shared
 /// glass panel inside it.
 class AppMenuPanelEntry<T> extends PopupMenuEntry<T> {
-  const AppMenuPanelEntry({required this.menu, this.maxHeight, this.maxHeightBuilder});
+  const AppMenuPanelEntry({required this.menu, this.maxHeight, this.maxHeightBuilder, this.heightChanges});
+
+  final ValueListenable<double?>? heightChanges;
 
   final AppMenu<T> menu;
 
@@ -270,7 +273,13 @@ class _AppMenuPanelEntryState<T> extends State<AppMenuPanelEntry<T>> {
           0.0,
           media.size.height - 2 * AppMenuMetrics.screenMargin - media.padding.top - media.padding.bottom,
         );
-    return AppMenuPanel<T>(menu: widget.menu, maxHeight: cap);
+    final changes = widget.heightChanges;
+    return changes == null
+        ? AppMenuPanel<T>(menu: widget.menu, maxHeight: cap)
+        : ValueListenableBuilder<double?>(
+            valueListenable: changes,
+            builder: (context, height, _) => AppMenuPanel<T>(menu: widget.menu, maxHeight: height ?? cap),
+          );
   }
 }
 

@@ -437,7 +437,7 @@ void main() {
     expect(find.byType(AppMenuRow<WorkspacePermissionMode>), findsNWidgets(2));
     expect(find.text('Asks before sensitive commands'), findsOneWidget);
     expect(
-      find.text('Runs commands without asking'),
+      find.text('No command approval prompts'),
       findsOneWidget,
     );
 
@@ -474,6 +474,22 @@ void main() {
           .openAboveAlign,
       AppMenuAlign.screenStart,
     );
+  });
+
+  testWidgets('a refresh of the same session leaves the permission menu open and actionable', (tester) async {
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+    final session = sessionCubit.state.selectedSession!;
+    sessionCubit.applyHistoryRevision(session.id, 42);
+    expect(sessionCubit.state.selectedSession?.historyRevision, 42);
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.pumpAndSettle();
+    final row = find.byKey(const Key('composer_permission_mode_full_access'));
+    expect(row, findsOneWidget);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(conversationRepository.setPermissionModeRequests.single['workspace_path'], '/work/root');
   });
 
   testWidgets('an open permission menu closes when its session, workspace or device target changes', (
@@ -544,14 +560,7 @@ void main() {
         metadata: const {'execution_root': '/work/replacement'},
       ),
     );
-    await pumpChip(
-      tester,
-      WorkspacePermissionMode.defaultMode,
-      workspacePath: '/work/replacement',
-      sessionId: 'replacement-session',
-      workspaceId: 'exec_root:/work/replacement',
-      onConfirmFullAccess: () => confirmation.future,
-    );
+    // Resolve before the next composer rebuild.
     confirmation.complete(true);
     await tester.pumpAndSettle();
 
@@ -568,7 +577,7 @@ void main() {
 
     expect(find.text('مستوى الإذن'), findsOneWidget);
     expect(find.text('يسأل قبل الأوامر الحساسة'), findsOneWidget);
-    expect(find.text('ينفذ الأوامر دون أن يسأل'), findsOneWidget);
+    expect(find.text('لا يطلب إذنًا للأوامر'), findsOneWidget);
     final fullShield = tester.widget<Icon>(
       find.descendant(
         of: find.byKey(const Key('composer_permission_mode_full_access')),

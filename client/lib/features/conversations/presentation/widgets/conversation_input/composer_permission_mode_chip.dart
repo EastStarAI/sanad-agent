@@ -65,6 +65,7 @@ class ComposerPermissionModeChip extends StatelessWidget {
               ? [_modeLabel(permissionMode, l10n), l10n.workspacePermissionModeTooltip].join(' — ')
               : 'Select Permission Mode');
 
+    Object? permissionTarget;
     return AppMenuButton<WorkspacePermissionMode>(
       key: const Key('permission_mode_selector_button'),
       requestFocus: AppPlatform.isMobile ? false : null,
@@ -75,6 +76,7 @@ class ComposerPermissionModeChip extends StatelessWidget {
       openAboveAnchorKey: AppMenuAnchorScope.maybeOf(context)?.anchorKey,
       openAboveAlign: AppMenuAlign.screenStart,
       menuBuilder: (context) {
+        permissionTarget = context.read<ConversationInputCubit?>()?.messagesCubit.workspacePermissionTarget;
         final l10n = AppLocalizations.of(context);
         final muted = AppGlass.mutedInk(context);
         return AppMenu<WorkspacePermissionMode>(
@@ -114,6 +116,8 @@ class ComposerPermissionModeChip extends StatelessWidget {
       child: _buildChip(context, label, tooltipText),
       onSelected: (mode) async {
         final target = _target;
+        final input = context.read<ConversationInputCubit?>();
+        if (input == null || input.messagesCubit.workspacePermissionTarget != permissionTarget) return;
         // The local copy of the mode can be stale (a session event may describe
         // an older authority than the Agent enforces), so a selection always
         // sends the command: the Agent applies it idempotently and answers with
@@ -127,7 +131,8 @@ class ComposerPermissionModeChip extends StatelessWidget {
         // The confirmation may have taken a while: only the session, workspace
         // and device the menu was opened for may be written.
         if ((context.widget as ComposerPermissionModeChip)._target != target) return;
-        final failure = await context.read<ConversationInputCubit>().setWorkspacePermissionMode(mode);
+        if (input.messagesCubit.workspacePermissionTarget != permissionTarget) return;
+        final failure = await input.setWorkspacePermissionMode(mode);
         if (failure != null && context.mounted) {
           final l10n = AppLocalizations.of(context)!;
           ToastUtils.showError(
