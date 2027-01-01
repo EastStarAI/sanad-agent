@@ -37,8 +37,27 @@ class ComposerSurface extends StatelessWidget {
   /// Corner radius of the composer's top edge, shared by the activity bar.
   static const double topRadius = 26;
 
-  /// Gap between the composer card and the screen edge.
+  /// Gap between the composer card and the screen edge when the bottom inset
+  /// carries nothing.
   static const double edgeGap = 8;
+
+  /// Margin a gesture inset gives back: a 34 pt home-indicator inset keeps the
+  /// card 28 pt from the edge while the indicator itself stays free.
+  static const double _gestureInsetReclaim = 6;
+
+  /// A bottom inset at or above a control bar's height (Android's 48 pt
+  /// three-button bar) keeps its full height so its buttons are never covered
+  /// or touched.
+  static const double _controlBarInset = 48;
+
+  /// Gap below the composer card for a real bottom inset, without device
+  /// names: no inset stays at 8 pt, a gesture inset reclaims 6 pt (34 -> 28),
+  /// and a control bar keeps its whole height (48 -> 48).
+  static double bottomGapFor(double bottomInset) {
+    if (bottomInset <= 0) return edgeGap;
+    final gap = bottomInset >= _controlBarInset ? bottomInset : bottomInset - _gestureInsetReclaim;
+    return math.max(edgeGap, gap);
+  }
 
   /// The card follows the display's own corner radius below the frame inset,
   /// so the corners stay concentric instead of cutting across the display curve.
@@ -47,9 +66,10 @@ class ComposerSurface extends StatelessWidget {
   /// the same outline's upper half (design `b4`).
   static BorderRadius radiusFor(BuildContext context, {bool joinedTop = false}) {
     final corners = MediaQuery.maybeDisplayCornerRadiiOf(context);
+    final gap = bottomGapFor(MediaQuery.paddingOf(context).bottom);
     Radius bottom(Radius? corner) {
       final displayRadius = corner?.x ?? 0;
-      return Radius.circular(math.max(topRadius, displayRadius - edgeGap));
+      return Radius.circular(math.max(topRadius, displayRadius - gap));
     }
 
     return BorderRadius.only(

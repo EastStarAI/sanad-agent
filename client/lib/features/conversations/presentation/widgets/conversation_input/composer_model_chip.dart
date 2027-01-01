@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -64,6 +65,13 @@ class ComposerModelChip extends StatefulWidget {
   /// Use the fixed-height conversation row styling, not the schedule form's.
   final bool inComposerRow;
 
+  /// Fixed composer-row chip width: 168 pt on a compact phone row, 240 pt on
+  /// a wide row. The row may clamp it down when there is no room, never up.
+  final double composerRowWidth;
+
+  static const double composerRowWidthCompact = 168;
+  static const double composerRowWidthWide = 240;
+
   /// Receives the provider instance id and model id the user picked.
   final void Function(String providerId, String modelId) onModelSelected;
 
@@ -81,6 +89,7 @@ class ComposerModelChip extends StatefulWidget {
     required this.onModelSelected,
     this.dismissComposerKeyboardOnOpen = false,
     this.inComposerRow = false,
+    this.composerRowWidth = composerRowWidthCompact,
   });
 
   /// The effective provider instance id: the caller's pending selection wins,
@@ -188,7 +197,14 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
         borderRadius: BorderRadius.circular(widget.inComposerRow ? 12 : 8),
         child: _buildModelChip(context, currentModel, widget.contextUsage, progress, progressColor),
       );
-      return widget.inComposerRow ? Tooltip(message: currentModel, child: chip) : chip;
+      if (!widget.inComposerRow) return chip;
+      return Semantics(
+        label: currentModel,
+        button: true,
+        onTap: () => _openModelPicker(context),
+        excludeSemantics: true,
+        child: Tooltip(message: currentModel, child: chip),
+      );
     }
 
     return showProgress
@@ -279,6 +295,176 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
   }
 
   Widget _buildModelChip(
+    BuildContext context,
+    String text,
+    LlmUsageSnapshot? contextUsage,
+    double? progress,
+    Color? progressColor,
+  ) {
+    if (widget.inComposerRow) {
+      return _buildComposerRowChip(context, text, contextUsage, progress, progressColor);
+    }
+    return _buildScheduleModelChip(context, text, contextUsage, progress, progressColor);
+  }
+
+  /// The composer-row chip: one fixed width whatever the model name, a
+  /// measured `provider | model` line when both fit, otherwise the model over
+  /// the smaller provider, and a single truncated model line when the scaled
+  /// two-line stack would not fit the 36 pt chip.
+  Widget _buildComposerRowChip(
+    BuildContext context,
+    String text,
+    LlmUsageSnapshot? contextUsage,
+    double? progress,
+    Color? progressColor,
+  ) {
+    final parts = text.split(' | ');
+    final provider = parts.length > 1 ? parts[0] : null;
+    final model = parts.length > 1 ? parts[1] : text;
+    final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.5);
+    final modelStyle = AppTypography.text(
+      context,
+      color: widget.dimTextColor,
+      fontSize: 11,
+      fontWeight: FontWeight.w500,
+    ).copyWith(height: 1.25);
+    final providerStyle = AppTypography.text(
+      context,
+      color: widget.dimTextColor.withValues(alpha: 0.7),
+      fontSize: 9.5,
+    ).copyWith(height: 1.25);
+    final dividerStyle = modelStyle.copyWith(color: widget.dimTextColor.withValues(alpha: 0.4));
+    final hasRing = contextUsage?.usageFraction != null;
+    final oneLineSpan = TextSpan(
+      style: modelStyle,
+      children: provider == null
+          ? [TextSpan(text: model)]
+          : [
+              TextSpan(text: provider),
+              TextSpan(text: ' | ', style: dividerStyle),
+              TextSpan(text: model),
+            ],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.hasBoundedWidth
+            ? math.min(widget.composerRowWidth, constraints.maxWidth)
+            : widget.composerRowWidth;
+        final labelWidth = math.max(0.0, width - 33 - (hasRing ? 21 : 0));
+        final painter = TextPainter(
+          text: oneLineSpan,
+          textDirection: TextDirection.ltr,
+          textScaler: scaler,
+          maxLines: 1,
+        )..layout(maxWidth: labelWidth);
+        final oneLineFits = !painter.didExceedMaxLines && painter.width <= labelWidth;
+        painter.dispose();
+        final stacksTwoLines = provider != null && (scaler.scale(11) + scaler.scale(9.5)) * 1.25 <= 34;
+
+        final Widget content;
+        if (oneLineFits) {
+          content = Text.rich(
+            oneLineSpan,
+            textAlign: TextAlign.center,
+            textScaler: scaler,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
+        } else if (stacksTwoLines) {
+          content = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Text(
+                model,
+                textAlign: TextAlign.center,
+                textScaler: scaler,
+                style: modelStyle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                provider,
+                textAlign: TextAlign.center,
+                textScaler: scaler,
+                style: providerStyle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          );
+        } else {
+          content = Text(
+            model,
+            textAlign: TextAlign.center,
+            textScaler: scaler,
+            style: modelStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
+        }
+
+        return SizedBox(
+          width: width,
+          child: Container(
+            height: 36,
+            decoration: BoxDecoration(
+              color: widget.chipBgColor.withValues(alpha: 0.50),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: widget.borderColor),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(11),
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  if (progress != null && progressColor != null)
+                    Positioned.fill(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: progress,
+                          heightFactor: 1,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: progressColor.withValues(alpha: 0.20),
+                              borderRadius: const BorderRadius.horizontal(left: Radius.circular(11)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 7),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        if (hasRing) ...[
+                          ContextUsageIndicator(usage: contextUsage!),
+                          const SizedBox(width: 5),
+                        ],
+                        Expanded(
+                          child: Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: content,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Icon(Icons.keyboard_arrow_down, size: 14, color: widget.dimTextColor),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildScheduleModelChip(
     BuildContext context,
     String text,
     LlmUsageSnapshot? contextUsage,

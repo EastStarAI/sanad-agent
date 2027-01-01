@@ -118,6 +118,12 @@ class AppColorScheme {
 }
 
 extension AppColorSchemeX on ColorScheme {
+  /// The approved Full Access warning amber (`c1.html`): #FBBF24 on dark
+  /// surfaces, darkened on light surfaces so the mark stays readable there.
+  Color get warningColor => brightness == Brightness.dark
+      ? const Color(0xFFFBBF24)
+      : const Color(0xFFB45309);
+
   /// Solid actions use a deeper blue than links in dark themes.
   Color get solidActionColor => brightness == Brightness.dark
       ? const Color(0xFF3B82F6)

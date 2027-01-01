@@ -326,7 +326,7 @@ void main() {
     }
   });
 
-  testWidgets('phone frame keeps 8 pt edges, safe area when closed, and a constant 48 pt row', (tester) async {
+  testWidgets('phone frame keeps 8 pt edges, a 28 pt bottom gap on a home indicator, and a constant 48 pt row', (tester) async {
     _configureTestView(tester);
     tester.view.physicalSize = const Size(390, 844);
     tester.view.padding = const FakeViewPadding(bottom: 34);
@@ -351,7 +351,7 @@ void main() {
     final closed = tester.getRect(surface);
     expect(closed.left, 8);
     expect(390 - closed.right, 8);
-    expect(844 - closed.bottom, closeTo(8 + 34, 0.01), reason: '8 pt frame plus the home-indicator area');
+    expect(844 - closed.bottom, closeTo(28, 0.01), reason: '28 pt gap leaves the home indicator free');
     final surfaceDecoration =
         tester.widget<Container>(
               find.descendant(of: surface, matching: find.byType(Container)).first,
@@ -393,6 +393,34 @@ void main() {
     expect(844 - 300 - open.bottom, closeTo(8, 0.01));
     expect(tester.getSize(row).height, 48);
     expect(tester.getSize(find.byKey(const Key('chat_input'))).height, inputHeight);
+  });
+
+  testWidgets('composer bottom gap follows the real bottom inset', (tester) async {
+    _configureTestView(tester);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    final messages = _conversation(3);
+    for (final (inset, gap) in [(0.0, 8.0), (24.0, 18.0), (34.0, 28.0), (48.0, 48.0)]) {
+      tester.view.padding = FakeViewPadding(bottom: inset);
+      tester.view.viewPadding = FakeViewPadding(bottom: inset);
+      await _pumpTimeline(
+        tester,
+        agentCubit: agentCubit,
+        sessionCubit: sessionCubit,
+        sessionMessagesCubit: sessionMessagesCubit,
+        capabilities: capabilities,
+        messagesController: messagesController,
+        initialMessages: messages,
+      );
+      await _pumpFrames(tester, 3);
+      final surface = find.byKey(const Key('composer_surface'));
+      expect(
+        tester.getRect(surface).bottom,
+        closeTo(600 - gap, 0.01),
+        reason: 'inset $inset leaves a $gap pt gap below the composer',
+      );
+      expect(tester.takeException(), isNull);
+    }
   });
 }
 

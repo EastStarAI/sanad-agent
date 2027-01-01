@@ -888,7 +888,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
         _chatFocusNode.requestFocus();
       },
       child: Padding(
-        padding: EdgeInsets.only(bottom: ComposerSurface.edgeGap + MediaQuery.paddingOf(context).bottom),
+        padding: EdgeInsets.only(bottom: ComposerSurface.bottomGapFor(MediaQuery.paddingOf(context).bottom)),
         child: ClipRRect(
           borderRadius: ComposerSurface.radiusFor(context, joinedTop: widget.joinedWithStatusBar),
           // Without the blur the composer stays opaque, exactly as before.
