@@ -106,6 +106,7 @@ extension DictationModelGenerationBoundary on DictationCubit {
     int generation,
     bool Function()? stillCurrent,
   ) =>
+      _modelCache.isLive(deviceId) &&
       !_generationChanged(deviceId, generation) &&
       (stillCurrent?.call() ?? true);
 
@@ -165,6 +166,10 @@ extension DictationModelGenerationBoundary on DictationCubit {
     }
     _observedModelCacheSession = session;
     _observedLiveDeviceIds = live == null ? null : Set<String>.unmodifiable(live);
+    if (toBump.contains(_device?.id)) {
+      // No final or done from the invalidated transport can finish this take.
+      unawaited(_leaveSession(clearText: false, aborted: true));
+    }
     final current = _projectionDeviceId ?? state.modelDeviceId;
     final droppedCurrent = current != null && !_modelCache.isLive(current);
     if (!reset && !droppedCurrent) return;

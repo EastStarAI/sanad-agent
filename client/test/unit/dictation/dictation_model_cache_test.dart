@@ -179,10 +179,17 @@ void main() {
     await pumpEventQueue();
     expect(cache.modelFor('dev-a'), isNull);
 
-    // A fresh read under the new generation re-validates the transport.
+    // A fresh generation uses a new transport, not the old event stream.
     final fresh = cubit.refreshStatus(deviceA);
     await pumpEventQueue();
+    final freshTransport = resolver.latest('dev-a');
+    expect(freshTransport, isNot(same(transport)));
     transport.emit(
+      dictationStatusEvent(selected: 'old-account', ready: true, models: [model('old-account')]),
+    );
+    await pumpEventQueue();
+    expect(cache.modelFor('dev-a'), isNull);
+    freshTransport.emit(
       dictationStatusEvent(selected: 'fresh', ready: true, models: [model('fresh')]),
     );
     await pumpEventQueue();
@@ -193,7 +200,7 @@ void main() {
     cache.retainDevices({'dev-a'}, reset: true);
     expect(cache.pickerSession, session + 1);
     expect(cache.modelFor('dev-a'), isNull);
-    transport.emit(
+    freshTransport.emit(
       dictationStatusEvent(selected: 'old-account', ready: true, models: [model('old-account')]),
     );
     await pumpEventQueue();
@@ -246,7 +253,14 @@ void main() {
     // A fresh read under the new generation works again.
     final fresh = cubit.refreshStatus(deviceA);
     await pumpEventQueue();
+    final freshTransport = resolver.latest('dev-a');
+    expect(freshTransport, isNot(same(transport)));
     transport.emit(
+      dictationStatusEvent(selected: 'old-account', ready: true, models: [model('old-account')]),
+    );
+    await pumpEventQueue();
+    expect(cache.modelFor('dev-a'), isNull);
+    freshTransport.emit(
       dictationStatusEvent(selected: 'fresh', ready: true, models: [model('fresh')]),
     );
     await pumpEventQueue();
@@ -300,6 +314,54 @@ void main() {
     expect(transport.commands, isEmpty);
     expect(transport.closed, isTrue);
     expect(cubit.state.errorCode, isNull);
+  });
+
+  test('account reset releases a cloud selection without waiting for its old reply', () async {
+    final resolver = FakeDictationResolver();
+    final cache = DictationModelCache()..retainDevices({'dev-a'});
+    addTearDown(cache.dispose);
+    final cubit = DictationCubit(
+      resolver: resolver,
+      capture: SilentDictationCapture(),
+      modelCache: cache,
+    );
+    addTearDown(cubit.close);
+    final choice = cubit.selectTranscriptionSource(device: deviceA, providerId: 'groq');
+    await pumpEventQueue();
+    expect(resolver.latest('dev-a').commandNames, ['selectTranscriptionSource']);
+    cache.retainDevices({'dev-a'}, reset: true);
+    expect(await choice.timeout(const Duration(seconds: 1)), isFalse);
+  });
+
+  test('inventory refresh preserves final text; account reset settles an active send', () async {
+    final resolver = FakeDictationResolver();
+    final cache = DictationModelCache()..retainDevices({'dev-a'});
+    addTearDown(cache.dispose);
+    final cubit = DictationCubit(
+      resolver: resolver,
+      capture: SilentDictationCapture(),
+      modelCache: cache,
+    );
+    addTearDown(cubit.close);
+    await cubit.start(deviceA);
+    final transport = resolver.latest('dev-a');
+    transport.emit({'event': 'dictation_ready', 'model_id': 'a1'});
+    await pumpEventQueue();
+    final send = cubit.sendWhenSettled();
+    cache.retainDevices({'dev-a', 'dev-b'});
+    cache.retainDevices({'dev-a'});
+    transport.emit({'event': 'dictation_final', 'text': 'kept'});
+    transport.emit({'event': 'dictation_done', 'segments': 1});
+    expect(await send.timeout(const Duration(seconds: 1)), isTrue);
+
+    await cubit.start(deviceA);
+    final next = resolver.latest('dev-a');
+    next.emit({'event': 'dictation_ready', 'model_id': 'a1'});
+    await pumpEventQueue();
+    final nextSend = cubit.sendWhenSettled();
+    cache.retainDevices({'dev-a'}, reset: true);
+    expect(cubit.state.isActive, isFalse);
+    expect(await nextSend.timeout(const Duration(seconds: 1)), isFalse);
   });
 
   test('a plain reconnect of the same device keeps download progress', () async {

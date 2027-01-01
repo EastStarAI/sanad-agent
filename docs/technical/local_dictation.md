@@ -566,11 +566,13 @@ joins overlapping status reads for one device (`_statusRefreshes`) and drops lat
 answers for departed devices. Each device also carries a generation in
 `DictationCubit`, raised by that same retention call on account reset,
 removal, and re-adding: events of a transport attached under an older
-generation write nothing, joined reads of the older generation are dropped,
-and every command re-checks the generation (and a picker window's ownership)
-after its transport await and again right before sending — changed means
-send nothing, calmly, with no error. A plain reconnect of the same device
-and account does not raise it, so a running recording or download goes on. `ProviderPageClient` joins overlapping page reads
+generation write nothing, and a fresh read opens a new transport rather than
+relabeling the old event stream. Joined reads and source-selection waits settle
+without their old replies; an invalidated take retains already inserted text and
+releases any pending Send without sending. Every command re-checks the generation
+(and a picker window's ownership) before dispatch. Neither an ordinary reconnect
+nor a device-list refresh that retains the same device raises its generation.
+`ProviderPageClient` joins overlapping page reads
 and fences late answers by session/epoch. The new answer replaces rows in place;
 a failed quiet read leaves the cached list. A loading spinner or empty catalog
 sentence appears only when the device has never been read; an answered empty

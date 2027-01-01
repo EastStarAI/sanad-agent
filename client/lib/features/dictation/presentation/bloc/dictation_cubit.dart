@@ -564,11 +564,7 @@ class DictationCubit extends Cubit<DictationState> {
     final generation = _generationFor(device.id);
     final existing = _transport;
     final sameDevice = _transportDeviceId == device.id;
-    if (existing != null && existing.isOpen && sameDevice) {
-      // A validated reuse re-tags the transport under the current
-      // generation; callers still re-check their own captured generation
-      // right before sending.
-      _transportGeneration = generation;
+    if (existing != null && existing.isOpen && sameDevice && !_transportGenerationStale) {
       return existing;
     }
     if (existing != null) {
