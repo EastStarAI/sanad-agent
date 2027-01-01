@@ -557,6 +557,15 @@ void main() {
         'executable': true,
         'wire': 'streaming',
       },
+      // Task 1394: the speech ability is added beside transcription.
+      {
+        'ability': 'read_aloud',
+        'enabled': true,
+        'default_model': null,
+        'is_default': false,
+        'executable': true,
+        'wire': 'cloud',
+      },
     ]);
     final chatTask = (page['tasks'] as List).singleWhere(
       (task) => task['ability'] == 'chat',

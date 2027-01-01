@@ -410,11 +410,14 @@ class ProviderRegistry {
     ),
     // groq — plan 746h: the one cloud batch transcription slice bound in this
     // build (template id `groq`), chat on the same OpenAI-compatible base.
-    // Declared last so every earlier template keeps its relative order.
+    // Task 1394 adds read-aloud on the same connection: the cloud binding
+    // posts to the fixed speech address with Orpheus English and Arabic Saudi
+    // voices. Declared last so every earlier template keeps its relative
+    // order.
     ProviderProfile(
       name: 'groq',
       displayName: 'Groq',
-      description: 'Groq inference (chat and batch transcription)',
+      description: 'Groq inference (chat, batch transcription and read aloud)',
       defaultBaseUrl: 'https://api.groq.com/openai/v1',
       envApiKeyName: 'GROQ_API_KEY',
       envModelName: 'GROQ_MODEL',
@@ -425,17 +428,25 @@ class ProviderRegistry {
       docsUrl: 'https://console.groq.com/docs/speech-to-text',
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
-      abilities: [ProviderAbility.chat, ProviderAbility.transcription],
+      abilities: [
+        ProviderAbility.chat,
+        ProviderAbility.transcription,
+        ProviderAbility.readAloud,
+      ],
       transcriptionWire: 'batch',
+      readAloudWire: 'cloud',
     ),
-    // deepgram — task 1277 (card 807): transcription ONLY, streaming wire
-    // (746i binding `deepgram`). No chat protocol: this template never
-    // enters chat model lists, the chat default, fallback order, model
-    // discovery, or usage. Declared last, after Groq.
+    // deepgram — task 1277 (card 807): transcription on the streaming wire
+    // (746i binding `deepgram`). Task 1394 adds read-aloud (Aura voices,
+    // linear16 24000 with no container) on the same transcription connection;
+    // its key check stays `GET /v1/projects` (transcription-only path). No
+    // chat protocol: this template never enters chat model lists, the chat
+    // default, fallback order, model discovery, or usage. Declared last,
+    // after Groq.
     ProviderProfile(
       name: 'deepgram',
       displayName: 'Deepgram',
-      description: 'Deepgram speech-to-text (transcription while you speak)',
+      description: 'Deepgram speech-to-text and Aura read-aloud voices',
       defaultBaseUrl: 'https://api.deepgram.com/v1',
       envApiKeyName: 'DEEPGRAM_API_KEY',
       authType: 'api_key',
@@ -444,8 +455,9 @@ class ProviderRegistry {
       apiKeyRequirement: ApiKeyRequirement.required,
       authMethods: [ProviderAuthMethod.apiKey],
       supportsModelFetch: false,
-      abilities: [ProviderAbility.transcription],
+      abilities: [ProviderAbility.transcription, ProviderAbility.readAloud],
       transcriptionWire: 'streaming',
+      readAloudWire: 'cloud',
     ),
     // serper — plan 746d: web search as one connection. Search ability only,
     // bound to its own wire; no chat protocol and no model list. Declared last

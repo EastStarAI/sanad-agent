@@ -61,6 +61,9 @@ class _CartesiaTtsBinding implements CloudTtsBinding {
   bool get requiresCompleteHttpFrame => true;
 
   @override
+  bool acceptsLanguage({required String voice, required String text}) => true;
+
+  @override
   bool offers({required String model, String? voice}) =>
       _models.any((offered) => offered.id == model) &&
       (voice == null || _cloudVoiceIdPattern.hasMatch(voice));

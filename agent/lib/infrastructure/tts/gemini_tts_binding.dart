@@ -103,6 +103,9 @@ class _GeminiTtsBinding implements CloudTtsBinding {
       (voice == null || _voices.any((offered) => offered.id == voice));
 
   @override
+  bool acceptsLanguage({required String voice, required String text}) => true;
+
+  @override
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,

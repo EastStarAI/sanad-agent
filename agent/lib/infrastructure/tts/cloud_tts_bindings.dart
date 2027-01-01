@@ -9,8 +9,9 @@
 ///
 /// This file owns the interface, the registry, and the shared bound-GET and
 /// raw-PCM helpers. Each provider wire lives in its own part file —
-/// `gemini_tts_binding.dart`, `elevenlabs_tts_binding.dart` and
-/// `cartesia_tts_binding.dart` — so adding a provider does not reopen the
+/// `gemini_tts_binding.dart`, `elevenlabs_tts_binding.dart`,
+/// `cartesia_tts_binding.dart`, `groq_tts_binding.dart` and
+/// `deepgram_tts_binding.dart` — so adding a provider does not reopen the
 /// other implementations. Official pages were read 2027-01-01; no live or
 /// paid request was made.
 library;
@@ -18,16 +19,21 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
 import '../stt/cloud_batch_transport.dart' show denyCloudRedirects;
+import '../stt/cloud_transcription_bindings.dart'
+    show kDeepgramTemplateId, kGroqTemplateId;
 import 'tts_engine.dart';
 
 part 'gemini_tts_binding.dart';
 part 'elevenlabs_tts_binding.dart';
 part 'cartesia_tts_binding.dart';
+part 'groq_tts_binding.dart';
+part 'deepgram_tts_binding.dart';
 
 /// One model a binding offers.
 typedef CloudTtsModel = ({String id, String name});
@@ -213,6 +219,11 @@ abstract class CloudTtsBinding {
     DateTime Function()? now,
   });
 
+  /// Whether [voice] can read [text] before any request is sent. A binding
+  /// whose voices carry one language (Deepgram Aura) refuses a text none of
+  /// its voices lists; every other binding answers true.
+  bool acceptsLanguage({required String voice, required String text});
+
   /// One cheap authenticated GET that proves [apiKey] without a paid request.
   CloudTtsGetSpec keyCheckRequest({required String apiKey});
 
@@ -240,11 +251,19 @@ final CloudTtsBinding kElevenLabsTts = _ElevenLabsTtsBinding();
 /// The Cartesia binding: account voices, raw PCM 24 kHz.
 final CloudTtsBinding kCartesiaTts = _CartesiaTtsBinding();
 
+/// The Groq binding: Orpheus English and Arabic (Saudi), WAV 24 kHz answers.
+final CloudTtsBinding kGroqTts = _GroqTtsBinding();
+
+/// The Deepgram binding: Aura voices, linear16 24 kHz with no container.
+final CloudTtsBinding kDeepgramTts = _DeepgramTtsBinding();
+
 /// Every binding this build offers.
 final List<CloudTtsBinding> kBoundCloudTts = [
   kGeminiTts,
   kElevenLabsTts,
   kCartesiaTts,
+  kGroqTts,
+  kDeepgramTts,
 ];
 
 /// The binding for [templateId], or null when this build binds no such

@@ -204,6 +204,26 @@ void main() {
       }
     });
 
+    test('Groq and Deepgram add read-aloud beside their existing ability (task 1394)', () {
+      final groq = ProviderRegistry.findByNameOrAlias('groq')!;
+      expect(groq.abilities, [
+        ProviderAbility.chat,
+        ProviderAbility.transcription,
+        ProviderAbility.readAloud,
+      ]);
+      expect(groq.readAloudWire, 'cloud');
+      expect(groq.declaresChat, isTrue);
+
+      final deepgram = ProviderRegistry.findByNameOrAlias('deepgram')!;
+      expect(deepgram.abilities, [
+        ProviderAbility.transcription,
+        ProviderAbility.readAloud,
+      ]);
+      expect(deepgram.readAloudWire, 'cloud');
+      expect(deepgram.declaresChat, isFalse);
+      expect(deepgram.transcriptionWire, 'streaming');
+    });
+
     test('the public template map carries the declarations additively', () {
       final map = ProviderRegistry.findByNameOrAlias('opencode-go')!
           .toPublicMap();

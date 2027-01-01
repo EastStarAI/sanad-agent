@@ -174,7 +174,11 @@ class CloudTtsEngine implements TtsEngine {
     final CloudTtsDecoder decoder;
     try {
       if (text.length > binding.maxCharacters) {
-        throw const TtsException('failed', 'sentence too long for this voice');
+        throw TtsException(
+          'failed',
+          'sentence longer than the voice limit of '
+          '${binding.maxCharacters} characters',
+        );
       }
       final provider = _providers.find(providerId);
       final key = _providers.apiKey(providerId);
@@ -194,6 +198,14 @@ class CloudTtsEngine implements TtsEngine {
       if (aborted()) {
         closeSilently();
         return;
+      }
+      // The binding knows the language of its voices; a text it cannot read
+      // is refused before any request is sent or any credit is spent.
+      if (!binding.acceptsLanguage(voice: voiceId, text: text)) {
+        throw const TtsException(
+          'unsupported_language',
+          'voice cannot read this language',
+        );
       }
       // A voice list kept on the provider account is one bounded cached GET,
       // asked only here (a sentence must prove its voice) or by the list
