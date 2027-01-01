@@ -33,7 +33,8 @@ class _CartesiaTtsBinding implements CloudTtsBinding {
     (id: 'sonic-latest', name: 'Sonic Latest'),
   ];
 
-  final _AccountVoiceCache _cache = _AccountVoiceCache();
+  final _BoundListCache<List<CloudTtsVoice>> _cache =
+      _BoundListCache<List<CloudTtsVoice>>();
 
   @override
   String get templateId => kCartesiaTemplateId;
@@ -112,9 +113,10 @@ class _CartesiaTtsBinding implements CloudTtsBinding {
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,
+    String? model,
     CloudTtsGet? get,
     DateTime Function()? now,
-  }) {
+  }) async {
     if (apiKey == null || apiKey.isEmpty) {
       throw const TtsException('missing_key', 'The voice needs a stored key');
     }
@@ -124,7 +126,7 @@ class _CartesiaTtsBinding implements CloudTtsBinding {
     return _cache.read(
       origin: origin,
       cacheKey: '$kCartesiaTemplateId:$providerId',
-      apiKey: apiKey,
+      credential: apiKey,
       spec: CloudTtsGetSpec(
         path: _cartesiaVoicesPath,
         query: const {'limit': '$kCloudTtsVoiceListCap'},
@@ -133,7 +135,7 @@ class _CartesiaTtsBinding implements CloudTtsBinding {
           kCartesiaVersionHeader: kCartesiaApiVersion,
         },
       ),
-      parse: _parseCartesiaVoices,
+      parse: (json) => _orderedCloudVoices(_parseCartesiaVoices(json)),
       get: get,
       now: now,
     );
@@ -175,14 +177,12 @@ List<CloudTtsVoice> _parseCartesiaVoices(Object? json) {
     final gender = rawGender is String && rawGender.trim().isNotEmpty
         ? rawGender.trim()
         : null;
-    voices.add(
-      (
-        id: id,
-        name: name,
-        languages: List<String>.unmodifiable(tokens),
-        gender: gender,
-      ),
-    );
+    voices.add((
+      id: id,
+      name: name,
+      languages: List<String>.unmodifiable(tokens),
+      gender: gender,
+    ));
   }
   return voices;
 }
