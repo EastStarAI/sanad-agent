@@ -850,7 +850,7 @@
       }
     }
   },
-  "dictationDownloadProgressOf": "{done} من {total} ميغابايت",
+  "dictationDownloadProgressOf": "{done} من {total} م.ب",
   "@dictationDownloadProgressOf": {
     "placeholders": {
       "done": {
