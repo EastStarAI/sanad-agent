@@ -47,6 +47,12 @@ String readAloudCodeLabel(AppLocalizations l10n, String? code) => switch (code) 
   _ => l10n.readAloudFailed,
 };
 
+/// A list that could not be loaded says so; a known reason keeps its own text.
+String _listErrorText(AppLocalizations l10n, String? code) => switch (code) {
+  'failed' || 'timeout' => l10n.modelsReadAloudListFailed,
+  _ => readAloudCodeLabel(l10n, code),
+};
+
 String _codeOf(Object error) => error is DeviceCommandException ? (error.code ?? 'failed') : 'failed';
 
 String? _text(Object? raw) {
@@ -644,9 +650,7 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
         voicesBody = ModelsChangeRetryCard(
           message: _offline
               ? l10n.modelsReadAloudOffline
-              : _errorCode == 'failed' || _errorCode == 'timeout'
-              ? l10n.modelsReadAloudListFailed
-              : readAloudCodeLabel(l10n, _errorCode),
+              : _listErrorText(l10n, _errorCode),
           onRetry: () => unawaited(_loadVoices()),
         );
       } else if (_voices.isEmpty) {
