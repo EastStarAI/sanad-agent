@@ -42,6 +42,40 @@ void main() {
     },
   );
 
+  testWidgets('desktop fit-content window leaves 12px under its last content; a sheet does not', (
+    tester,
+  ) async {
+    const lastKey = Key('last-content');
+    Widget window({required bool isSheet, Widget? footer}) => _app(
+      Align(
+        alignment: Alignment.topLeft,
+        child: Container(
+          width: 480,
+          constraints: const BoxConstraints(maxHeight: 600),
+          child: PickerWindow(
+            isSheet: isSheet,
+            fitContent: true,
+            footer: footer,
+            title: const Text('window'),
+            slivers: const [SliverToBoxAdapter(child: SizedBox(key: lastKey, height: 40))],
+          ),
+        ),
+      ),
+    );
+    double gapBelowLast() =>
+        tester.getBottomLeft(find.byType(PickerWindow)).dy - tester.getBottomLeft(find.byKey(lastKey)).dy;
+
+    await tester.pumpWidget(window(isSheet: false));
+    expect(gapBelowLast(), closeTo(12, 0.5));
+
+    // A footer pads its own bottom (18 on desktop); no second gap is added.
+    await tester.pumpWidget(window(isSheet: false, footer: const SizedBox(height: 20)));
+    expect(gapBelowLast(), closeTo(20 + 10 + 18, 0.5));
+
+    await tester.pumpWidget(window(isSheet: true));
+    expect(gapBelowLast(), closeTo(0, 0.5));
+  });
+
   testWidgets('header and row show exactly one check only when chosen', (
     tester,
   ) async {

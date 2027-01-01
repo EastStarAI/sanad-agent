@@ -248,7 +248,13 @@ class _PickerWindowState extends State<PickerWindow> {
           Padding(
             padding: EdgeInsets.fromLTRB(horizontal + 4, 10, horizontal + 4, widget.isSheet ? 28 : 18),
             child: widget.footer,
-          ),
+          )
+        // A fit-content desktop window ends at its last card; give that card
+        // the same ~12px of air as the gap between cards. A footer already
+        // pads its own bottom, and a phone sheet already gets safe-area
+        // air, so neither gets a second gap.
+        else if (widget.fitContent && !widget.isSheet)
+          const SizedBox(height: 12),
       ],
     );
   }
