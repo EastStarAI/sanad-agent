@@ -11,9 +11,19 @@ asks the Agent to speak them and plays the sound.
 
 ## Button and lifetime
 
-A final answer shows one icon beside Copy while the presented Agent declares
-the capability `read_aloud: true`, is online with a ready route, and no voice
-call is active; otherwise nothing is shown. The icon is a
+A final answer shows one icon beside Copy while the presented Agent is online
+with a ready route, no voice call is active, and either declares the capability
+`read_aloud: true` or answers `read_aloud.state {request_id}` with
+`read_aloud.state_result {request_id, available: true}`; otherwise nothing is
+shown. The Gateway's capability projection drops `read_aloud`, so a phone over
+the cloud relay asks the Agent over the generic device command. That answer
+counts only for the present device, wire target and connection: losing or
+changing the route drops it, and a late answer of an old connection is ignored.
+The question goes out when the route appears or changes and after each
+successful capability refresh, even one with unchanged values; triggers
+arriving together share one question, and the local route uses only the
+declared capability. An unanswered question clears the hosted answer at timeout,
+so an older Agent shows no button and no error. The icon is a
 speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
 and the speaker again at the end. It is the first footer action, followed by
 Copy, at the leading edge in either text direction.
@@ -31,16 +41,29 @@ current sentence.
 
 ## Wire and playback
 
-`ReadAloudClient` sends `read_aloud.speak {request_id, text, voice}` for one
-sentence and `read_aloud.cancel {request_id}` over the device's current
-connection. The Agent answers with `read_aloud.audio {request_id, seq,
-sample_rate, pcm}` (base64 of 16-bit little-endian mono) and exactly one
+`ReadAloudClient` sends `read_aloud.speak {request_id, reading_id, seq, text,
+voice}` for one sentence and `read_aloud.cancel {request_id, reading_id, seq}`
+over the device's current connection. One reading id is generated for each
+start and resume, and `seq` increases with each command of that reading. The
+Agent keeps per Client the highest accepted number of its last four readings
+and, for 30 s, up to 32 cancelled request ids: a command whose number is not
+newer is dropped, and a late `speak` of a cancelled request or of an older
+number is answered `read_aloud.done {cancelled: true}` and never queued. Thus a
+stop pressed right after a press stops the sound whichever command arrives
+first. A Client without these fields keeps the older behaviour.
+
+The Agent answers with `read_aloud.audio {request_id, seq, sample_rate, pcm}`
+(base64 of 16-bit little-endian mono) and exactly one
 `read_aloud.done {request_id, cancelled}` or `read_aloud.error {request_id,
 code}`, where the code is `not_installed`, `unsupported_language`,
-`missing_key`, `limit`, or `failed`.
+`missing_key`, `limit`, `reading_active` (a sample asked while a reading of
+the same Client is live), or `failed`.
 
-The next sentence is asked for when the present one starts to sound, never
-further ahead. Its sound waits in the Client until the present sentence ends;
+On the local connection the next sentence is asked for when the present one
+starts to sound, never further ahead. Over the cloud relay at most one sentence
+is in flight: the next one is asked 500 ms before the present sound ends (or at
+once when less time is left), so a silent disconnect wastes at most one
+sentence. The next sound waits in the Client until the present sentence ends;
 that moment comes from the number of samples, because the audio package reports
 no position. A heading is followed by a short pause, and after the last sentence
 the output stays open 200 ms so the sound still buffered in it is heard. The
@@ -166,7 +189,7 @@ over stdin/stdout JSON lines. Read Aloud is released only for Clients connected
 directly to the local Agent, using the `read_aloud.*` commands. The package
 catalog and its installer exist in the Agent
 (`tts_voice_catalog.dart`, `tts_voice_store.dart`); the wire commands that drive
-them and the Client voice list are later cards.
+the package installer and the Client voice list are later cards.
 
 ### Layout
 
@@ -194,9 +217,15 @@ them and the Client voice list are later cards.
   mono 16-bit little-endian PCM, `cancel(id)`, `close()`, and the typed
   `TtsException` (`code`, `message`).
 - `agent/lib/infrastructure/tts/cloud_tts_bindings.dart`,
-  `cloud_tts_engine.dart` and `read_aloud_source.dart` — the cloud voice
-  binding, its engine, and the stored voice choice; see [Cloud voice:
-  Gemini](#cloud-voice-gemini-task-1374).
+  `gemini_tts_binding.dart`, `elevenlabs_tts_binding.dart`,
+  `cartesia_tts_binding.dart`, `openrouter_tts_binding.dart`,
+  `groq_tts_binding.dart`, `deepgram_tts_binding.dart`,
+  `cloud_tts_engine.dart` and
+  `read_aloud_source.dart` — the cloud voice binding interface/registry and
+  shared helpers, one file per provider wire, its engine, and the stored voice
+  choice; see [Cloud voice: Gemini](#cloud-voice-gemini-task-1374), [Voice-only
+  providers: ElevenLabs and Cartesia](#voice-only-providers-elevenlabs-and-cartesia-task-1383)
+  and [Cloud voice: Groq and Deepgram](#cloud-voice-groq-and-deepgram-task-1394).
 - `agent/lib/infrastructure/tts/tts_egyptian_config.dart` — the timing and
   boundary constants: idle timeout 2 minutes, ready timeout 60 seconds,
   shutdown timeout 3 seconds, progress timeout 15 seconds, daemon exit-close
@@ -236,7 +265,10 @@ them and the Client voice list are later cards.
   path on github.com and `*.githubusercontent.com` (a loopback fixture only to
   loopback), so a redirect cannot move the request to another host or downgrade
   it; dictation keeps its automatic redirects. The archive is unpacked into a
-  private `.staging/<target>` folder and the result is then checked: only files
+  private `.staging/<target>` folder. The release archive wraps its members in
+  one `eghelper/` folder (`tar -czf … -C dist eghelper`). The store unwraps it
+  only when it is a real directory and the sole top-level entry; otherwise it
+  checks the entire unpack folder as a flat package. The result is checked: only files
   and folders, a link must stay inside the folder (the macOS build carries one
   internal link), the unpacked total may not exceed the declared unpacked size
   plus 5 %, and every declared executable must exist (and keep its +x bit on
@@ -294,8 +326,13 @@ them and the Client voice list are later cards.
   It speaks one sentence at a time, cuts the sound into events, sends the single
   end, and maps engine codes to the three wire codes.
 - `agent/lib/interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart`
-  — `ReadAloudCommandHandler`: reads the two commands and answers their sender.
-  `agent/lib/core/di_read_aloud.dart` wires the handler to the session owner.
+  — `ReadAloudCommandHandler`: reads speaking, cancellation and the voice list
+  and choice commands and answers their sender. `agent/lib/core/di_read_aloud.dart`
+  wires it to the one session owner, the stored choice and the provider
+  directory.
+- `agent/lib/infrastructure/tts/read_aloud_state.dart` — the wire voice rows and
+  the stored-choice state shared by the voice commands and the Models and
+  Providers page reader.
 
 ### Gateway wire
 
@@ -365,7 +402,11 @@ before the first inference session), so a sandboxed helper with network and
 file writes denied leaves stderr empty and reports no telemetry line.
 The prebuilt lexicon cache (`tags-9-9e33178ba7db0eee.tsv.gz`) is required: when
 it is missing the helper answers `lexicon_missing` and never attempts to build
-it.
+it. The native espeak-ng build reads its data path through the Windows ANSI
+code page, so on Windows the helper hands espeak the ASCII 8.3 short path of its
+own `espeak/` folder when available for a non-ASCII path. If the original path
+cannot round-trip through the ANSI code page and there is no usable alias,
+the helper answers `lexicon_missing` with an 8.3 path diagnostic.
 
 ### Licence border
 
@@ -397,18 +438,30 @@ the 30 prebuilt voices are offered.
 
 ### Binding
 
-`agent/lib/infrastructure/tts/cloud_tts_bindings.dart` holds one small binding
-per provider. A binding describes one provider only: its pinned HTTPS origin,
-one POST request for one sentence (relative path, query, every header with the
+`agent/lib/infrastructure/tts/cloud_tts_bindings.dart` owns the binding
+interface, the registry, and the shared bound-GET/cache and raw-PCM helpers;
+each provider wire lives in its own part file (`gemini_tts_binding.dart`,
+`elevenlabs_tts_binding.dart`, `cartesia_tts_binding.dart`,
+`openrouter_tts_binding.dart`, `groq_tts_binding.dart`,
+`deepgram_tts_binding.dart`), so adding a provider does not reopen the
+others. A binding describes one provider only:
+its pinned HTTPS origin,
+one POST request per sentence or part (relative path, query, every header with the
 credential included, JSON body) and a decoder that turns the answer bytes into
 24 kHz mono 16-bit little-endian PCM, plus a default model and voice, the
-models and the voices it offers (id, name, languages, and gender only when the
-official page states it — the Gemini prebuilt voice table states none), and the
-largest text one request carries (2000, the read-aloud sentence bound). The
-user chooses provider, then model, then voice, like chat; the stored choice
-names all three. Bindings are looked up by provider template and checked with
-`offers(model, voice)`. A further provider is one more binding, never a new
-engine; no resampler, no mp3 decoder, no WAV container parser exists here.
+models it offers, its voices (id, name, provider-stated language/accent tokens
+in `languages`, and gender only when the official page states it — the Gemini
+prebuilt voice table states none), the largest text one request carries (2000
+for the read-aloud sentence bound, 200 for Groq's official request limit), and
+`acceptsLanguage`, which refuses a text a voice cannot read before any request
+(Deepgram's Arabic refusal). Voices are asked with the asynchronous
+`voices(...)`: a fixed catalog (Gemini, Groq, Deepgram) answers at once, while
+a provider that keeps voices on the account performs one bounded cached GET
+(see the voice-only section below). The user chooses provider, then model, then
+voice, like chat; the stored choice names all three. Bindings are looked up by
+provider template and checked with `offers(model, voice)`. A further provider
+is one more binding, never a new engine; no resampler and no mp3 decoder exist
+here, and the only container reader is Groq's strict WAV header reader.
 
 The Gemini binding posts JSON to `https://generativelanguage.googleapis.com`
 `/v1beta/interactions` with `x-goog-api-key` and `stream: true`, and decodes
@@ -434,26 +487,382 @@ URL, log or error), and refuses redirects through the shared
 `denyCloudRedirects` helper of `cloud_batch_transport.dart`. An answer is
 successful only with valid non-empty even-length sound **and** the provider's
 own end: an empty answer, metadata only, a cut stream, an unreadable event or a
-refused format is `failed`, and no sentence is ever posted twice. The answer
-has a size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
+refused format is `failed`, with no retry. All parts of a sentence share a
+size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
 (`kCloudTtsAnswerDeadline`, 60 s); past either the request is aborted and the
 sentence fails without a retry. A 429, or a 403 whose body mentions quota, is
-the typed `limit`; a missing connection or key is `missing_key`. `cancel(id)`
-closes the HTTP request and the output stream at once, and late sound is
-dropped; the session owner still speaks one sentence at a time, so no batching
-is added. Dart's opt-in non-product HTTP profiler captures request headers and
-body, so it stays off for credentialed voice requests.
+the typed `limit`; a missing connection or key is `missing_key`. A text longer
+than the binding's `maxCharacters` is `failed` before any request unless Groq
+can split it as described below. The Agent refuses a detectable script
+mismatch before any paid call (`unsupported_language`). It does not guess
+which language a sentence uses within a shared script: the selected voice
+still receives it, and the provider may charge for the request even if the
+user stops playback.
+`cancel(id)` closes the HTTP request and the output stream at once, and late
+sound is dropped; the session owner still speaks one sentence at a time, so no
+batching is added. Dart's opt-in non-product HTTP profiler captures request
+headers and body, so it stays off for credentialed voice requests.
 
 ### Stored choice and capability
 
 `agent/lib/infrastructure/tts/read_aloud_source.dart` stores the choice at
 `<sanadHome>/models/tts/read-aloud-source.json`: absent means the local
-Egyptian voice, `local` is the same, and `cloud` names a provider connection,
-a bound model and a voice id (`Kore`, `Puck`, …). An unreadable file is its own
-error state. Nothing switches the voice on its own: a missing or failed local
-helper never becomes a cloud voice, and a cloud failure never becomes the local
-voice. The `read_aloud` capability is true when the chosen voice can work: the
-local helper is installed, or the chosen connection exists with a key and a
-binding offering the model and voice. Unknown stored voices fail before a
-request is sent. The writer exists, but no command reaches it yet: choosing
-and saving the voice belongs to card 860.
+Egyptian voice, `local` is the same and may record the chosen local voice
+(`voice`: `male` or `female`), and `cloud` names a provider connection, a bound
+model and a voice id (`Kore`, `Puck`, …). An unreadable file is its own error
+state. Nothing switches the voice on its own: a missing or failed local helper
+never becomes a cloud voice, and a cloud failure never becomes the local voice.
+A cloud connection can be used only from what the Agent already knows locally:
+its template has a voice binding, a key is stored, and the credential is not
+known invalid (`relogin_required`, `expired`, or an expired sign-in token, or a
+connection marked `needs_auth`). The same rule (`readAloudCloudProblem`) is used
+by options, selection, the stored-choice state and capability, and makes no
+network call. A stored choice that becomes unusable later stays stored and
+reports the true reason (`missing_key` or `sign_in_invalid`), never a fallback.
+`ReadAloudSourceStore.write` serializes overlapping writes with one staging
+file and returns the state of the caller's own write. The `read_aloud`
+capability is true when the chosen voice can work under the same rule. Unknown
+stored voices fail before a request is sent. `read_aloud.select` (task 1384) is
+the one command that writes the choice. An ordinary reading speaks with the
+stored local Egyptian voice (`male` or `female`); with no stored voice it keeps
+the caller's `voice` and default as before.
+
+## Voice list and choice commands (task 1384)
+
+`ReadAloudCommandHandler` owns `read_aloud.options`, `read_aloud.voices` and
+`read_aloud.select` beside `speak` and `cancel`, and is registered in
+`agent/lib/core/di_read_aloud.dart`. `SanadGatewayBehavior` routes all these
+commands before the protocol bridge on both the local and the cloud transport,
+so no Gateway change is needed.
+
+- **`read_aloud.options`** answers `read_aloud.options_result`: `local_models`
+  (one row: `id: eghelper`, `name`, `installed`, `download_bytes` and its
+  `voices` with `id`, `name` and `gender`) and `providers`: every usable stored
+  connection whose template has a cloud voice binding, with `provider_id`,
+  `name`, `models` (`id`, `name`) and `voice_count` (distinct voice IDs across
+  the fixed catalog's models, counted locally; for a provider whose voices are
+  listed from the account the count is unknown, `null`, because options never
+  asks the account). It reads disk and the provider runtime only, never the network.
+- **`read_aloud.voices`** `{provider_id, model}` (`provider_id: local` or a
+  connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`
+  and `gender` only when the source states it. A fixed catalog answers locally
+  for the requested model;
+  an account provider performs the binding's bounded voice-list GET (the only
+  command beside select that may await that list). Refusals: `invalid_request`,
+  `provider_not_found`, `unsupported_provider`, `unknown_model`, `missing_key`,
+  `sign_in_invalid`, `provider_changed`, `failed`. A removed connection or a
+  changed key invalidates the pending account lookup; it is not retried for
+  the new account.
+- **`read_aloud.select`** `{provider_id, model, voice}` validates the connection,
+  binding and local usability rule (key present, sign-in not known invalid),
+  model and voice before writing (for an account provider, the voice must be in
+  the provider's account list); an unusable connection is refused with
+  `missing_key` or `sign_in_invalid` and never replaces the stored choice. It
+  writes through `ReadAloudSourceStore` and answers `read_aloud.select_result` built by
+  `read_aloud_state.dart` for its own write: `provider_id`, cloud
+  `provider_name`, `model`, `model_name`, `voice`, `voice_name`, `ready` and
+  `reason` (`invalid_choice`, `not_installed`, `provider_missing`,
+  `unsupported_provider`, `unknown_model`, `unknown_voice`, `missing_key`,
+  `sign_in_invalid`). Choosing local again works and clears the cloud choice.
+- **Provider page row**: `ProviderPageProjection` takes `readAloudSnapshot`
+  (read by `readReadAloudSettingsSnapshot` in `di_read_aloud.dart` from the
+  same state builder)
+  and reports the `read_aloud` task row with `state: chosen`, `executable: true`
+  when ready, or `state: not_ready` with its `reason` when not; the row carries
+  cloud `provider_instance_id` and `provider_name`, `model`, `model_name`,
+  `voice`, `voice_name` and `ready`. The row never asks the network: for an
+  account provider `voice_name` is unknown and omitted; for a fixed catalog it
+  is the voice id. Without the snapshot the row stays `not_ready`,
+  `executable: false`.
+
+## Voice sample (task 1398)
+
+`read_aloud.sample` `{request_id, reading_id, seq, provider_id, model, voice,
+language}` speaks one fixed short sentence of the given voice through the one
+session owner and answers with the ordinary `read_aloud.audio` / `done` /
+`error` ending. `language` is `ar` or `en` and selects the fixed sentence
+owned by `read_aloud_sample_cache.dart`; anything else is refused
+`unsupported_language`. The number rules of a reading hold for samples too:
+a sample carries the reading's next numbers, a stop is `read_aloud.cancel`
+with the same request id and numbers, and a stale or already-cancelled
+sample is answered `done {cancelled: true}` and never sounds. A sample never
+changes the stored choice.
+
+One sound at a time: while a reading of the same Client is live, a sample is
+refused with `read_aloud.error {code: reading_active}` and nothing is sent;
+it is never queued behind the reading. A sample of another Client queues
+normally. The Agent guarantees this producer exclusivity only — sound the
+Client has already buffered can still be playing after the reading's
+producer ended, so the page (card 861) must not ask for a sample until its
+own playback of that reading has finished.
+
+Money: one press is at most one paid request. The voice and the provider are
+proven before any synthesis — the same local checks and refusal codes as
+`read_aloud.select` (`invalid_request`, `provider_not_found`,
+`unsupported_provider`, `missing_key`, `sign_in_invalid`, `unknown_model`,
+`unknown_voice`, `provider_changed`, `failed`); for an account provider the
+voice membership is proven by the binding's bounded voice-list GET, never by
+a paid POST. A stop during validation or cache lookup prevents the paid
+request. A stop after the answer started can still bill that one request;
+a stop during staging prevents promotion, and nothing incomplete is kept.
+Complete, cacheable cloud answers are kept in `<sanadHome>/models/tts/samples/`
+under the SHA-256 of an encoded tuple (template, model, voice, language and
+sentence version). The cache reserves room before staging (2 MiB total,
+oldest last-used samples evicted first) and removes abandoned staging files
+on first use after a restart. A cache hit costs nothing. An overlapping
+press for the same sample only reads the cache: if the first press leaves no
+complete cache entry, the overlapping press ends with `sample_not_cached`
+without a second paid request. The local voice is never cached; it costs
+nothing to ask again.
+
+## Voice package commands (task 1397)
+
+`read_aloud.package` `{request_id, action}` with `action` one of `install`,
+`cancel`, `delete` manages the one Egyptian package (`eghelper`) for this
+device through `TtsVoiceStore`, driven by the same `SttInstallControl`
+dictation uses: coalesced progress, a repeated install joins the running one,
+and only an explicit `cancel` stops it. The handler is the daemon-scoped
+owner on both transports; there is no Gateway change.
+
+- **Progress**: `read_aloud.package_progress` `{package_id, received_bytes,
+  total_bytes, phase, bytes_per_second}` with `phase` one of `downloading`,
+  `verifying`, `extracting`, `activating`. `read_aloud.options` carries the
+  same snapshot as `local_models[0].install` while an install runs, so a
+  client that returns mid-download rebuilds its bar from options and then
+  follows the ticks.
+- **Exactly one ending per command**: a refused command (unknown action,
+  `unsupported_platform` — no catalog row for this device or no store wired,
+  `not_hosted` — the row's address and digest are still empty, `busy` — a
+  delete during an install or an install during a delete) answers one `error`
+  and nothing else. A failed install or delete likewise ends with one `error`.
+  A successful or cancelled install ends with one
+  `read_aloud.package_status` `{package_id, hosted, installed, installing,
+  download_bytes, installed_bytes, install?}`; a successful delete ends with
+  the same status (`installed: false`). `cancel` answers that status at once
+  (`installing: true` until the install settles).
+- **Closed codes, safe texts**: package errors carry only `invalid_request`,
+  `unsupported_platform`, `not_hosted`, `busy`, `storage_full`,
+  `checksum_mismatch`, `download_failed`, `extract_failed` or `failed`, each
+  with a fixed message. A store, transfer or filesystem message never reaches
+  the wire — it can hold a local path — and an unexpected throw maps to
+  `failed` (the shared control maps install throws to `download_failed`).
+  The store's activation failure likewise keeps its raw error out of its
+  typed message.
+- **Leaving detaches, never cancels**: the download belongs to the daemon.
+  A local close, a hosted departure and a relay loss each detach that
+  client's package channel, so it receives no further progress or ending;
+  a failed send detaches that request's route. A returning client asks
+  `read_aloud.options`, sees the live `install` snapshot, and follows the
+  running install from there. Progress and endings keep the request ID and
+  reply route that registered them; `cancel`, `delete`, and `options` never
+  replace an outstanding install reply. Excess joins on one client get `busy`.
+
+## Voice-only providers: ElevenLabs and Cartesia (task 1383)
+
+The official pages were read on **2027-01-01**:
+
+- <https://elevenlabs.io/docs/api-reference/text-to-speech/convert>,
+  <https://elevenlabs.io/docs/api-reference/voices/search>,
+  <https://elevenlabs.io/docs/api-reference/authentication>,
+  <https://elevenlabs.io/docs/overview/models> and
+  <https://elevenlabs.io/pricing/api>.
+- <https://docs.cartesia.ai/api-reference/tts/bytes>,
+  <https://docs.cartesia.ai/api-reference/voices/list>,
+  <https://docs.cartesia.ai/use-the-api/api-conventions> and
+  <https://docs.cartesia.ai/pricing>.
+
+Both providers are generic API-key catalog rows with the `read_aloud` ability
+only (shown as Speech), no chat and no model discovery: `elevenlabs`
+(`https://api.elevenlabs.io`, key page
+<https://elevenlabs.io/app/developers/api-keys>) and `cartesia`
+(`https://api.cartesia.ai`, key page <https://play.cartesia.ai/keys>). Their
+key check spends no credits and needs no synthesis or user-read permission:
+ElevenLabs `GET /v2/voices?page_size=1` with `xi-api-key`, and Cartesia
+`GET /voices?limit=1` with `X-API-Key` and `Cartesia-Version: 2026-08-14`
+(Cartesia credits are used only by successful TTS, STT and Infill requests).
+A key restricted to Text to Speech and Voices Read therefore becomes ready.
+The key check follows no redirect at all: a same-origin or cross-origin `3xx`
+is one dispatch and a failed verification, never a replayed key header. A
+`401`/`403` refuses the key definitively; `429`, a network error and `5xx`
+leave the connection status untouched.
+
+- **ElevenLabs binding:** `POST /v1/text-to-speech/{voice_id}` with
+  `xi-api-key`, query `output_format=pcm_24000` (raw 24 kHz 16-bit
+  little-endian mono PCM), body `text` and `model_id` (`eleven_v4` default,
+  plus `eleven_v4_turbo`, `eleven_v3`, `eleven_multilingual_v2`,
+  `eleven_flash_v2_5`). The voice id is one strict path segment
+  (`^[A-Za-z0-9_-]{1,64}$`) checked before any request. The official page
+  states only PCM and WAV at 44.1 kHz need the Pro tier or above, so
+  `pcm_24000` is allowed on every plan that can use the API; the Free plan
+  lists API access.
+- **Cartesia binding:** `POST /tts/bytes` with `X-API-Key`,
+  `Cartesia-Version: 2026-08-14` and body `model_id` (`sonic-3.6` default,
+  plus `sonic-3.5`, `sonic-3`, `sonic-latest`), `transcript`, `voice: {id}`
+  and `output_format {container: raw, encoding: pcm_s16le, sample_rate:
+  24000}`. Both bindings decode the answer as raw PCM and require a complete
+  HTTP frame: the Content-Length must be reached or the chunked encoding must
+  end with its terminal chunk. A close-delimited answer, an even cut, an
+  empty or an odd-length body fails as `failed` with no second POST. There is
+  no default account voice; the stored choice names one.
+- **Account voices:** `CloudTtsBinding.voices` asks the provider only when
+  called (the voice list, or a sentence that must prove its voice; never
+  setup or readiness). Each provider makes one bounded GET — ElevenLabs
+  `GET /v2/voices?page_size=100` with `xi-api-key`, Cartesia
+  `GET /voices?limit=100` with the two headers above. The GET has one
+  wall-clock deadline from open through the last byte and closes its HTTP
+  client when it expires; overlapping misses of the same connection and
+  credential share one GET. Results are cached in memory for five minutes
+  per connection and credential, at most 100 voices, and expired entries
+  leave the cache instead of lingering; the cache identity stores a SHA-256
+  credential digest, never the raw key. The list is ordered Arabic first,
+  Egyptian before other Arabic, then provider order; id, name,
+  provider-stated language/accent tokens and gender only when stated. The
+  engine refuses a voice that is not in that list before the paid POST.
+
+## Cloud voice: OpenRouter (task 1393)
+
+The official pages were read on **2027-01-01**:
+<https://openrouter.ai/docs/guides/overview/multimodal/tts>,
+<https://openrouter.ai/api/v1/audio/speech/models> (the public keyless speech
+catalog), <https://openrouter.ai/api/v1/models?output_modalities=speech>,
+<https://openrouter.ai/docs/api-reference/limits> and
+<https://openrouter.ai/docs/api-reference/errors>, with Google's speech guide
+<https://ai.google.dev/gemini-api/docs/speech-generation>. No live or paid
+request was made.
+
+OpenRouter is not a new connection: the present `openrouter` row keeps chat and
+declares the ability `speech` (`read_aloud`, wire `cloud`) beside it, which is
+shown as Speech on that row. The binding is
+`agent/lib/infrastructure/tts/openrouter_tts_binding.dart`, one more part file
+with one binding object.
+
+**Fixed table, no network catalog.** As the Gemini, ElevenLabs and Cartesia
+bindings pin theirs, the table names the seven models the public speech list
+named on **2027-01-01** (`kOpenRouterSpeechTableReadOn`) with their voices:
+`google/gemini-2.5-pro-tts`, `google/gemini-2.5-flash-tts`,
+`google/gemini-3.8-flash-lite-tts` (default, voice `Kore`),
+`google/gemini-3.8-flash-tts`, `google/gemini-3.1-flash-tts-preview`,
+`microsoft/mai-voice-2.1` and `microsoft/mai-voice-2.1-flash`. Each Gemini
+model carries the 30 prebuilt voice names; the two MAI-Voice models carry the
+97 locale-prefixed ids `<locale>-<Name>:<Model>`. No request is made to read
+the catalog, and a model or a voice outside the table is refused as `failed`
+before any request, so a model the list names later needs this table updated
+from the official pages.
+
+**Raw 24 kHz mono 16-bit PCM only.** OpenRouter states 24 kHz mono for Gemini
+TTS (`wav`) and for MAI-Voice (`pcm`, 24 kHz mono); Google's own speech guide
+documents Gemini TTS native headerless signed 16-bit little-endian 24 kHz mono
+PCM, which supports the route but is not a measured OpenRouter response. The
+guide states 44.1 kHz mono PCM for HeyGen Voice and no PCM sample rate for
+ElevenLabs or any other model, so none of those is offered.
+
+- **Request:** one `POST https://openrouter.ai/api/v1/audio/speech` with
+  `Authorization: Bearer <key>`, `Content-Type: application/json` and body
+  `model`, `input`, `voice`, `response_format: pcm`, `stream_format: audio`
+  and `output_delivery: stream` — the raw audio byte stream, never the signed
+  URL. The answer must be a complete HTTP frame (Content-Length reached or
+  chunked end) **and** carry the documented media type `audio/pcm`: a
+  complete 200 of another type gives no sound and no `done`, because the wire
+  distinguishes `audio/pcm` from JSON, WAV, MP3 and SSE. No container parser
+  and no resampler exist here.
+- **Voices and language:** the Gemini voices carry the languages Google's
+  speech-generation page states for the two 3.8 models (Egyptian Arabic among
+  them); the 2.5 and 3.1 models state none. A MAI-Voice id carries the locale
+  prefix the guide names as its language; the current Azure catalog advertises
+  **no Arabic or Egyptian locale**. The shared ordering still ranks Egyptian
+  first, then other Arabic, then provider order.
+- **Key check and failures:** the binding names `GET /api/v1/key` (any API
+  key, no credits) as its cheap key check, but this row declares chat, so the
+  shared verifier proves the key through its chat discovery and never calls
+  that voice-only hook. The page maps `401` to invalid credentials, `402` to
+  insufficient credits and `429` to rate limited; through the shared engine
+  `429` is `limit` and `401`/`402` are `failed` with the status in the message
+  and never the key. A cut raw answer fails with no second POST.
+- **Price per 1,000 input characters** (public pricing list, 2027-01-01).
+  Gemini bills per text input and audio output token, so these are estimates
+  under 250 input tokens plus 65 seconds of audio at 25 audio tokens/second;
+  real tokenization and duration vary. MAI-Voice bills per input character and
+  is a direct conversion.
+
+  | Model | Price per 1,000 characters |
+  |---|---|
+  | `google/gemini-3.8-flash-lite-tts` (default) | ~$0.00988 |
+  | `google/gemini-3.8-flash-tts` | ~$0.01475 |
+  | `google/gemini-2.5-flash-tts` | ~$0.01638 |
+  | `google/gemini-2.5-pro-tts` | ~$0.03275 |
+  | `google/gemini-3.1-flash-tts-preview` | ~$0.03275 |
+  | `microsoft/mai-voice-2.1-flash` | $0.015 |
+  | `microsoft/mai-voice-2.1` | $0.022 |
+
+### No OpenAI voice (task 1393)
+
+Checked first on **2027-01-01**:
+<https://developers.openai.com/api/docs/models/gpt-4o-mini-tts> and
+<https://developers.openai.com/api/docs/deprecations>. `gpt-4o-mini-tts` (with
+its snapshots) and `tts-1`/`tts-1-hd` are **Deprecated**, shut down on
+**2027-01-06**, and the listed replacement (`gpt-realtime-2.1-mini`) is a
+Realtime API model that the deprecations page states **cannot run on
+`/v1/audio/speech`**. The model catalog names no other speech-generation model
+on that endpoint. No OpenAI voice binding is built; the deprecation date and
+this fact are recorded here instead.
+
+## Cloud voice: Groq and Deepgram (task 1394)
+
+The official pages were read on **2027-01-01**:
+
+- <https://console.groq.com/docs/text-to-speech>,
+  <https://console.groq.com/docs/text-to-speech/orpheus>,
+  <https://console.groq.com/docs/model/canopylabs/orpheus-v1-english> and
+  <https://console.groq.com/docs/model/canopylabs/orpheus-arabic-saudi>.
+- <https://developers.deepgram.com/reference/text-to-speech-api>,
+  <https://developers.deepgram.com/docs/tts-models> and
+  <https://developers.deepgram.com/docs/text-to-speech>.
+
+Both providers are connections already used for transcription; the
+`read_aloud` ability (wire `cloud`) is added to their templates beside the
+present abilities (Groq `chat`, `transcription`; Deepgram `transcription`).
+Their verification is unchanged: Groq keeps chat model discovery and Deepgram
+keeps the cheap `GET /v1/projects` on the instance's own base. Only a template
+whose non-chat ability is `read_aloud` alone (ElevenLabs, Cartesia) uses the
+binding's key check. No live or paid request was made; fixtures only.
+
+- **Groq binding** (`agent/lib/infrastructure/tts/groq_tts_binding.dart`):
+  `POST https://api.groq.com/openai/v1/audio/speech` with
+  `Authorization: Bearer` and body `model`, `input`, `voice`,
+  `response_format: "wav"` (the only format the page lists). Models:
+  `canopylabs/orpheus-v1-english` (default; voices `autumn` default, `diana`,
+  `hannah`, `austin`, `daniel`, `troy`) and
+  `canopylabs/orpheus-arabic-saudi` (voices `abdullah`, `fahad`, `sultan`,
+  `lulwa`, `noura`, `aisha`); a voice belongs to its model only. One request
+  carries at most 200 characters. Only WAV is proven, so the answer is read
+  strictly: RIFF/WAVE, a `fmt ` chunk of PCM (format 1), mono, 16-bit, 24 kHz
+  — any other container, channel count, bit depth or sample rate is a clear
+  `failed` before any sound — then the `data` chunk is streamed without a
+  resampler, unknown chunks are skipped with their pad byte, and an unfinished
+  RIFF container (including any trailing chunks) or a chunk outside its
+  declared boundary fails. The offline fixture is
+  `agent/test/tts/fixtures/groq_orpheus.wav`. **Long sentences:** the Agent
+  splits a 201–250 character Client sentence at whitespace into two parts of
+  at most 200 characters. It starts the second POST only after a complete
+  first WAV and HTTP frame. Stop aborts the current POST and prevents any
+  unsent part; an error in either part fails the whole sentence without retry.
+  A sentence without a valid split is refused before the first POST.
+- **Deepgram binding** (`agent/lib/infrastructure/tts/deepgram_tts_binding.dart`):
+  `POST https://api.deepgram.com/v1/speak` with `Authorization: Token`, query
+  `model` (the Aura voice id), `encoding=linear16`, `sample_rate=24000`,
+  `container=none`, and body `{text}` at most 2,000 characters. The models are
+  the two Aura families `aura-2` (default; voice `aura-2-thalia-en` default)
+  and `aura-1`; the fixed catalog lists the 102 voices the page publishes with
+  their provider-stated locale (`en-us`, `en-gb`, `en-au`, `en-ph`, `en-ie`,
+  `es-es`, `es-mx`, `es-co`, `es-419`, `es-ar`, `de-de`, `fr-fr`, `nl-nl`,
+  `it-it`, `ja-jp`), base language token and stated gender. Aura lists no
+  Arabic: the language stands on each voice, and an Arabic sentence is
+  answered `unsupported_language` by the engine before any request (never a
+  paid call). The answer is raw linear16 24 kHz and requires a complete HTTP
+  frame.
+
+Published USD per 1,000 characters (pay as you go, checked 2027-01-01):
+[Groq Orpheus](https://console.groq.com/docs/text-to-speech/orpheus#pricing)
+English **$0.022**, Arabic Saudi **$0.040**;
+[Deepgram Aura](https://deepgram.com/product/text-to-speech) Aura-1 **$0.015**,
+Aura-2 **$0.030**. Volume or contract rates may differ.

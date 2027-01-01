@@ -405,6 +405,8 @@ void main() {
                   String? errorCode,
                   Map<String, dynamic>? background,
                   bool? backgroundMove,
+                  String? displayError,
+                  bool? executionStarted,
                 }) async {
                   timeoutEvents.add({
                     'is_start': isStart,
@@ -869,6 +871,8 @@ void main() {
                       String? errorCode,
                       Map<String, dynamic>? background,
                       bool? backgroundMove,
+                      String? displayError,
+                      bool? executionStarted,
                     }) async {
                       timeoutEvents.add({
                         'is_start': isStart,

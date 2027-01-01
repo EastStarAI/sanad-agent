@@ -141,6 +141,12 @@ class AgentToCanonical {
         // Typed outcome (for example permission_denied: the tool never ran).
         'errorCode': ?(response.message.toolResult?.errorCodeWire ??
             terminalMetadata?['error_code']?.toString()),
+        // User-facing failure text when the result text also carries
+        // model-directed instructions. Additive; older readers ignore it.
+        if ((response.message.toolResult?.displayError ??
+                terminalMetadata?['display_error'])
+            case final String displayError when displayError.isNotEmpty)
+          'displayError': displayError,
         'status': response.isToolCancelled
             ? 'cancelled'
             : (response.isToolError ? 'error' : 'done'),

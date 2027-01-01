@@ -267,6 +267,10 @@ class CanonicalEventTypes {
   static const String toolPermissionRequest = 'tool_permission_request';
   static const String toolPermissionResponse = 'tool_permission_response';
   static const String toolPermissionResolved = 'tool_permission_resolved';
+
+  /// Additive evidence that an allowed tool call really began running (after
+  /// its permission gate, or with no ask). An older Client ignores it.
+  static const String toolExecutionStarted = 'tool_execution_started';
   static const String platformToolCall = 'platform_tool_call';
   static const String platformToolResult = 'platform_tool_result';
 
@@ -571,9 +575,27 @@ class CanonicalEventTypes {
   // ── Task 1348: read aloud ────────────────────────────────────────────
   static const String readAloudSpeak = 'read_aloud.speak';
   static const String readAloudCancel = 'read_aloud.cancel';
+  static const String readAloudState = 'read_aloud.state';
+  static const String readAloudStateResult = 'read_aloud.state_result';
   static const String readAloudAudio = 'read_aloud.audio';
   static const String readAloudDone = 'read_aloud.done';
   static const String readAloudError = 'read_aloud.error';
+
+  // ── Task 1384: read aloud voice list and choice ─────────────────────
+  static const String readAloudOptions = 'read_aloud.options';
+  static const String readAloudVoices = 'read_aloud.voices';
+  static const String readAloudSelect = 'read_aloud.select';
+  static const String readAloudOptionsResult = 'read_aloud.options_result';
+  static const String readAloudVoicesResult = 'read_aloud.voices_result';
+  static const String readAloudSelectResult = 'read_aloud.select_result';
+
+  // ── Task 1398: read aloud voice sample ───────────────────────────────
+  static const String readAloudSample = 'read_aloud.sample';
+
+  // ── Task 1397: read aloud voice package install ──────────────────────
+  static const String readAloudPackage = 'read_aloud.package';
+  static const String readAloudPackageProgress = 'read_aloud.package_progress';
+  static const String readAloudPackageStatus = 'read_aloud.package_status';
 }
 
 /// Additive `background` block carried on an existing tool event (Plan 252).
@@ -650,9 +672,5 @@ abstract final class BackgroundTaskSourceWire {
     state,
     startedAt,
   };
-  static const Set<String> optionalItemKeys = {
-    movedAt,
-    finishedAt,
-    runtimeMs,
-  };
+  static const Set<String> optionalItemKeys = {movedAt, finishedAt, runtimeMs};
 }

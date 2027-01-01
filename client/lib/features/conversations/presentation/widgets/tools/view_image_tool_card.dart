@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -8,14 +7,19 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/presentation/widgets/media/conversation_image_catalog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/image_lightbox.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/media_failure_surface.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/media/media_hydration.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
+
+export 'package:sanad_client/features/conversations/presentation/widgets/media/media_failure_surface.dart'
+    show UnavailableViewImage;
 
 /// Reusable card widget for presenting image media results (view_image and
 /// media-bearing system_screenshot).
 ///
-/// Encapsulates independent hydration, thumbnail aspect-ratio presentation,
-/// max-height constraint, tap-to-lightbox, loading progress, and unavailable/error states.
+/// Encapsulates thumbnail aspect-ratio presentation, max-height constraint,
+/// tap-to-lightbox, and the shared media hydration, loading, unavailable and
+/// retry states.
 class ViewImageToolCard extends StatefulWidget {
   const ViewImageToolCard({
     super.key,
@@ -33,73 +37,6 @@ class ViewImageToolCard extends StatefulWidget {
 }
 
 class _ViewImageToolCardState extends State<ViewImageToolCard> {
-  ViewImageMediaLoad? _load;
-
-  /// Why this row has no load at all, so a permanent condition is stated as
-  /// such instead of being reported like a transport failure.
-  MediaLoadFailure? _blocked;
-
-  @override
-  void initState() {
-    super.initState();
-    _startLoad();
-  }
-
-  @override
-  void didUpdateWidget(covariant ViewImageToolCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.event.viewImageMedia?.mediaId != widget.event.viewImageMedia?.mediaId ||
-        oldWidget.event.viewImageMedia?.isAvailable != widget.event.viewImageMedia?.isAvailable ||
-        oldWidget.event.sessionId != widget.event.sessionId ||
-        oldWidget.event.status != widget.event.status ||
-        oldWidget.event.isError != widget.event.isError) {
-      _load?.cancel();
-      _startLoad();
-    }
-  }
-
-  void _startLoad() {
-    _load = null;
-    _blocked = null;
-    final media = widget.event.viewImageMedia;
-    final sessionId = widget.event.sessionId ?? '';
-    if (media == null || sessionId.isEmpty) {
-      _blocked = MediaLoadFailure.unavailable;
-      return;
-    }
-    if (!media.isAvailable) {
-      // The descriptor is the authoritative statement that the media is gone.
-      _blocked = MediaLoadFailure.permanentlyMissing;
-      return;
-    }
-    final loader = widget.loader ?? ViewImageMediaRepository.local();
-    _load = loader.load(media: media, sessionId: sessionId);
-  }
-
-  /// Re-runs hydration after a temporary failure. The retry is user-initiated
-  /// and goes through the same loader, so it is admitted like any other load.
-  void _retry() {
-    if (!mounted) return;
-    _load?.cancel();
-    setState(_startLoad);
-  }
-
-  Widget _failureSurface(BuildContext context, MediaLoadFailure failure) => switch (failure) {
-    MediaLoadFailure.temporarilyUnavailable => TemporaryMediaSurface(
-      message: AppLocalizations.of(context)!.mediaImageTemporaryFailure,
-      retryKey: const Key('view_image_retry'),
-      onRetry: _retry,
-    ),
-    MediaLoadFailure.permanentlyMissing => const UnavailableViewImage(permanentlyMissing: true),
-    MediaLoadFailure.unavailable => const UnavailableViewImage(),
-  };
-
-  @override
-  void dispose() {
-    _load?.cancel();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     if (widget.event.status == EventStatus.running) {
@@ -110,11 +47,21 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
     }
 
     final media = widget.event.viewImageMedia;
-    if (media != null) {
-      return _buildMediaContent(context, media);
-    }
+    if (media == null) return const UnavailableViewImage();
 
-    return const UnavailableViewImage();
+    return MediaHydration(
+      media: media,
+      sessionId: widget.event.sessionId ?? '',
+      statusToken: widget.event.status,
+      loader: widget.loader,
+      retryKey: const Key('view_image_retry'),
+      loadingBuilder: (_) => const SizedBox(
+        key: Key('view_image_loading'),
+        height: 120,
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      builder: (context, bytes) => _buildMediaContent(context, media, bytes),
+    );
   }
 
   Widget _buildRunning(BuildContext context) {
@@ -188,54 +135,35 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
     );
   }
 
-  Widget _buildMediaContent(BuildContext context, ViewImageMedia media) {
-    final load = _load;
-    if (load == null) return _failureSurface(context, _blocked ?? MediaLoadFailure.unavailable);
-
-    return FutureBuilder<Uint8List>(
-      future: load.bytes,
-      initialData: load.cachedBytes,
-      builder: (context, snapshot) {
-        final error = snapshot.error;
-        if (error != null) return _failureSurface(context, classifyMediaLoadFailure(error));
-        final bytes = snapshot.data;
-        if (bytes == null) {
-          return const SizedBox(
-            key: Key('view_image_loading'),
-            height: 120,
-            child: Center(child: CircularProgressIndicator()),
-          );
-        }
-        return Semantics(
-          button: true,
-          label: AppLocalizations.of(context)!.openViewImagePreview,
-          child: InkWell(
-            key: const Key('view_image_thumbnail'),
+  Widget _buildMediaContent(BuildContext context, ViewImageMedia media, Uint8List bytes) {
+    return Semantics(
+      button: true,
+      label: AppLocalizations.of(context)!.openViewImagePreview,
+      child: InkWell(
+        key: const Key('view_image_thumbnail'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _showLightbox(context, bytes),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: widget.minWidth ?? 0,
+            minHeight: 120,
+            maxHeight: 280,
+          ),
+          child: ClipRRect(
             borderRadius: BorderRadius.circular(12),
-            onTap: () => _showLightbox(context, bytes),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minWidth: widget.minWidth ?? 0,
-                minHeight: 120,
-                maxHeight: 280,
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: AspectRatio(
-                  aspectRatio: media.width / media.height,
-                  child: Image.memory(
-                    bytes,
-                    fit: BoxFit.contain,
-                    gaplessPlayback: true,
-                    semanticLabel: 'View Image thumbnail',
-                    errorBuilder: (_, _, _) => const UnavailableViewImage(),
-                  ),
-                ),
+            child: AspectRatio(
+              aspectRatio: media.width / media.height,
+              child: Image.memory(
+                bytes,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                semanticLabel: 'View Image thumbnail',
+                errorBuilder: (_, _, _) => const UnavailableViewImage(),
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -283,31 +211,5 @@ class _ViewImageToolCardState extends State<ViewImageToolCard> {
 
   static bool _looksLikePayload(String text) {
     return text.startsWith('{') || text.startsWith('[') || text.startsWith('data:image') || text.startsWith('base64');
-  }
-}
-
-class UnavailableViewImage extends StatelessWidget {
-  const UnavailableViewImage({super.key, this.permanentlyMissing = false});
-
-  /// States a known permanent absence instead of a generic unavailable answer.
-  final bool permanentlyMissing;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final label = permanentlyMissing ? l10n.mediaImageNoLongerAvailable : l10n.mediaImageUnavailable;
-    return Container(
-      key: Key(permanentlyMissing ? 'view_image_no_longer_available' : 'view_image_unavailable'),
-      constraints: const BoxConstraints(minHeight: 96),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Semantics(
-        label: label,
-        child: Text(label),
-      ),
-    );
   }
 }

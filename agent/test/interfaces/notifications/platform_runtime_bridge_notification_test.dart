@@ -221,6 +221,27 @@ void main() {
       },
     );
 
+    test('a report carries the authenticated origin platform into the profile', () {
+      final harness = _Harness();
+      expect(harness.profiles.platformFor(_instance), ClientDevicePlatform.unknown);
+
+      expect(
+        harness.bridge.handleProtocolEvent(
+          CanonicalEvent(
+            type: CanonicalEventTypes.notificationDeviceUsed,
+            payload: const {
+              'client_instance_id': _instance,
+              'client_kind': 'mobile',
+              'platform_family': 'ios',
+            },
+          ),
+        ),
+        isTrue,
+      );
+
+      expect(harness.profiles.platformFor(_instance), ClientDevicePlatform.phone);
+    });
+
     test('a CLI-originated ask fans out immediately with no timer', () async {
       final harness = _Harness()..registerOrigin(family: PlatformFamily.cli);
       final pending = harness.ask();

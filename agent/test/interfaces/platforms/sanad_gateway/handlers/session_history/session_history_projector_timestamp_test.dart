@@ -64,9 +64,10 @@ void main() {
             rowId: 3,
             message: Message(
               role: MessageRole.tool,
-              content: 'ok',
+              content: 'quota reached Ask the user to resolve this before trying again.',
               toolCallId: 'call-1',
               metadata: {
+                'display_error': 'quota reached',
                 'started_at': startedLocal.toIso8601String(),
                 'terminal_at': terminalLocal.toIso8601String(),
                 'runtime_ms': 5000,
@@ -150,6 +151,8 @@ void main() {
         expectedUtc: terminalLocal.toUtc(),
       );
       expect(toolResult['runtime_ms'], 5000);
+      expect(toolResult['displayError'], 'quota reached');
+      expect(toolResult['output'], contains('Ask the user to resolve this'));
 
       final thought = rows.firstWhere((row) => row['type'] == 'thought');
       expectUtcWireInstant(
@@ -394,4 +397,52 @@ void main() {
     );
     expect(allowedRow.containsKey('background_move'), isFalse);
   });
+
+  test('projects additive execution_started on a running call with progress evidence', () {
+    const projector = SessionHistoryProjector(toolCallOriginLookup: _noToolOrigin);
+    Map<String, dynamic> project(Map<String, dynamic> progress) {
+      final projection = projector.project(
+        sessionId: 'session-1',
+        persistedMessages: [
+          PersistedMessage(
+            rowId: 1,
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'Running',
+              toolCalls: [
+                ToolCall(
+                  id: 'call-1',
+                  name: 'generate_image',
+                  arguments: const {'prompt': 'forest'},
+                ),
+              ],
+            ),
+          ),
+        ],
+        followingMessage: null,
+        baseTime: DateTime.utc(2026, 12, 23, 10),
+        sessionMetadata: null,
+        activeContinuation: {
+          'currently_executing_tools': ['call-1'],
+          'executing_tool_progress': {'call-1': progress},
+        },
+      );
+      return projection.messages.singleWhere((entry) => entry['type'] == 'tool_use');
+    }
+
+    final started = project(const {
+      'tool_name': 'generate_image',
+      'execution_started': true,
+    });
+    expect(started['status'], 'running');
+    expect(started['execution_started'], isTrue);
+
+    final awaiting = project(const {
+      'tool_name': 'generate_image',
+      'request_sent': true,
+    });
+    expect(awaiting['status'], 'running');
+    expect(awaiting.containsKey('execution_started'), isFalse);
+  });
+
 }

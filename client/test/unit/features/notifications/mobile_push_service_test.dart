@@ -14,6 +14,8 @@ import 'package:sanad_client/features/conversations/domain/stores/device_convers
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/notifications/application/mobile_push_service.dart';
 import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
+import 'package:sanad_client/features/notifications/application/notification_presence_store.dart';
+import 'package:sanad_client/features/notifications/application/notification_seen_owner.dart';
 import 'package:sanad_client/features/notifications/application/notification_service.dart';
 import 'package:sanad_client/features/notifications/domain/models/delivered_push_ask.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_push_message.dart';
@@ -86,6 +88,7 @@ class _FakeTransport implements MobilePushTransport {
   MobilePushMessage? initial;
   List<MobilePushMessage> pendingInteractions = <MobilePushMessage>[];
   Completer<void>? takePendingGate;
+  Completer<void>? deliveredGate;
   final List<String> ackedTapIds = <String>[];
   final List<String?> visibleSessions = <String?>[];
   final List<String> callOrder = <String>[];
@@ -138,6 +141,8 @@ class _FakeTransport implements MobilePushTransport {
   @override
   Future<List<DeliveredPushAsk>> deliveredAsks() async {
     callOrder.add('delivered');
+    final gate = deliveredGate;
+    if (gate != null) await gate.future;
     return List<DeliveredPushAsk>.from(delivered);
   }
 
@@ -2248,6 +2253,8 @@ void main() {
       Future<List<DeviceConfig>?> Function()? awaitReady,
       bool Function(DeliveredPushAsk ask)? isAskResolvedByReplay,
       Duration? deliveredReadTimeout,
+      NotificationSeenOwner? seenOwner,
+      NotificationPresenceStore? presenceStore,
     }) {
       return MobilePushService(
         transport: transport,
@@ -2258,7 +2265,8 @@ void main() {
           respondToAsk: (_, __, ___) async => true,
           clock: () => now,
         ),
-        readPresence: () => presence,
+        readPresence: () => presenceStore?.presence ?? presence,
+        seenOwner: seenOwner,
         isAppInForeground: () => presence.windowVisible,
         isAuthenticated: () => authenticated,
         readSessionKey: readSessionKey ?? () => 'acct-1:1',
@@ -2436,6 +2444,234 @@ void main() {
 
       expect(transport.removed.map((entry) => entry.kind), <String>['permission_request']);
       await withdrawalService.dispose();
+    });
+
+    // Tray-registered finished work (card 1402): a reply that arrived while
+    // the app was asleep was never a live event, so the tray entry itself
+    // must register the result with the seen owner on open/resume/open.
+    ({NotificationPresenceStore store, NotificationSeenOwner owner, List<(NotificationSeenItem, bool)> reports})
+    buildSeenHarness({void Function(NotificationSeenItem item, bool seen)? onSeen}) {
+      final store = NotificationPresenceStore();
+      final reports = <(NotificationSeenItem, bool)>[];
+      final owner = NotificationSeenOwner(
+        presence: store,
+        isPhone: true,
+        clock: () => now,
+        onSeenChanged: onSeen ?? (item, seen) => reports.add((item, seen)),
+      );
+      addTearDown(() async {
+        owner.dispose();
+        await store.dispose();
+      });
+      return (store: store, owner: owner, reports: reports);
+    }
+
+    void showSurface({required NotificationPresenceStore store, required String sessionId, bool atEnd = true}) {
+      store.setWindowVisible(true);
+      store.reportConversationSurface(deviceId: 'cloud-1', sessionId: sessionId);
+      store.reportConversationTail(atEnd);
+    }
+
+    test('asleep arrival opened at the end reports seen once and leaves the tray', () async {
+      final seen = buildSeenHarness();
+      showSurface(store: seen.store, sessionId: 's1');
+      transport.delivered = <DeliveredPushAsk>[
+        ask('s1', 'r1', kind: 'completed', eventId: 'e1', deviceId: 'cloud-1'),
+      ];
+      final reconcileService = buildReconcileService(seenOwner: seen.owner, presenceStore: seen.store);
+
+      await reconcileService.reconcileDeliveredAsks();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(seen.reports, hasLength(1));
+      expect(seen.reports.single.$1.sessionId, 's1');
+      expect(seen.reports.single.$1.requestId, 'r1');
+      expect(seen.reports.single.$2, isTrue);
+      expect(transport.removed.map((entry) => entry.requestId), <String>['r1']);
+
+      // A second reconcile over the same tray listing reports nothing again.
+      await reconcileService.reconcileDeliveredAsks();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.reports, hasLength(1));
+      expect(transport.removed, hasLength(1));
+      await reconcileService.dispose();
+    });
+
+    test('opened scrolled up stays until the end is reached, then reports and leaves', () async {
+      final seen = buildSeenHarness();
+      showSurface(store: seen.store, sessionId: 's1', atEnd: false);
+      transport.delivered = <DeliveredPushAsk>[ask('s1', 'r1', kind: 'completed', deviceId: 'cloud-1')];
+      final reconcileService = buildReconcileService(seenOwner: seen.owner, presenceStore: seen.store);
+
+      await reconcileService.reconcileDeliveredAsks();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.reports, isEmpty);
+      expect(transport.removed, isEmpty);
+
+      seen.store.reportConversationTail(true);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(seen.reports, hasLength(1));
+      expect(seen.reports.single.$2, isTrue);
+      expect(transport.removed.map((entry) => entry.requestId), <String>['r1']);
+      await reconcileService.dispose();
+    });
+
+    test('another conversation result stays until that conversation opens at its end', () async {
+      final seen = buildSeenHarness();
+      showSurface(store: seen.store, sessionId: 'other');
+      transport.delivered = <DeliveredPushAsk>[ask('s1', 'r1', kind: 'failed', deviceId: 'cloud-1')];
+      final reconcileService = buildReconcileService(seenOwner: seen.owner, presenceStore: seen.store);
+
+      await reconcileService.reconcileDeliveredAsks();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.reports, isEmpty);
+      expect(transport.removed, isEmpty);
+
+      showSurface(store: seen.store, sessionId: 's1');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(seen.reports, hasLength(1));
+      expect(transport.removed.map((entry) => entry.requestId), <String>['r1']);
+      await reconcileService.dispose();
+    });
+
+    test('seen tray result leaves locally even when the Agent no longer knows it', () async {
+      // The seen callback reaches no Agent (restarted, item forgotten): the
+      // local tray copy must still leave on this device.
+      final seen = buildSeenHarness(onSeen: (_, _) {});
+      showSurface(store: seen.store, sessionId: 's1');
+      transport.delivered = <DeliveredPushAsk>[ask('s1', 'r1', kind: 'completed', deviceId: 'cloud-1')];
+      final reconcileService = buildReconcileService(seenOwner: seen.owner, presenceStore: seen.store);
+
+      await reconcileService.reconcileDeliveredAsks();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(transport.removed.map((entry) => entry.requestId), <String>['r1']);
+      await reconcileService.dispose();
+    });
+
+    test('live and tray registration of the same result are one sighting', () async {
+      final seen = buildSeenHarness();
+      showSurface(store: seen.store, sessionId: 'other');
+      final livePayload = NotificationPayload.fromEvent(<String, dynamic>{
+        'event': 'notification.dispatch',
+        'event_id': 'e1',
+        'session_id': 's1',
+        'device_id': 'cloud-1',
+        'payload': <String, dynamic>{
+          'kind': 'completed',
+          'urgency': 'normal',
+          'title': 'Done',
+          'body': 'Reply ready',
+          'deep_link': <String, dynamic>{'session_id': 's1', 'request_id': 'r1'},
+        },
+      });
+      expect(livePayload, isNotNull);
+      seen.owner.registerItem(livePayload!);
+      transport.delivered = <DeliveredPushAsk>[
+        // Android tray rows carry the request id and no event id.
+        ask('s1', 'r1', kind: 'completed', deviceId: 'cloud-1'),
+      ];
+      final reconcileService = buildReconcileService(seenOwner: seen.owner, presenceStore: seen.store);
+
+      await reconcileService.reconcileDeliveredAsks();
+      await Future<void>.delayed(Duration.zero);
+      showSurface(store: seen.store, sessionId: 's1');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(seen.reports.where((report) => report.$2), hasLength(1));
+      expect(transport.removed.map((entry) => entry.requestId), <String>['r1']);
+      await reconcileService.dispose();
+    });
+
+    test('tray read failure or timeout registers and removes nothing', () async {
+      final seen = buildSeenHarness();
+      showSurface(store: seen.store, sessionId: 's1');
+
+      final failing = _FailingDeliveredTransport();
+      final failingService = MobilePushService(
+        transport: failing,
+        notifications: notifications,
+        actionRouter: NotificationActionRouter(
+          readPendingAsk: asks.pendingFor,
+          openSession: (_) async => true,
+          respondToAsk: (_, __, ___) async => true,
+          clock: () => now,
+        ),
+        readPresence: () => NotificationPresence.none,
+        seenOwner: seen.owner,
+        isAppInForeground: () => true,
+        isAuthenticated: () => true,
+        readSessionKey: () => 'acct-1:1',
+        awaitReady: () async => <DeviceConfig>[DeviceConfig(id: 'agent-1', name: 'Remote')],
+        deliveredReadTimeout: const Duration(milliseconds: 20),
+        clock: () => now,
+      );
+      await failingService.reconcileDeliveredAsks();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.reports, isEmpty);
+      expect(failing.removedCount, 0);
+      await failingService.dispose();
+
+      transport.deliveredGate = Completer<void>();
+      transport.delivered = <DeliveredPushAsk>[ask('s1', 'r1', kind: 'completed', deviceId: 'cloud-1')];
+      final timeoutService = buildReconcileService(
+        seenOwner: seen.owner,
+        presenceStore: seen.store,
+        deliveredReadTimeout: const Duration(milliseconds: 20),
+      );
+      await timeoutService.reconcileDeliveredAsks();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen.reports, isEmpty);
+      expect(transport.removed, isEmpty);
+      transport.deliveredGate!.complete();
+      transport.deliveredGate = null;
+      await timeoutService.dispose();
+    });
+
+    test('account switch during the tray read reports and removes nothing', () async {
+      final seen = buildSeenHarness();
+      showSurface(store: seen.store, sessionId: 's1');
+      var sessionKey = 'acct-1:1';
+      transport.deliveredGate = Completer<void>();
+      transport.delivered = <DeliveredPushAsk>[ask('s1', 'r1', kind: 'completed', deviceId: 'cloud-1')];
+      final reconcileService = buildReconcileService(
+        seenOwner: seen.owner,
+        presenceStore: seen.store,
+        readSessionKey: () => sessionKey,
+      );
+
+      final pending = reconcileService.reconcileDeliveredAsks();
+      await Future<void>.delayed(Duration.zero);
+      sessionKey = 'acct-2:2';
+      transport.deliveredGate!.complete();
+      transport.deliveredGate = null;
+      await pending;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(seen.reports, isEmpty);
+      expect(transport.removed, isEmpty);
+      await reconcileService.dispose();
+    });
+
+    test('signed out reconcile registers and removes nothing', () async {
+      final seen = buildSeenHarness();
+      showSurface(store: seen.store, sessionId: 's1');
+      authenticated = false;
+      transport.delivered = <DeliveredPushAsk>[ask('s1', 'r1', kind: 'completed', deviceId: 'cloud-1')];
+      final reconcileService = buildReconcileService(seenOwner: seen.owner, presenceStore: seen.store);
+
+      await reconcileService.reconcileDeliveredAsks();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(seen.reports, isEmpty);
+      expect(transport.removed, isEmpty);
+      expect(transport.callOrder, isNot(contains('delivered')));
+      await reconcileService.dispose();
     });
   });
 

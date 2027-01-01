@@ -3,8 +3,9 @@
 /// Asks are raised by [PermissionNotificationBridge]. Every finished-work
 /// notification — completed, failed, scheduled result, and background task
 /// done — is decided here from an explicit outcome, so the rules that suppress
-/// noise (CLI runs, scheduled runs, muted conversations, pending work, and
-/// stopped turns) live in one place instead of in each producer.
+/// noise (CLI runs, scheduled runs, muted conversations, pending work, an
+/// open user request, and stopped turns) live in one place instead of in each
+/// producer.
 library;
 
 import '../../engine/runtime/work_notification_attribution.dart';
@@ -159,6 +160,7 @@ class WorkNotificationProducer {
     required bool Function(String sessionId) isSessionBusy,
     required bool Function(String sessionId) hasRunningBackgroundTasks,
     required bool Function(String sessionId) hasPendingBackgroundDelivery,
+    bool Function(String sessionId)? hasOpenUserRequest,
     OriginContext? Function(String sessionId)? sessionOrigin,
     bool Function(String sessionId, String runId)? hasOpenRunWork,
     ScheduledRunTerminalSink? onScheduledRunTerminal,
@@ -167,6 +169,7 @@ class WorkNotificationProducer {
        _isSessionBusy = isSessionBusy,
        _hasRunningBackgroundTasks = hasRunningBackgroundTasks,
        _hasPendingBackgroundDelivery = hasPendingBackgroundDelivery,
+       _hasOpenUserRequest = hasOpenUserRequest ?? _noOpenUserRequest,
        _sessionOrigin = sessionOrigin ?? _noOrigin,
        _hasOpenRunWork = hasOpenRunWork ?? _noOpenRunWork,
        _onScheduledRunTerminal = onScheduledRunTerminal;
@@ -176,6 +179,11 @@ class WorkNotificationProducer {
   final bool Function(String sessionId) _isSessionBusy;
   final bool Function(String sessionId) _hasRunningBackgroundTasks;
   final bool Function(String sessionId) _hasPendingBackgroundDelivery;
+
+  /// Whether a question, permission, or secret request of the conversation is
+  /// still open (including one moved to the background and waiting for the
+  /// user). Its own ask notification is the only alert until it is answered.
+  final bool Function(String sessionId) _hasOpenUserRequest;
   final OriginContext? Function(String sessionId) _sessionOrigin;
   final bool Function(String sessionId, String runId) _hasOpenRunWork;
   final ScheduledRunTerminalSink? _onScheduledRunTerminal;
@@ -189,6 +197,8 @@ class WorkNotificationProducer {
   final Map<String, String?> _activeTurnRunBySession = {};
 
   static bool _noOpenRunWork(String sessionId, String runId) => false;
+
+  static bool _noOpenUserRequest(String sessionId) => false;
 
   static OriginContext? _noOrigin(String sessionId) => null;
 
@@ -345,7 +355,8 @@ class WorkNotificationProducer {
       _isSessionBusy(sessionId) ||
       _hasQueuedEvents(sessionId) ||
       _hasRunningBackgroundTasks(sessionId) ||
-      _hasPendingBackgroundDelivery(sessionId);
+      _hasPendingBackgroundDelivery(sessionId) ||
+      _hasOpenUserRequest(sessionId);
 
   void _emit({
     required String sessionId,

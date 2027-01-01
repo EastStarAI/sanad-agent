@@ -19,6 +19,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_model_cache_service.d
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
+import 'package:sanad_agent/infrastructure/tts/cloud_tts_bindings.dart';
 
 /// State of the optional generation probe inside one verification.
 class ProbeState {
@@ -152,6 +153,10 @@ class ProviderInstanceVerifier {
     this.localProbeTimeout = defaultLocalProbeTimeout,
     http.Client? httpClient,
   }) : _httpClient = CredentialRedirectClient.wrap(httpClient ?? http.Client()),
+       _voiceCheckClient = CredentialRedirectClient.wrap(
+         httpClient ?? http.Client(),
+         followRedirects: false,
+       ),
        _cache = cache,
        _repo = repository,
        _instances = instances,
@@ -179,6 +184,10 @@ class ProviderInstanceVerifier {
   /// Credential-bearing client behind the shared redirect guard, used only
   /// for the transcription-only key check.
   final http.Client _httpClient;
+
+  /// Credential-bearing client for the voice-only key check: no redirect is
+  /// followed at all, so one 3xx is one dispatch and a failed verification.
+  final http.Client _voiceCheckClient;
 
   final _logger = Logger('ProviderInstanceVerifier');
   final ProviderModelCacheService _cache;
@@ -224,6 +233,18 @@ class ProviderInstanceVerifier {
     if (!instance.declaresChat) {
       if (instance.template!.abilities.contains(ProviderAbility.search)) {
         return _verifySearchOnly(instance);
+      }
+      // Task 1383: a voice-only template (ElevenLabs, Cartesia) proves its
+      // bound key with the binding's own cheap authenticated GET. A template
+      // that also declares transcription (Deepgram, task 1394) keeps its
+      // transcription key check on the instance's own base.
+      final voiceBinding = boundCloudTtsBinding(instance.templateId);
+      if (voiceBinding != null &&
+          instance.template!.abilities.contains(ProviderAbility.readAloud) &&
+          !instance.template!.abilities.contains(
+            ProviderAbility.transcription,
+          )) {
+        return _verifyReadAloudOnly(instance, voiceBinding);
       }
       return _verifyTranscriptionOnly(instance);
     }
@@ -395,6 +416,67 @@ class ProviderInstanceVerifier {
         return ProbeWarning.modelRejected;
       default:
         return ProbeWarning.unknown;
+    }
+  }
+
+  /// Task 1383: the whole verification of a voice-only connection.
+  ///
+  /// The binding names one cheap authenticated GET that spends no credits
+  /// and needs no synthesis permission (ElevenLabs
+  /// `GET /v2/voices?page_size=1` with `xi-api-key`; Cartesia `GET /voices`
+  /// with `limit=1`, `X-API-Key` and its version header). Its outcome maps
+  /// onto the same typed failures: `401`/`403` refuse the key definitively,
+  /// a transport failure or `5xx` stays non-definitive, and only an accepted
+  /// key marks the connection ready. Redirects are never followed: the key
+  /// travels only in the original request header.
+  Future<InstanceVerification> _verifyReadAloudOnly(
+    ProviderInstance instance,
+    CloudTtsBinding binding,
+  ) async {
+    final apiKey = _credentials.rawForResolver(instance.id)?.apiKey?.trim();
+    if (apiKey == null || apiKey.isEmpty) {
+      return _fail(
+        instance,
+        const ProviderDiscoveryError(
+          kind: ProviderFailureCategory.invalidCredential,
+          message: 'API key is missing',
+        ),
+        0,
+      );
+    }
+    Uri? uri;
+    try {
+      final spec = binding.keyCheckRequest(apiKey: apiKey);
+      uri = pinnedCloudTtsUri(binding.origin, spec.path, spec.query);
+      final response = await _voiceCheckClient
+          .get(uri, headers: spec.headers)
+          .timeout(transcriptionCheckTimeout);
+      if (response.statusCode == 200) {
+        _applyVerified(instance);
+        return const InstanceVerification(
+          success: true,
+          modelsCount: 0,
+          probeState: ProbeState.skipped,
+        );
+      }
+      _logger.fine('Voice key check refused: HTTP ${response.statusCode}');
+      final status = response.statusCode;
+      return _fail(
+        instance,
+        ProviderDiscoveryError(
+          kind: ProviderDiscoveryError.categoryForStatus(status),
+          statusCode: status,
+          message: ProviderDiscoveryError.reasonForStatus(status),
+          endpoint: ProviderDiscoveryError.sanitizeEndpoint(uri),
+        ),
+        0,
+      );
+    } catch (error) {
+      // Canonical kind only, never the exception text: a malformed key makes
+      // the header validator throw the whole header value (review 1281.1).
+      final failure = ProviderDiscoveryError.capture(error, endpoint: uri);
+      _logger.fine('Voice key check failed: ${failure.kind}');
+      return _fail(instance, failure, 0);
     }
   }
 

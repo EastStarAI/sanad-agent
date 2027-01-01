@@ -1,12 +1,12 @@
-/// The cloud read-aloud engine behind `tts_engine.dart`: one POST per sentence
-/// on the binding's pinned origin, decoded by the binding into 24 kHz mono
+/// The cloud read-aloud engine behind `tts_engine.dart`: ordered POSTs on
+/// the binding's pinned origin, decoded by the binding into 24 kHz mono
 /// 16-bit little-endian PCM.
 ///
 /// The engine is the single owner of POST, cancel, redirect, answer size and
 /// answer time limits. The key is read from the provider runtime at speak
 /// time and travels only in the request headers, never in a URL, log or
 /// error. An answer succeeds only with valid sound and the provider's own
-/// end; anything else is `failed` and never a second POST. Cancel closes the
+/// end; a failure prevents any further POST for the sentence. Cancel closes the
 /// request and the output stream at once, and late sound is dropped.
 library;
 
@@ -36,11 +36,21 @@ class CloudTtsCall {
     required this.uri,
     required this.headers,
     required this.body,
+    this.requiresCompleteHttpFrame = false,
+    this.requiredContentType,
   });
 
   final Uri uri;
   final Map<String, String> headers;
   final List<int> body;
+
+  /// Raw answers need a complete HTTP frame (Content-Length reached or the
+  /// chunked encoding ended); a close-delimited end is ambiguous.
+  final bool requiresCompleteHttpFrame;
+
+  /// The documented media type of a successful answer; when set, an answer of
+  /// any other type fails before a byte is emitted and never reports done.
+  final String? requiredContentType;
 }
 
 /// One open answer: raw response bytes in arrival order and abort.
@@ -89,6 +99,8 @@ class CloudTtsEngine implements TtsEngine {
     String? model,
     String? voice,
     CloudTtsTransport? transport,
+    this.voiceListGet,
+    this.now,
     this.maxAnswerBytes = kMaxCloudTtsAnswerBytes,
     this.answerDeadline = kCloudTtsAnswerDeadline,
   }) : model = model ?? binding.defaultModel,
@@ -107,6 +119,13 @@ class CloudTtsEngine implements TtsEngine {
   /// Voice id of the chosen voice: the stored choice's, or the binding default.
   final String voiceId;
 
+  /// Test seam for the one account-voice list GET; null uses the production
+  /// transport. The key never leaves a header.
+  final CloudTtsGet? voiceListGet;
+
+  /// Test seam for the short account-voice cache clock.
+  final DateTime Function()? now;
+
   /// Largest answer accepted; beyond it the sentence fails, never retried.
   final int maxAnswerBytes;
 
@@ -116,6 +135,8 @@ class CloudTtsEngine implements TtsEngine {
   final CloudProviderDirectory _providers;
   final CloudTtsTransport _transport;
   final Map<String, _ActiveTts> _active = <String, _ActiveTts>{};
+  final Set<String> _starting = <String>{};
+  final Set<String> _cancelledStarting = <String>{};
 
   /// The wire voices the read-aloud owner can ask for; the chosen cloud voice
   /// ([voiceId]) is what speaks.
@@ -131,31 +152,9 @@ class CloudTtsEngine implements TtsEngine {
   }) {
     late final StreamController<Uint8List> controller;
     controller = StreamController<Uint8List>(onCancel: () => _cancel(id));
+    _starting.add(id);
     unawaited(_start(id, text, controller));
     return controller.stream;
-  }
-
-  /// The one URI of [spec] on the binding's pinned HTTPS origin; a path or
-  /// query that could leave that origin is refused.
-  Uri _pinnedUri(CloudTtsBinding binding, CloudTtsRequestSpec spec) {
-    final origin = Uri.tryParse(binding.origin);
-    if (origin == null ||
-        origin.scheme != 'https' ||
-        origin.host.isEmpty ||
-        origin.path.isNotEmpty ||
-        origin.hasQuery ||
-        origin.hasFragment) {
-      throw const TtsException('failed', 'voice origin is not pinned https');
-    }
-    if (!spec.path.startsWith('/') ||
-        spec.path.startsWith('//') ||
-        spec.path.contains('://')) {
-      throw const TtsException('failed', 'voice path is not origin-relative');
-    }
-    return origin.replace(
-      path: spec.path,
-      queryParameters: spec.query.isEmpty ? null : spec.query,
-    );
   }
 
   Future<void> _start(
@@ -169,12 +168,15 @@ class CloudTtsEngine implements TtsEngine {
       unawaited(controller.close());
     }
 
-    final CloudTtsStream stream;
-    final CloudTtsDecoder decoder;
+    void closeSilently() {
+      if (!controller.isClosed) unawaited(controller.close());
+    }
+
+    bool aborted() => controller.isClosed || _cancelledStarting.contains(id);
+
+    final Iterator<CloudTtsCall> calls;
     try {
-      if (text.length > binding.maxCharacters) {
-        throw const TtsException('failed', 'sentence too long for this voice');
-      }
+      final parts = cloudTtsRequestParts(binding, text);
       final provider = _providers.find(providerId);
       final key = _providers.apiKey(providerId);
       if (provider == null ||
@@ -182,96 +184,167 @@ class CloudTtsEngine implements TtsEngine {
           key == null) {
         throw const TtsException('missing_key', 'The voice needs a stored key');
       }
-      final spec = binding.request(
-        apiKey: key,
-        model: model,
-        voice: voiceId,
-        text: text,
-      );
-      stream = _transport.open(
-        CloudTtsCall(
-          uri: _pinnedUri(binding, spec),
-          headers: spec.headers,
-          body: utf8.encode(jsonEncode(spec.body)),
-        ),
-      );
-      decoder = binding.decoder();
+      // The binding validates the voice id and builds the headers before any
+      // provider request, so a malformed id sends nothing at all.
+      calls = parts
+          .map((part) {
+            final spec = binding.request(
+              apiKey: key,
+              model: model,
+              voice: voiceId,
+              text: part,
+            );
+            return CloudTtsCall(
+              uri: pinnedCloudTtsUri(binding.origin, spec.path, spec.query),
+              headers: spec.headers,
+              body: utf8.encode(jsonEncode(spec.body)),
+              requiresCompleteHttpFrame: binding.requiresCompleteHttpFrame,
+              requiredContentType: spec.answerContentType,
+            );
+          })
+          .toList()
+          .iterator;
+      if (aborted()) {
+        closeSilently();
+        return;
+      }
+      // The binding knows the language of its voices; a text it cannot read
+      // is refused before any request is sent or any credit is spent.
+      if (!binding.acceptsLanguage(voice: voiceId, text: text)) {
+        throw const TtsException(
+          'unsupported_language',
+          'voice cannot read this language',
+        );
+      }
+      // A voice list kept on the provider account or in a public list is one
+      // bounded cached GET, asked only here (a sentence must prove its model
+      // and voice) or by the list command; a model or voice it does not list
+      // is refused before the paid POST.
+      if (binding.listsAccountVoices) {
+        final voices = await binding.voices(
+          apiKey: key,
+          providerId: providerId,
+          model: model,
+          get: voiceListGet,
+          now: now,
+        );
+        if (aborted()) {
+          closeSilently();
+          return;
+        }
+        if (!voices.any((offered) => offered.id == voiceId)) {
+          throw const TtsException(
+            'failed',
+            'voice is not offered by this provider',
+          );
+        }
+      }
     } on TtsException catch (error) {
       failNow(error);
       return;
     } on Object {
       failNow(const TtsException('failed', 'voice request failed'));
       return;
+    } finally {
+      _starting.remove(id);
+      _cancelledStarting.remove(id);
     }
 
-    final active = _ActiveTts(stream, controller);
+    final active = _ActiveTts(controller);
     _active[id] = active;
     var answerBytes = 0;
-    var soundBytes = 0;
 
     void stopActive(TtsException error) {
       if (identical(_active[id], active)) _active.remove(id);
       active.stop(error: error);
     }
 
+    void listenNext() {
+      if (active.stopped) return;
+      if (!calls.moveNext()) {
+        if (identical(_active[id], active)) _active.remove(id);
+        active.finish();
+        return;
+      }
+      final CloudTtsStream stream;
+      final CloudTtsDecoder decoder;
+      try {
+        decoder = binding.decoder();
+        stream = _transport.open(calls.current);
+        active.stream = stream;
+      } on Object {
+        stopActive(const TtsException('failed', 'voice request failed'));
+        return;
+      }
+      var soundBytes = 0;
+      active.subscription = stream.bytes.listen(
+        (chunk) {
+          if (active.stopped) return;
+          answerBytes += chunk.length;
+          if (answerBytes > maxAnswerBytes) {
+            stopActive(const TtsException('failed', 'voice answer too large'));
+            return;
+          }
+          final List<Uint8List> pieces;
+          try {
+            pieces = decoder.add(chunk);
+          } on TtsException catch (error) {
+            stopActive(error);
+            return;
+          } on Object {
+            stopActive(const TtsException('failed', 'unreadable voice answer'));
+            return;
+          }
+          for (final pcm in pieces) {
+            if (active.stopped || pcm.isEmpty) continue;
+            soundBytes += pcm.length;
+            controller.add(pcm);
+          }
+        },
+        onError: (Object error) {
+          stopActive(
+            error is TtsException
+                ? error
+                : const TtsException('failed', 'voice answer failed'),
+          );
+        },
+        onDone: () {
+          if (active.stopped) return;
+          try {
+            decoder.close();
+          } on TtsException catch (error) {
+            stopActive(error);
+            return;
+          }
+          if (soundBytes == 0 || soundBytes.isOdd) {
+            stopActive(
+              const TtsException(
+                'failed',
+                'voice answer has no complete sound',
+              ),
+            );
+            return;
+          }
+          listenNext();
+        },
+        cancelOnError: true,
+      );
+    }
+
     active.deadline = Timer(
       answerDeadline,
       () => stopActive(const TtsException('failed', 'voice answer timed out')),
     );
-    active.subscription = stream.bytes.listen(
-      (chunk) {
-        if (active.stopped) return;
-        answerBytes += chunk.length;
-        if (answerBytes > maxAnswerBytes) {
-          stopActive(const TtsException('failed', 'voice answer too large'));
-          return;
-        }
-        final List<Uint8List> pieces;
-        try {
-          pieces = decoder.add(chunk);
-        } on TtsException catch (error) {
-          stopActive(error);
-          return;
-        } on Object {
-          stopActive(const TtsException('failed', 'unreadable voice answer'));
-          return;
-        }
-        for (final pcm in pieces) {
-          if (active.stopped || pcm.isEmpty) continue;
-          soundBytes += pcm.length;
-          controller.add(pcm);
-        }
-      },
-      onError: (Object error) {
-        stopActive(
-          error is TtsException
-              ? error
-              : const TtsException('failed', 'voice answer failed'),
-        );
-      },
-      onDone: () {
-        if (active.stopped) return;
-        try {
-          decoder.close();
-        } on TtsException catch (error) {
-          stopActive(error);
-          return;
-        }
-        if (soundBytes == 0 || soundBytes.isOdd) {
-          stopActive(
-            const TtsException('failed', 'voice answer has no complete sound'),
-          );
-          return;
-        }
-        if (identical(_active[id], active)) _active.remove(id);
-        active.finish();
-      },
-      cancelOnError: true,
-    );
+    listenNext();
   }
 
   void _cancel(String id) {
-    _active.remove(id)?.stop();
+    final active = _active.remove(id);
+    if (active != null) {
+      active.stop();
+      return;
+    }
+    if (_starting.contains(id)) _cancelledStarting.add(id);
   }
 
   @override
@@ -287,9 +360,9 @@ class CloudTtsEngine implements TtsEngine {
 }
 
 class _ActiveTts {
-  _ActiveTts(this.stream, this.controller);
+  _ActiveTts(this.controller);
 
-  final CloudTtsStream stream;
+  CloudTtsStream? stream;
   final StreamController<Uint8List> controller;
   StreamSubscription<List<int>>? subscription;
   Timer? deadline;
@@ -303,7 +376,7 @@ class _ActiveTts {
     deadline?.cancel();
     deadline = null;
     unawaited(subscription?.cancel());
-    stream.abort();
+    stream?.abort();
     if (controller.isClosed) return;
     if (error != null) controller.addError(error);
     unawaited(controller.close());
@@ -368,6 +441,20 @@ class _HttpCloudTtsStream implements CloudTtsStream {
         }
         return;
       }
+      if (_call.requiredContentType != null &&
+          response.headers.contentType?.mimeType.toLowerCase() !=
+              _call.requiredContentType) {
+        throw TtsException(
+          'failed',
+          'voice answer is not ${_call.requiredContentType}',
+        );
+      }
+      if (_call.requiresCompleteHttpFrame &&
+          response.contentLength < 0 &&
+          !response.headers.chunkedTransferEncoding) {
+        throw const TtsException('failed', 'voice answer has an unclear end');
+      }
+      // HttpClient validates wire framing before decompressing the body.
       await for (final chunk in response) {
         if (_aborted || _bytes.isClosed) return;
         _bytes.add(chunk);

@@ -200,6 +200,26 @@ final class SanadPushCoreTests: XCTestCase {
         XCTAssertNil(SanadPushIdentity.ask(fromUserInfo: ["sanad_envelope": "not json"]))
     }
 
+    func testDeliveredResultIdentityIsReadFromEitherStoredShape() {
+        // A finished-work copy painted while the app slept carries no ask,
+        // but its delivered identity must still parse for tray reconciliation.
+        let envelope = #"""
+        {"payload":{"session_id":"s1","notification":{"event_id":"evt-1","request_id":"req-1","kind":"completed"}}}
+        """#
+        let presented = #"""
+        {"event_id":"evt-1","kind":"completed","session_id":"s1","request_id":"req-1"}
+        """#
+        let expected = SanadPushAskIdentity(
+            sessionId: "s1",
+            kind: "completed",
+            eventId: "evt-1",
+            requestId: "req-1"
+        )
+
+        XCTAssertEqual(SanadPushIdentity.ask(fromUserInfo: ["sanad_envelope": envelope]), expected)
+        XCTAssertEqual(SanadPushIdentity.ask(fromUserInfo: ["payload": presented]), expected)
+    }
+
     func testWithdrawalRemovesOnlyItsOwnAsk() {
         let withdraw = SanadPushAskIdentity(
             sessionId: "s1",

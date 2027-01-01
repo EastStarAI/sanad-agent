@@ -189,6 +189,36 @@ class NotificationDispatcher {
     return profile != null && !profile.notificationPolicy;
   }
 
+  /// The device platform of [clientInstanceId], remembered from its hello or
+  /// authenticated report origin; unknown when never learned.
+  ClientDevicePlatform platformFor(String? clientInstanceId) =>
+      _profiles.platformFor(clientInstanceId);
+
+  /// Remembers the platform facts of a device that just sent a policy report.
+  ///
+  /// A report proves the device speaks the policy reports, and the payload's
+  /// authenticated origin facts are the only trusted source of its platform.
+  /// Returns false for a malformed id, an absent fact, or an unknown instance.
+  bool rememberDevicePlatform(
+    String? clientInstanceId, {
+    Object? clientKind,
+    Object? platformFamily,
+  }) {
+    final parsed = ClientDevicePlatform.tryResolve(
+      clientKind: clientKind,
+      platformFamily: platformFamily,
+    );
+    if (parsed == null) return false;
+    final normalized = clientInstanceId?.trim().toLowerCase() ?? '';
+    if (!isValidClientInstanceId(normalized)) return false;
+    _profiles.markNotificationPolicyCapable(normalized);
+    return _profiles.rememberPlatform(
+      normalized,
+      clientKind: clientKind,
+      platformFamily: platformFamily,
+    );
+  }
+
   /// Applies one Client's silent answer to the pre-alert visibility question.
   ///
   /// The first `seen: true` stops the alert before anything is dispatched.
@@ -291,8 +321,10 @@ class NotificationDispatcher {
   }
 
   /// Re-evaluates every pending item when delivery presence changed: a first
-  /// device that disconnected fans out immediately, and a seen-device
-  /// disconnect means the user left, so the normal ask path starts again.
+  /// device that detached before its first step fans out immediately, a first
+  /// device that detached after its first step publishes nothing and keeps the
+  /// armed step, and a seen-device disconnect means the user left, so the
+  /// normal ask path starts again.
   void onPresenceChanged() {
     for (final key in _pending.keys.toList(growable: false)) {
       final pending = _pending[key];
@@ -322,19 +354,10 @@ class NotificationDispatcher {
         pending.plan = _policy.planForLastUsed(null);
         continue;
       }
-      if (pending.accountWide) continue;
-      _cancelTimers(pending);
-      pending.accountWide = true;
+      // The first device was already alerted for this item: losing its
+      // connection neither alerts anyone early nor re-alerts it. The armed
+      // 90-second step still names the other known devices once.
       pending.firstDeviceId = null;
-      if (pending.ask.kind.requiresExplicitDeviceOptIn) {
-        _publishExplicitOptIn(pending, NotificationDispatchStep.immediate);
-        continue;
-      }
-      _publishDispatch(
-        pending,
-        NotificationDispatchStep.immediate,
-        NotificationTarget.account,
-      );
     }
   }
 
@@ -705,6 +728,10 @@ class NotificationDispatcher {
     if (pending.seen) return;
     pending.firstStepSent = true;
     pending.plan = plan;
+    final firstId = plan.target.clientInstanceId;
+    pending.firstDevicePlatform = firstId == null
+        ? null
+        : platformFor(firstId);
     if (pending.ask.kind.requiresExplicitDeviceOptIn) {
       _dispatchExplicitOptInOrFirst(pending, key, plan);
       return;
@@ -763,6 +790,7 @@ class NotificationDispatcher {
     for (final instanceId in _profiles.explicitlyOptedInInstances(
       pending.ask.kind,
     )) {
+      if (pending.alertedDevices.contains(instanceId)) continue;
       _publishDispatch(
         pending,
         step,
@@ -783,11 +811,37 @@ class NotificationDispatcher {
       _publishExplicitOptIn(pending, NotificationDispatchStep.escalation);
       return;
     }
-    _publishDispatch(
-      pending,
-      NotificationDispatchStep.escalation,
-      NotificationTarget.account,
-    );
+    // The relay knows only the account and a named instance. A desktop first
+    // device gets no system push and a running Client drops an event id it
+    // already showed, so the account-wide step cannot ring it twice and stays
+    // the only step that reaches a phone the in-memory registry never met. A
+    // phone or web first device can get a system push, so the step names each
+    // other known device by its own client_instance and never rings it again.
+    final others = [
+      for (final instanceId in _profiles.registeredInstanceIds)
+        if (!pending.alertedDevices.contains(instanceId)) instanceId,
+    ];
+    final firstPlatform =
+        pending.firstDevicePlatform ?? ClientDevicePlatform.unknown;
+    final accountWide =
+        firstPlatform == ClientDevicePlatform.desktop ||
+        (firstPlatform == ClientDevicePlatform.unknown && others.isEmpty);
+    if (accountWide) {
+      _publishDispatch(
+        pending,
+        NotificationDispatchStep.escalation,
+        NotificationTarget.account,
+      );
+      return;
+    }
+    for (final instanceId in others) {
+      _publishDispatch(
+        pending,
+        NotificationDispatchStep.escalation,
+        NotificationTarget.clientInstance(instanceId),
+        locale: _profiles.localeFor(instanceId),
+      );
+    }
   }
 
   void _publishDispatch(
@@ -797,13 +851,17 @@ class NotificationDispatcher {
     NotificationLocale? locale,
   }) {
     final targetInstanceId = target.clientInstanceId;
-    // A named target carries its own declaration, so a device that turned this
-    // kind off is not sent a notification at all. An account-wide step names no
-    // device: the Agent cannot filter it per device without inventing a fan-out
-    // list the relay would have to interpret, so each recipient applies its own
-    // stored choice there.
-    if (targetInstanceId != null &&
-        !_profiles.allows(targetInstanceId, pending.ask.kind)) {
+    // A detached peer's settings may have changed since its last hello.
+    // Escalate at the Agent's urgency and let the recipient apply its choice.
+    // The explicit opt-in path has already checked eligibility separately.
+    final preferenceTargetId =
+        step == NotificationDispatchStep.escalation &&
+            targetInstanceId != null &&
+            !_presence.isInstanceAttached(targetInstanceId)
+        ? null
+        : targetInstanceId;
+    if (preferenceTargetId != null &&
+        !_profiles.allows(preferenceTargetId, pending.ask.kind)) {
       _logger.fine(
         'Notification step for ${pending.ask.kind.value} skipped by the '
         'target device preference',
@@ -817,10 +875,10 @@ class NotificationDispatcher {
       target: target,
       step: step,
       dispatchedAt: dispatchedAt,
-      urgencyCeiling: targetInstanceId == null
+      urgencyCeiling: preferenceTargetId == null
           ? null
           : _profiles.urgencyFor(
-              targetInstanceId,
+              preferenceTargetId,
               pending.ask.kind,
               pending.ask.effectiveUrgency,
             ),
@@ -832,6 +890,7 @@ class NotificationDispatcher {
         payload: payload,
       ),
     );
+    if (targetInstanceId != null) pending.alertedDevices.add(targetInstanceId);
   }
 
   void _publishWithdraw(_PendingAsk pending, String reason) {
@@ -892,9 +951,16 @@ final class _PendingAsk {
 
   bool seen = false;
   final Set<String> seenBy = <String>{};
+
+  /// The devices already alerted for this item; none is alerted again by a
+  /// lost connection or by the 90-second step.
+  final Set<String> alertedDevices = <String>{};
   bool withdrawnForSeen = false;
   bool firstStepSent = false;
   String? firstDeviceId;
+
+  /// The platform of the first alerted device, when one was named.
+  ClientDevicePlatform? firstDevicePlatform;
   NotificationDeliveryPlan? plan;
 
   NotificationTimer? timer;

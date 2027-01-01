@@ -96,6 +96,19 @@ class SuspendedCheckpointRepository {
     return rows.isNotEmpty;
   }
 
+  /// Whether [sessionId] has any question, permission, or secret request
+  /// still waiting for its answer, including one that moved to the background
+  /// and waits for the user.
+  bool hasOpenRequest(String sessionId) {
+    if (sessionId.isEmpty) return false;
+    final rows = _db.select(
+      'SELECT 1 FROM suspended_checkpoints '
+      'WHERE session_id = ? AND status = ? LIMIT 1',
+      [sessionId, 'awaiting_permission'],
+    );
+    return rows.isNotEmpty;
+  }
+
   List<SuspendedCheckpoint> listSuspendedCheckpoints({String? status}) {
     final result = status == null
         ? _db.select(

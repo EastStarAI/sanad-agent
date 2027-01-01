@@ -89,10 +89,33 @@ class _RawPcmBinding implements CloudTtsBinding {
     (id: 'raw-model', name: 'Raw PCM Fixture'),
   ];
 
-  @override
-  List<CloudTtsVoice> get voices => const [
+  List<CloudTtsVoice> get _staticVoices => const [
     (id: 'raw-voice', name: 'Raw Voice', languages: ['ar-EG'], gender: null),
   ];
+
+  @override
+  Future<List<CloudTtsVoice>> voices({
+    String? apiKey,
+    String? providerId,
+    String? model,
+    CloudTtsGet? get,
+    DateTime Function()? now,
+  }) async => _staticVoices;
+
+  @override
+  bool get listsAccountVoices => false;
+
+  @override
+  bool get requiresCompleteHttpFrame => false;
+
+  @override
+  bool acceptsLanguage({required String voice, required String text}) => true;
+
+  @override
+  CloudTtsGetSpec keyCheckRequest({required String apiKey}) => CloudTtsGetSpec(
+    path: '/key',
+    headers: {'authorization': 'Bearer $apiKey'},
+  );
 
   @override
   bool offers({required String model, String? voice}) =>
@@ -192,22 +215,26 @@ void main() {
     answerDeadline: answerDeadline ?? kCloudTtsAnswerDeadline,
   );
 
-  test('the Gemini binding offers its models and voices', () {
+  test('the Gemini binding offers its models and voices', () async {
     final binding = boundCloudTtsBinding(kGeminiTemplateId)!;
     expect(binding.models.map((model) => model.id), [
       kGeminiFlashLiteTtsModel,
       kGeminiFlashTtsModel,
     ]);
     expect(binding.defaultModel, kGeminiFlashLiteTtsModel);
-    expect(binding.voices, hasLength(30));
-    expect(binding.voices.first.languages, contains('ar-EG'));
-    expect(binding.voices.first.gender, isNull);
+    final voices = await binding.voices();
+    expect(voices, hasLength(30));
+    expect(voices.first.languages, contains('ar-EG'));
+    expect(voices.first.gender, isNull);
     expect(binding.offers(model: kGeminiFlashTtsModel, voice: 'Puck'), isTrue);
     expect(
       binding.offers(model: kGeminiFlashTtsModel, voice: 'Nobody'),
       isFalse,
     );
-    expect(boundCloudTtsBinding('groq'), isNull);
+    expect(boundCloudTtsBinding('groq'), isNotNull);
+    expect(boundCloudTtsBinding('deepgram'), isNotNull);
+    expect(boundCloudTtsBinding(kElevenLabsTemplateId), kElevenLabsTts);
+    expect(boundCloudTtsBinding(kCartesiaTemplateId), kCartesiaTts);
   });
 
   test(

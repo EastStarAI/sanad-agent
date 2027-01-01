@@ -83,6 +83,9 @@ class _StaticCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> implements
   final DeviceCubit agentCubit;
 
   @override
+  Stream<String> get refreshedDevices => const Stream.empty();
+
+  @override
   Future<void> ensureFreshForAgent(
     DeviceConfig agent, {
     bool force = false,

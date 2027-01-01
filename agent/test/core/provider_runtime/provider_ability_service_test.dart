@@ -503,14 +503,17 @@ void main() {
       );
     }
 
-    test('declares transcription only, bound to the streaming wire', () {
+    test('declares transcription and read-aloud, never chat', () {
       final instance = createDeepgram();
       final states = abilities.statesFor(instance);
 
       expect(states.map((s) => s.ability).toList(), [
         ProviderAbility.transcription,
+        ProviderAbility.readAloud,
       ]);
-      expect(states.single.wire, 'streaming');
+      expect(states.first.wire, 'streaming');
+      expect(states.last.wire, 'cloud');
+      expect(states.last.executable, isTrue);
       expect(instance.template!.declaresChat, isFalse);
       expect(instance.template!.supportsModelFetch, isFalse);
     });
