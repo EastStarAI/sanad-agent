@@ -247,9 +247,17 @@ the package installer and the Client voice list are later cards.
   `macos-x64`, `windows-x64`, `linux-x64`, `linux-arm64`; Windows arm64 has no
   row because the Agent ships no build for it) carrying the package version,
   address, SHA-256, packed and unpacked size, and the members that must keep
-  the executable bit. Address and digest are empty until the package is hosted:
-  that is the `not_hosted` state, and `currentTtsVoicePackage()` answers null on
-  a target with no row (`unsupported_platform`).
+  the executable bit. Version 1.0.0 is published in the
+  `SanadAgent/sanad-egyptian-voice` repository's GitHub release `v1.0.0` at
+  `https://github.com/SanadAgent/sanad-egyptian-voice/releases/download/v1.0.0/eghelper-1.0.0-<target>.tar.gz`,
+  and all five rows carry that address, the archive's SHA-256, its packed
+  length and its unpacked length (sum of regular file sizes). A row without
+  an address or digest would be the `not_hosted` state, and
+  `currentTtsVoicePackage()` answers null on a target with no row
+  (`unsupported_platform`). A new version needs a new release in that
+  repository publishing all five target archives, then the five catalog rows
+  updated together: version, release URL, SHA-256, packed bytes and unpacked
+  bytes for every target.
 - `agent/lib/infrastructure/tts/tts_voice_store.dart` — `TtsVoiceStore` installs
   and deletes the package under `<sanadHome>/models/tts/eghelper/`: the archive
   downloads to `.partial/eghelper-<version>-<target>.tar.gz` through the shared
