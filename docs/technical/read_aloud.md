@@ -548,9 +548,52 @@ so no Gateway change is needed.
   when ready, or `state: not_ready` with its `reason` when not; the row carries
   cloud `provider_instance_id` and `provider_name`, `model`, `model_name`,
   `voice`, `voice_name` and `ready`. The row never asks the network: for an
-  account provider `voice_name` is unknown and omitted; for a fixed catalog it
+  account provider   `voice_name` is unknown and omitted; for a fixed catalog it
   is the voice id. Without the snapshot the row stays `not_ready`,
   `executable: false`.
+
+## Voice package commands (task 1397)
+
+`read_aloud.package` `{request_id, action}` with `action` one of `install`,
+`cancel`, `delete` manages the one Egyptian package (`eghelper`) for this
+device through `TtsVoiceStore`, driven by the same `SttInstallControl`
+dictation uses: coalesced progress, a repeated install joins the running one,
+and only an explicit `cancel` stops it. The handler is the daemon-scoped
+owner on both transports; there is no Gateway change.
+
+- **Progress**: `read_aloud.package_progress` `{package_id, received_bytes,
+  total_bytes, phase, bytes_per_second}` with `phase` one of `downloading`,
+  `verifying`, `extracting`, `activating`. `read_aloud.options` carries the
+  same snapshot as `local_models[0].install` while an install runs, so a
+  client that returns mid-download rebuilds its bar from options and then
+  follows the ticks.
+- **Exactly one ending per command**: a refused command (unknown action,
+  `unsupported_platform` — no catalog row for this device or no store wired,
+  `not_hosted` — the row's address and digest are still empty, `busy` — a
+  delete during an install or an install during a delete) answers one `error`
+  and nothing else. A failed install or delete likewise ends with one `error`.
+  A successful or cancelled install ends with one
+  `read_aloud.package_status` `{package_id, hosted, installed, installing,
+  download_bytes, installed_bytes, install?}`; a successful delete ends with
+  the same status (`installed: false`). `cancel` answers that status at once
+  (`installing: true` until the install settles).
+- **Closed codes, safe texts**: package errors carry only `invalid_request`,
+  `unsupported_platform`, `not_hosted`, `busy`, `storage_full`,
+  `checksum_mismatch`, `download_failed`, `extract_failed` or `failed`, each
+  with a fixed message. A store, transfer or filesystem message never reaches
+  the wire — it can hold a local path — and an unexpected throw maps to
+  `failed` (the shared control maps install throws to `download_failed`).
+  The store's activation failure likewise keeps its raw error out of its
+  typed message.
+- **Leaving detaches, never cancels**: the download belongs to the daemon.
+  A local close, a hosted departure and a relay loss each detach that
+  client's package channel, so it receives no further progress or ending;
+  a failed send is contained the same way. The client that returns asks
+  `read_aloud.options`, sees the live `install` snapshot there, and follows
+  the install from there. One lease per client at most; a hosted channel's
+  emit is refreshed by its next command because a hosted emit is bound to
+  one operation.
+
 ## Voice-only providers: ElevenLabs and Cartesia (task 1383)
 
 The official pages were read on **2027-01-01**:

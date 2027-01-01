@@ -1,13 +1,17 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/infrastructure/stt/cloud_provider_directory.dart';
+import 'package:sanad_agent/infrastructure/stt/stt_install_control.dart';
+import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:sanad_agent/infrastructure/tts/cloud_tts_bindings.dart';
 import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
 import 'package:sanad_agent/infrastructure/tts/read_aloud_state.dart';
 import 'package:sanad_agent/infrastructure/tts/tts_engine.dart';
 import 'package:sanad_agent/infrastructure/tts/tts_voice_catalog.dart';
+import 'package:sanad_agent/infrastructure/tts/tts_voice_store.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/read_aloud_session_owner.dart';
 
@@ -30,13 +34,17 @@ class ReadAloudCommandHandler {
     List<ProviderInstance> Function()? instances,
     CloudProviderDirectory? providers,
     CloudTtsGet? getVoices,
+    TtsVoiceStore? voiceStore,
+    TtsVoicePackage? Function()? package,
   }) : _sessions = sessions,
        _available = available,
        _source = source,
        _localInstalled = localInstalled,
        _instances = instances,
        _providers = providers,
-       _getVoices = getVoices;
+       _getVoices = getVoices,
+       _voiceStore = voiceStore,
+       _package = package ?? currentTtsVoicePackage;
 
   static const Set<String> commands = <String>{
     CanonicalEventTypes.readAloudSpeak,
@@ -45,6 +53,7 @@ class ReadAloudCommandHandler {
     CanonicalEventTypes.readAloudOptions,
     CanonicalEventTypes.readAloudVoices,
     CanonicalEventTypes.readAloudSelect,
+    CanonicalEventTypes.readAloudPackage,
   };
 
   final ReadAloudSessionOwner _sessions;
@@ -56,7 +65,23 @@ class ReadAloudCommandHandler {
   final List<ProviderInstance> Function()? _instances;
   final CloudProviderDirectory? _providers;
   final CloudTtsGet? _getVoices;
+  final TtsVoiceStore? _voiceStore;
+  final TtsVoicePackage? Function() _package;
   final _logger = Logger('ReadAloudCommandHandler');
+
+  /// The one daemon-scoped package install (dictation's shared control).
+  late final SttInstallControl _installs = SttInstallControl(
+    runner: _runPackageInstall,
+    onSettled: _publishPackageSettled,
+  );
+
+  /// Package channels and install leases, at most one per client.
+  final Map<Object, _PackageChannel> _channels = {};
+  final Map<Object, SttInstallLease> _observers = {};
+
+  /// Latest phase for the wire; the control's phases cannot name extracting.
+  TtsVoiceInstallPhase _installPhase = TtsVoiceInstallPhase.downloading;
+  bool _deleting = false;
 
   /// The stored Egyptian speaker wins; with no stored speaker the caller's.
   TtsVoice? _voiceFor(Object? raw) {
@@ -117,7 +142,9 @@ class ReadAloudCommandHandler {
           ),
         );
       case CanonicalEventTypes.readAloudOptions:
-        unawaited(_options(requestId, emitEnvelope));
+        unawaited(_options(client, requestId, emitEnvelope));
+      case CanonicalEventTypes.readAloudPackage:
+        unawaited(_packageAction(client, requestId, payload, emitEnvelope));
       case CanonicalEventTypes.readAloudVoices:
         unawaited(_voices(requestId, payload, emitEnvelope));
       case CanonicalEventTypes.readAloudSelect:
@@ -125,7 +152,11 @@ class ReadAloudCommandHandler {
     }
   }
 
-  Future<void> _options(String requestId, _Emit emit) async {
+  Future<void> _options(Object client, String requestId, _Emit emit) async {
+    // Registered before the answer is built so a returning client follows the
+    // install from this command on; attached after the answer, so its first
+    // sight is the snapshot below, not a progress tick ahead of it.
+    final channel = _registerChannel(client, emit, requestId);
     final providers = <Map<String, dynamic>>[];
     final directory = _providers;
     if (directory != null) {
@@ -160,6 +191,8 @@ class ReadAloudCommandHandler {
             'name': kLocalReadAloudModelName,
             'installed': _localInstalled?.call() ?? false,
             'download_bytes': currentTtsVoicePackage()?.packedBytes ?? 0,
+            if (_installs.state case final state?)
+              'install': _installWire(state),
             'voices': [
               for (final voice in kLocalReadAloudVoices)
                 readAloudVoiceWire(voice),
@@ -169,6 +202,7 @@ class ReadAloudCommandHandler {
         'providers': providers,
       }),
     );
+    _observeInstall(channel);
   }
 
   Future<void> _voices(
@@ -304,6 +338,263 @@ class ReadAloudCommandHandler {
   Never _refuse(String code) =>
       throw TtsException(code, 'voice choice refused');
 
+  /// Closed codes a package answer may carry, with fixed safe texts. A store
+  /// or transfer message never reaches the wire: it can hold a local path.
+  static const Set<String> _packageCodes = {
+    'invalid_request',
+    'unsupported_platform',
+    'not_hosted',
+    'busy',
+    'storage_full',
+    'checksum_mismatch',
+    'download_failed',
+    'extract_failed',
+    'failed',
+  };
+
+  static String _safePackageCode(String? code) =>
+      _packageCodes.contains(code) && code != 'cancelled' ? code! : 'failed';
+
+  static String _packageMessage(String code) => switch (code) {
+    'invalid_request' => 'action must be install, cancel or delete.',
+    'unsupported_platform' => 'no voice package is built for this device.',
+    'not_hosted' => 'the voice package is not hosted yet.',
+    'busy' => 'another voice package change is running.',
+    'storage_full' => 'not enough free space for the voice package.',
+    'checksum_mismatch' => 'the voice package did not match its pinned digest.',
+    'download_failed' => 'the voice package could not be downloaded.',
+    'extract_failed' => 'the voice package could not be installed.',
+    _ => 'the voice package change failed.',
+  };
+
+  /// One terminal answer for a refusal: the error only, never a status too.
+  Future<void> _packageFail(_PackageChannel channel, String code) => _send(
+    channel,
+    _event('error', {
+      'request_id': channel.requestId,
+      'code': code,
+      'message': _packageMessage(code),
+    }),
+  );
+
+  Future<void> _packageAction(
+    Object client,
+    String requestId,
+    Map<String, dynamic> payload,
+    _Emit emit,
+  ) async {
+    final channel = _registerChannel(client, emit, requestId);
+    final action = _text(payload['action']);
+    if (action != 'install' && action != 'cancel' && action != 'delete') {
+      return _packageFail(channel, 'invalid_request');
+    }
+    final package = _package();
+    final store = _voiceStore;
+    if (package == null || store == null) {
+      return _packageFail(channel, 'unsupported_platform');
+    }
+    switch (action) {
+      case 'cancel':
+        _installs.cancel();
+        await _sendStatus(channel, package, _installs.isRunning);
+      case 'delete':
+        if (_installs.isRunning || _deleting) {
+          return _packageFail(channel, 'busy');
+        }
+        _deleting = true;
+        try {
+          await store.delete(package);
+        } on SttException catch (error) {
+          return _packageFail(channel, _safePackageCode(error.code));
+        } on Object {
+          return _packageFail(channel, 'failed');
+        } finally {
+          _deleting = false;
+        }
+        await _sendStatus(channel, package, false);
+      case 'install':
+        await _installPackage(channel, package, store);
+    }
+  }
+
+  Future<void> _installPackage(
+    _PackageChannel channel,
+    TtsVoicePackage package,
+    TtsVoiceStore store,
+  ) async {
+    if (!package.hosted) {
+      return _packageFail(channel, 'not_hosted');
+    }
+    if (_deleting) return _packageFail(channel, 'busy');
+    if (!_installs.isRunning) _installPhase = TtsVoiceInstallPhase.downloading;
+    final lease = _installs.start(
+      package.target,
+      observer: _PackageObserver(this, channel),
+      seedReceived: _seed(store, package),
+      seedTotal: package.packedBytes,
+    );
+    if (lease == null) return _packageFail(channel, 'busy');
+    _observers.remove(channel.client)?.detach();
+    _observers[channel.client] = lease;
+    // Joining and starting end the same way: the one terminal answer arrives
+    // from _publishPackageSettled when the install settles.
+    await lease.done;
+  }
+
+  /// The runner the shared control drives, keeping the honest phase name.
+  Future<void> _runPackageInstall(
+    String target, {
+    required void Function(int received, int total) onProgress,
+    required void Function(SttInstallPhase phase) onPhase,
+    required bool Function() isCancelled,
+  }) async {
+    final package = _package();
+    final store = _voiceStore;
+    if (package == null || store == null) {
+      throw const SttException(
+        'unsupported_platform',
+        'no voice package is built for this device.',
+      );
+    }
+    await store.install(
+      package,
+      onProgress: (_, received, total) => onProgress(received, total),
+      onPhase: (phase) {
+        _installPhase = phase;
+        onPhase(switch (phase) {
+          TtsVoiceInstallPhase.downloading => SttInstallPhase.downloading,
+          TtsVoiceInstallPhase.verifying ||
+          TtsVoiceInstallPhase.extracting => SttInstallPhase.verifying,
+          TtsVoiceInstallPhase.activating => SttInstallPhase.activating,
+        });
+      },
+      isCancelled: isCancelled,
+    );
+  }
+
+  /// One terminal answer per observing channel, after the control released
+  /// the install: a status, or one safe error — never both.
+  void _publishPackageSettled(SttInstallOutcome outcome) {
+    final package = _package();
+    final channels = [for (final client in _observers.keys) ?_channels[client]];
+    _observers.clear();
+    final error = outcome.error;
+    for (final channel in channels) {
+      if (package == null) continue;
+      if (error == null || outcome.cancelled) {
+        unawaited(_sendStatus(channel, package, false));
+      } else {
+        unawaited(_packageFail(channel, _safePackageCode(error.code)));
+      }
+    }
+  }
+
+  void _onPackageProgress(_PackageChannel channel, SttInstallState state) {
+    unawaited(
+      _send(
+        channel,
+        _event(CanonicalEventTypes.readAloudPackageProgress, {
+          'package_id': TtsVoicePackage.id,
+          ..._installWire(state),
+        }),
+      ),
+    );
+  }
+
+  Future<void> _sendStatus(
+    _PackageChannel channel,
+    TtsVoicePackage package,
+    bool installing,
+  ) => _send(
+    channel,
+    _event(
+      CanonicalEventTypes.readAloudPackageStatus,
+      _packageStatus(package, installing: installing),
+    ),
+  );
+
+  Map<String, dynamic> _packageStatus(
+    TtsVoicePackage package, {
+    required bool installing,
+  }) {
+    final state = _installs.state;
+    return {
+      'package_id': TtsVoicePackage.id,
+      'hosted': package.hosted,
+      'installed': _voiceStore?.isInstalled(package) ?? false,
+      'installing': installing,
+      'download_bytes': package.packedBytes,
+      'installed_bytes': package.unpackedBytes,
+      'install': ?(installing && state != null ? _installWire(state) : null),
+    };
+  }
+
+  Map<String, dynamic> _installWire(SttInstallState state) => {
+    'received_bytes': state.receivedBytes,
+    'total_bytes': state.totalBytes,
+    'phase': _installPhase.name,
+    'bytes_per_second': state.bytesPerSecond,
+  };
+
+  int _seed(TtsVoiceStore store, TtsVoicePackage package) {
+    try {
+      final file = File(store.partialPath(package));
+      if (!file.existsSync()) return 0;
+      final length = file.lengthSync();
+      return length > package.packedBytes ? package.packedBytes : length;
+    } on Object {
+      return 0;
+    }
+  }
+
+  /// The channel for [client], refreshed with this command's emit (a hosted
+  /// emit is bound to one operation, so the destination is replaced in place).
+  _PackageChannel _registerChannel(
+    Object client,
+    _Emit emit,
+    String requestId,
+  ) {
+    final existing = _channels[client];
+    if (existing != null) {
+      existing.emit = emit;
+      existing.requestId = requestId;
+      return existing;
+    }
+    final channel = _PackageChannel(client, emit, requestId);
+    _channels[client] = channel;
+    return channel;
+  }
+
+  void _observeInstall(_PackageChannel channel) {
+    if (_observers.containsKey(channel.client)) return;
+    final lease = _installs.attach(observer: _PackageObserver(this, channel));
+    if (lease != null) _observers[channel.client] = lease;
+  }
+
+  void _detachWhere(bool Function(Object client) test) {
+    for (final client in _channels.keys.toList(growable: false)) {
+      if (test(client)) _detachChannel(client);
+    }
+  }
+
+  /// Detaches [client]'s messages; the download is the daemon's, not theirs.
+  void _detachChannel(Object client) {
+    _channels.remove(client);
+    _observers.remove(client)?.detach();
+  }
+
+  /// Sends, containing a failed send: a dead channel detaches, install runs.
+  Future<void> _send(
+    _PackageChannel channel,
+    Map<String, dynamic> envelope,
+  ) async {
+    try {
+      await channel.emit(envelope);
+    } on Object {
+      _detachChannel(channel.client);
+    }
+  }
+
   Future<void> _fail(_Emit emit, String requestId, String code) => emit(
     _event('error', {
       'request_id': requestId,
@@ -328,18 +619,56 @@ class ReadAloudCommandHandler {
     return value.isEmpty ? null : value;
   }
 
-  void localClientLeft(Object client) =>
-      _sessions.cancelClients((other) => other == client, answer: false);
+  void localClientLeft(Object client) {
+    _detachChannel(client);
+    _sessions.cancelClients((other) => other == client, answer: false);
+  }
 
-  void relayLost() => _sessions.cancelClients(
-    (client) => client is HostedReadAloudClient,
-    answer: false,
-  );
+  void relayLost() {
+    _detachWhere((client) => client is HostedReadAloudClient);
+    _sessions.cancelClients(
+      (client) => client is HostedReadAloudClient,
+      answer: false,
+    );
+  }
 
-  void hostedClientsLeft(Set<String> instanceIds) => _sessions.cancelClients(
-    (client) =>
-        client is HostedReadAloudClient &&
-        instanceIds.contains(client.instanceId),
-    answer: true,
-  );
+  void hostedClientsLeft(Set<String> instanceIds) {
+    _detachWhere(
+      (client) =>
+          client is HostedReadAloudClient &&
+          instanceIds.contains(client.instanceId),
+    );
+    _sessions.cancelClients(
+      (client) =>
+          client is HostedReadAloudClient &&
+          instanceIds.contains(client.instanceId),
+      answer: true,
+    );
+  }
+}
+
+/// One client's package destination, held by its observer so a later command
+/// can replace the emit in place; a channel that leaves hears nothing more.
+class _PackageChannel {
+  _PackageChannel(this.client, this.emit, this.requestId);
+
+  final Object client;
+  _Emit emit;
+  String requestId;
+}
+
+/// Maps ticks onto `read_aloud.package_progress`; the one ending belongs to
+/// the handler's settle publication after the control releases the install.
+class _PackageObserver implements SttInstallObserver {
+  _PackageObserver(this._handler, this._channel);
+
+  final ReadAloudCommandHandler _handler;
+  final _PackageChannel _channel;
+
+  @override
+  void onInstallProgress(SttInstallState state) =>
+      _handler._onPackageProgress(_channel, state);
+
+  @override
+  void onInstallSettled(SttInstallOutcome outcome) {}
 }
