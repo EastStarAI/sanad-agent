@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/read_aloud/domain/read_aloud_catalogue.dart';
 import 'package:uuid/uuid.dart';
 
 /// The voice choice an Agent states for one device: a provider id
@@ -25,6 +26,52 @@ class ReadAloudClient {
   StreamSubscription<void>? _changes;
   String? _readingId;
   int _commandNumber = 0;
+
+  // The last catalogue answers this run read per device, so the voice window
+  // opens on them at once while it reads the list again quietly.
+  final Map<String, ReadAloudCatalogue> _catalogues = {};
+  final Map<String, Map<String, List<ReadAloudVoice>>> _voices = {};
+
+  /// The last voice catalogue this run read for [deviceId], null until then.
+  ReadAloudCatalogue? catalogueFor(String deviceId) => _catalogues[deviceId];
+
+  /// Keeps the catalogue answer [deviceId]'s Agent just sent.
+  void rememberCatalogue(String deviceId, ReadAloudCatalogue catalogue) {
+    if (_liveDeviceIds?.contains(deviceId) ?? true) _catalogues[deviceId] = catalogue;
+  }
+
+  /// The last voices this run read for one model of [deviceId], null until
+  /// then; an empty list is a known empty answer.
+  List<ReadAloudVoice>? voicesFor(
+    String deviceId,
+    String providerId,
+    String model,
+  ) => _voices[deviceId]?['$providerId|$model'];
+
+  /// Keeps the voices answer just read for one model of [deviceId].
+  void rememberVoices(
+    String deviceId,
+    String providerId,
+    String model,
+    List<ReadAloudVoice> voices,
+  ) {
+    if (!(_liveDeviceIds?.contains(deviceId) ?? true)) return;
+    (_voices[deviceId] ??= {})['$providerId|$model'] = voices;
+  }
+
+  Set<String>? _liveDeviceIds;
+  int _pickerSession = 0;
+
+  /// Invalidates outstanding picker reads across account resets.
+  int get pickerSession => _pickerSession;
+
+  /// A late picker read may not put back a departed device's answers.
+  void retainDevices(Set<String> liveDeviceIds, {bool reset = false}) {
+    if (reset) _pickerSession++;
+    _liveDeviceIds = liveDeviceIds;
+    _catalogues.removeWhere((id, _) => reset || !liveDeviceIds.contains(id));
+    _voices.removeWhere((id, _) => reset || !liveDeviceIds.contains(id));
+  }
 
   /// Fires when any connection changes, so [isLive] is asked again.
   Stream<void> get connectionChanges => _coordinator.changes;

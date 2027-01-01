@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
-import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
@@ -374,26 +373,25 @@ class _ProvidersPageState extends State<ProvidersPage> {
       context,
       device: widget.device,
       client: _settingsClient,
+      // The window is opened from the Models and Providers page itself, so
+      // its gear only closes it.
     );
     if (changed && mounted) await _load();
   }
 
   Future<void> _openImageGenerationChangeSheet() async {
     final page = _page;
-    final candidates = <ProviderPageImageCandidateDto>[];
-    if (page != null) {
-      for (final task in page.tasks) {
-        if (task.ability != 'image_generation') continue;
-        candidates.addAll(task.candidates ?? const []);
-        break;
-      }
-    }
+    final candidates = page?.imageCandidates ?? const <ProviderPageImageCandidateDto>[];
     final changed = await showImageGenerationChangeSheet(
       context,
       device: widget.device,
       client: _settingsClient,
       candidates: candidates,
+      pageClient: _pageClient,
+      usageCubit: _usageCubit ?? widget.usageCubit,
       onAddProvider: () => unawaited(_openAddProviderSheet()),
+      // The window is opened from the Models and Providers page itself, so
+      // its gear only closes it.
     );
     if (changed && mounted) await _load();
   }
@@ -403,7 +401,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Future<void> _openReadAloudChangeSheet() async {
     final page = _page;
     final task = page == null ? null : _taskFor(page, 'read_aloud');
-    final client = widget.readAloudClient ?? ReadAloudClient(getIt<DeviceConnectionCoordinator>());
+    final client = widget.readAloudClient ?? _readAloudCubit?.client ?? getIt<ReadAloudClient>();
     final device = widget.device;
     final changed = await showReadAloudChangeSheet(
       context,
@@ -411,9 +409,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
       isCurrent: () => mounted && widget.device.id == device.id,
       client: client,
       cubit: _readAloudCubit,
-      currentProviderId: task?.providerInstanceId,
+      fromSettings: true,
+      // A layout hint for opening the cached group, never the check mark.
+      currentProviderId: task?.providerInstanceId ?? (task?.state == 'chosen' ? 'local' : ''),
       currentModel: task?.modelId ?? task?.model,
-      currentVoice: task?.voice,
       onAddProvider: () => unawaited(_openAddProviderSheet()),
     );
     if (changed && mounted && widget.device.id == device.id) await _load();

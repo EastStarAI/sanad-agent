@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
+import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 
@@ -132,6 +133,27 @@ void main() {
     expect(page.providers.single.abilities.single.ability, 'transcription');
     expect(page.searchProvider, 'serper');
     expect(page.searchHasKey, isTrue);
+  });
+
+  test('kept answers belong to one device and retainDevices drops the rest', () async {
+    final page = ProviderPageClient(_StubCommands({'page': {'tasks': []}}));
+    final settings = DeviceSettingsClient(_StubCommands({}));
+    final a = DeviceConfig(id: 'dev-a', name: 'A');
+    final b = DeviceConfig(id: 'dev-b', name: 'B');
+
+    await page.load(a);
+    await page.load(b);
+    await settings.load(a);
+    await settings.load(b);
+    expect(page.cachedSnapshotFor(a), isNotNull);
+    expect(settings.cachedSnapshotFor(a), isNotNull);
+
+    page.retainDevices({'dev-b'});
+    settings.retainDevices({'dev-b'});
+    expect(page.cachedSnapshotFor(a), isNull);
+    expect(page.cachedSnapshotFor(b), isNotNull);
+    expect(settings.cachedSnapshotFor(a), isNull);
+    expect(settings.cachedSnapshotFor(b), isNotNull);
   });
 
   test('ProviderPageClient reports page null for an older Agent answer', () async {

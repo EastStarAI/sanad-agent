@@ -2486,6 +2486,9 @@
   "selectModel": "Select Model",
   "refreshingModels": "Refreshing models...",
   "refreshModels": "Refresh models",
+  "pickerRefresh": "Refresh",
+  "pickerProviderSettings": "Provider settings",
+  "modelsChangeImageEmpty": "No connected provider can make pictures yet.",
   "configureProviders": "Configure providers",
   "searchModels": "Search models...",
   "noConfiguredProviders": "No configured providers",
@@ -3164,21 +3167,29 @@
   "modelsChangeImageChatGpt": "ChatGPT plan",
   "modelsChangeImageApiKey": "OpenAI API key \u00b7 paid",
   "modelsChangeImageAddProvider": "Add a provider",
-  "modelsReadAloudOnDevice": "On this device",
-  "modelsReadAloudConnectedProviders": "Connected providers",
   "modelsReadAloudCloudNote": "The cloud voice sends the reply text to the provider, and the cost is charged to your key.",
   "modelsReadAloudEgyptianVoice": "The Egyptian voice",
   "modelsReadAloudEgyptian": "Egyptian",
-  "modelsReadAloudManAndWoman": "A man and a woman",
   "modelsReadAloudAccountVoices": "Voices from your account",
-  "modelsReadAloudCounts": "{models, plural, =1{1 model} other{{models} models}} · {voices, plural, =1{1 voice} other{{voices} voices}}",
-  "@modelsReadAloudCounts": {
+  "modelsReadAloudSearchHint": "Search provider, model or voice",
+  "modelsReadAloudRefresh": "Refresh voices",
+  "modelsReadAloudNoProviders": "No voice provider is connected.",
+  "modelsReadAloudVoiceOf": "Voice: {voice}",
+  "@modelsReadAloudVoiceOf": {
     "placeholders": {
-      "models": {"type": "int"},
-      "voices": {"type": "int"}
+      "voice": {
+        "type": "String"
+      }
     }
   },
-  "modelsReadAloudVoice": "Voice",
+  "modelsReadAloudVoiceCount": "{count, plural, =0{No voices} =1{1 voice} other{{count} voices}}",
+  "@modelsReadAloudVoiceCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "modelsReadAloudSampleCost": "Plays a short sentence in this voice. The first time is charged to your key, then it is saved on your device.",
   "modelsReadAloudMan": "Man",
   "modelsReadAloudWoman": "Woman",

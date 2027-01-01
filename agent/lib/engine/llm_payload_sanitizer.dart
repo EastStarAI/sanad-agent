@@ -13,6 +13,9 @@ class LLMPayloadSanitizer {
   /// so API keys, bearer tokens, and auth headers never appear in dump files.
   static const _redactor = SecretsRedactor();
 
+  /// Diagnostic stand-in for a tool's source-picture path (`image_path`).
+  static const String _redactedSourcePath = '[path redacted]';
+
   /// Records only credential presence. No prefix or suffix of a credential
   /// is ever written: providers issue keys without recognizable prefixes, so
   /// any retained fragment is an unbounded partial disclosure (Task 116).
@@ -70,6 +73,9 @@ class LLMPayloadSanitizer {
       final image = _imagePayloadMetadata(value);
       if (image != null) return image;
       return value.map((key, child) {
+        if (key == 'image_path' && child is String) {
+          return const MapEntry('image_path', _redactedSourcePath);
+        }
         if (key == 'images') {
           if (child is List) {
             return MapEntry(key, child.map(_sanitizeNativeImage).toList());
@@ -373,6 +379,17 @@ class LLMPayloadSanitizer {
     }
     if (_startsWithDataScheme(val)) {
       return '[image payload redacted: mime=unknown, bytes=unknown]';
+    }
+    if (val.contains('"image_path"') ||
+        (val.contains(r'\u') && RegExp(r'^\s*[\[{]').hasMatch(val))) {
+      try {
+        final decoded = jsonDecode(val);
+        if (decoded is Map || decoded is List) {
+          return jsonEncode(sanitizePayload(decoded));
+        }
+      } on FormatException {
+        // Not JSON: fall through to ordinary string redaction.
+      }
     }
 
     val = _redactor.redact(val);

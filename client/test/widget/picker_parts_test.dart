@@ -278,6 +278,28 @@ void main() {
     final refresh = tester.widget<IconButton>(find.byKey(const Key('picker_window_refresh_btn')));
     expect(refresh.onPressed, isNull);
   });
+
+  testWidgets('a given scrollController drives the window list to reveal a row', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _app(
+        PickerWindow(
+          title: const Text('title'),
+          scrollController: controller,
+          slivers: const [
+            SliverToBoxAdapter(child: SizedBox(key: Key('top'), height: 40)),
+            SliverToBoxAdapter(child: SizedBox(key: Key('deep'), height: 2000)),
+          ],
+        ),
+      ),
+    );
+    expect(controller.hasClients, isTrue);
+    expect(controller.position.pixels, 0);
+    controller.jumpTo(600);
+    await tester.pump();
+    expect(controller.position.pixels, 600);
+  });
 }
 
 void _noop() {}

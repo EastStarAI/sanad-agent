@@ -221,6 +221,49 @@ class ImagePreparation {
     );
   }
 
+  /// Validates one uploaded source picture with the shared decode safety
+  /// limits while keeping its original bytes and MIME unchanged.
+  Future<ImagePreparationResult> prepareSourceBytes(
+    Uint8List bytes, {
+    ImageProcessingCancellation? cancellation,
+  }) async {
+    if (cancellation?.isCancelled == true) {
+      throw const ImageProcessingCancelled();
+    }
+    final actualMime = ImagePolicy.sniffMimeType(bytes);
+    if (actualMime == null || actualMime == 'image/gif') {
+      return const ImagePreparationFailure(
+        code: ToolResultErrorCode.unsupportedFormat,
+        message:
+            'Image format is unsupported or does not match valid magic bytes.',
+      );
+    }
+    final processed = await _worker.verify(
+      bytes,
+      cancellation: cancellation,
+      sourceMimeType: actualMime,
+    );
+    if (cancellation?.isCancelled == true) {
+      throw const ImageProcessingCancelled();
+    }
+    if (processed is ImagePolicyFailure) {
+      return ImagePreparationFailure(
+        code: processed.code,
+        message: processed.message,
+      );
+    }
+    final success = processed as ImagePolicySuccess;
+    return ImagePreparationSuccess(
+      PreparedImage.fromBytes(
+        bytes: success.bytes,
+        mimeType: success.mimeType,
+        width: success.width,
+        height: success.height,
+        detail: ToolImageDetail.original,
+      ),
+    );
+  }
+
   PreparedImage projectPreparedBlock(ToolImageBlock block) =>
       PreparedImage.fromCanonicalBlock(block);
 }

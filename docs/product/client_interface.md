@@ -489,7 +489,13 @@ highlights the present sentence. The icon then pauses, and resumes from the
 start of the paused sentence. Only one answer is read at a time, and changing
 the conversation or the device, losing the connection, or starting a voice call
 stops the reading; the speaker is hidden while offline or during a call.
-Nothing is read without a press. Details: [Read Aloud](../technical/read_aloud.md).
+Nothing is read without a press. A long press on the speaker opens the same one
+voice window as the read-aloud Change action on the Models page: the local
+Sanad voice and every connected provider in one glass list, with its search
+field, sample play buttons and one mark for the chosen provider and voice. It
+shows the last list read for this device at once, with a thin progress line
+while the list quietly refreshes in place. Details:
+[Read Aloud](../technical/read_aloud.md).
 
 ## Questions and permissions
 
@@ -539,10 +545,11 @@ one sticky provider header, one group box and one row:
   the presentation (glass, bottom sheet on a phone or centred dialog on a
   wide screen, insets); `PickerWindow` is the content frame it hosts —
   title, optional refresh and gear buttons, close, an optional search
-  field with a text callback, and a body of slivers; `isUpdating` shows a
-  2 px progress line in a constant-height slot under the search field
-  while the list refreshes underneath, moving nothing. Because the content
-  comes from the builder, a window whose state changes (loading,
+  field with a text callback, an optional `scrollController` for its list
+  (used to reveal the chosen row once), and a body of slivers; `isUpdating`
+  shows a 2 px progress line in a constant-height slot under the search
+  field while the list refreshes underneath, moving nothing. Because the
+  content comes from the builder, a window whose state changes (loading,
   refreshing, progress) rebuilds in place.
 - `PickerProviderHeader` (+ `PickerProviderHeaderDelegate` for the sticky
   sliver form) — the coloured see-through provider tint: icon slot, name,
@@ -569,7 +576,28 @@ one sticky provider header, one group box and one row:
   90%, with tap-to-reveal details.
 
 Use these parts for any new picker window; do not build a private frame,
-header or row for one surface. The present windows keep their existing
+header or row for one surface. The image generation and web search windows
+(`models_image_generation_change_sheet.dart`,
+`models_search_change_sheet.dart`) are built on these parts: one group per
+image provider (brand header with its usage ring only when the provider
+reports usage, error sign when not ready, then the model row with its
+paid-or-free line — subscription, your key, or the unavailable reason; a
+provider with no model is one plain row with its icon), and one plain row
+per search provider (DuckDuckGo free without a key, Serper with its
+key-saved or needs-key line, the inline Serper key editor under its row,
+and the managed-externally state disabling entry). Both windows open at
+once on the last answer read for that device in this run — held by
+`DeviceSettingsClient`/`ProviderPageClient` per device, never by the
+widget, and dropped when its device leaves the inventory or the account
+signs out — and re-read quietly behind the 2 px progress line
+(`PickerWindow.isUpdating`), keeping rows, scroll and any typed search;
+a failed quiet read keeps the list, and a spinner or retry card appears
+only when nothing was ever read for that device. The gear of both
+windows leads to the Models and Providers page of this device, and opened
+from that page itself it only closes the window. The read-aloud voice
+window also uses these parts: one glass window with search, provider
+groups, model rows and nested voice rows, showing the last list read for
+the device before the quiet refresh. Remaining windows keep their existing
 code paths until their own tasks switch them over.
 
 Instances that support account-usage queries expose a **Usage & limits**
