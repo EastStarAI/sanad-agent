@@ -681,7 +681,7 @@ void main() {
     expect(find.byType(GeneratedPicturesTile), findsOneWidget);
   });
 
-  testWidgets('a cancelled call stays outside with no spinner, its text and unmoved siblings', (tester) async {
+  testWidgets('a cancelled call shows localized status and keeps raw output behind details', (tester) async {
     CanonicalEvent cancelled() => CanonicalEvent(
       id: 'gen-2',
       toolCallId: 'call-gen-2',
@@ -698,6 +698,8 @@ void main() {
     await pumpTimeline(
       tester,
       [_generateImage('gen-1', mediaChar: 'a'), cancelled(), _generateImage('gen-3', mediaChar: 'c')],
+      locale: const Locale('ar'),
+      size: const Size(390, 1100),
     );
     await tester.pumpAndSettle();
 
@@ -706,14 +708,16 @@ void main() {
     expect(third.center.dy, closeTo(first.center.dy, 1), reason: 'the other pictures do not move');
     expect(find.byKey(const ValueKey('generated_picture_loading_gen-2')), findsNothing);
     expect(find.byKey(const ValueKey('generated_picture_gen-2')), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('generated_picture_cancelled_gen-2')),
-        matching: find.textContaining('cancelled before a request was sent'),
-      ),
-      findsOneWidget,
-    );
-    expect(find.byType(GeneratedPicturesTile), findsOneWidget);
+    final card = find.byKey(const ValueKey('generated_picture_cancelled_gen-2'));
+    final rawOutput = find.textContaining('cancelled before a request was sent');
+    final prompt = find.textContaining('a quiet forest');
+    expect(find.descendant(of: card, matching: find.text('أُلغي توليد الصورة')), findsOneWidget);
+    expect(rawOutput, findsNothing);
+    expect(prompt, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('generated_picture_details_gen-2')));
+    await tester.pumpAndSettle();
+    expect(rawOutput, findsOneWidget);
+    expect(prompt, findsOneWidget);
   });
 
   testWidgets('mixed ordinary tools and a generated picture: group keeps title and count', (tester) async {

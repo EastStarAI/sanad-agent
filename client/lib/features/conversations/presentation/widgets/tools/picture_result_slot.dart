@@ -96,12 +96,10 @@ class GeneratedPictureSlot extends StatelessWidget {
   }
 }
 
-/// A failed call under the pictures: the failed row's localized title, then
-/// the display message, and no frame. The result's own text stays untouched
-/// (an older Agent result shows it as it arrived). Its details chevron reveals
-/// the call's whole tool output.
-class GeneratedPictureFailureTile extends StatelessWidget {
-  const GeneratedPictureFailureTile({
+/// An unsuccessful call under the pictures, with no frame. For cancellation
+/// only the localized status is shown; the details reveal the raw output.
+class GeneratedPictureUnsuccessfulTile extends StatelessWidget {
+  const GeneratedPictureUnsuccessfulTile({
     super.key,
     required this.event,
     required this.expanded,
@@ -116,6 +114,7 @@ class GeneratedPictureFailureTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
+    final cancelled = event.status == EventStatus.cancelled;
     final displayError = event.tool?['displayError'];
     final raw = displayError is String && displayError.trim().isNotEmpty
         ? displayError
@@ -142,7 +141,7 @@ class GeneratedPictureFailureTile extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      l10n.imageGenerationFailed,
+                      cancelled ? l10n.imageGenerationCancelled : l10n.imageGenerationFailed,
                       style: AppTypography.text(
                         context,
                         color: colors.error,
@@ -163,11 +162,13 @@ class GeneratedPictureFailureTile extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
-              Text(
-                raw.isEmpty ? l10n.toolExecutionFailed : raw,
-                style: AppTypography.mono(fontSize: 11, color: colors.error),
-              ),
+              if (!cancelled) ...[
+                const SizedBox(height: 6),
+                Text(
+                  raw.isEmpty ? l10n.toolExecutionFailed : raw,
+                  style: AppTypography.mono(fontSize: 11, color: colors.error),
+                ),
+              ],
             ],
           ),
         ),

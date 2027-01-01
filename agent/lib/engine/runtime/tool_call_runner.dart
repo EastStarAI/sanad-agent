@@ -553,6 +553,7 @@ class ToolCallRunner {
           isError: typedResult.isError,
           isStart: false,
           errorCode: typedResult.errorCodeWire,
+          displayError: typedResult.displayError,
           toolRunId: toolCall.id,
           startedAt: startedAt,
           terminalAt: terminalAt,

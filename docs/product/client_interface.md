@@ -356,8 +356,8 @@ through the shared hydration owner: gone reads `Image no longer available` with
 no action, a temporary failure reads that it could not be loaded right now and
 offers `Retry`, and any other failure reads `Image unavailable`; the slot never
 collapses to zero height. A cancelled call keeps its outside place with no
-spinner and its present cancelled text, and the other pictures do not move, also
-after reopening. A failed call shows the localized failure title
+spinner and shows a short localized status in the same card style as a failure.
+Raw output is available only in details. A failed call shows the localized failure title
 (`imageGenerationFailed`) above its display error outside, with no frame, and
 under the pictures when several share the run. The Agent hands the display error
 and the model-directed 'Ask the user to resolve this before trying again.'

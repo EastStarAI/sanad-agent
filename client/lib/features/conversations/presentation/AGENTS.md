@@ -153,9 +153,9 @@ This contract applies to `client/lib/features/conversations/presentation/`.
   picture arrives. The ordinary tools of a turn group exactly as if the generated
   calls were absent (title, count, thumbnails, no automatic opening), the
   generated calls of the turn collect in call order in one outside item, and a
-  cancelled call keeps its outside place with no spinner, its present cancelled
-  text, and the other pictures unmoved. Live and history rows project the same.
-  The per-call owners are `GeneratedPictureSlot`/`GeneratedPictureFailureTile`
+  cancelled call uses the same outside card as a failure, with a short localized
+  status, no spinner, and raw output only in details. Live and history rows project the same.
+  The per-call owners are `GeneratedPictureSlot`/`GeneratedPictureUnsuccessfulTile`
   (`widgets/tools/picture_result_slot.dart`) and
   `GeneratedPictureLoadingFrame` (`widgets/tools/picture_result_loading_frame.dart`).
   Unavailable and failed loads reuse `MediaHydration` (`widgets/media/media_hydration.dart`)

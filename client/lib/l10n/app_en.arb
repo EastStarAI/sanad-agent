@@ -2715,6 +2715,7 @@
   "executingTerminalCommand": "Executing terminal command...",
   "imageInspectionFailed": "Image Inspection Failed",
   "imageGenerationFailed": "Image generation failed",
+  "imageGenerationCancelled": "Image generation cancelled",
   "imageGenerationDetails": "Generate image details",
   "openViewImagePreview": "Open View Image preview",
   "viewImageUnavailable": "View Image unavailable",

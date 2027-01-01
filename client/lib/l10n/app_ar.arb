@@ -1486,6 +1486,7 @@
   "executingTerminalCommand": "جارٍ تنفيذ أمر الطرفية...",
   "imageInspectionFailed": "فشل فحص الصورة",
   "imageGenerationFailed": "فشل توليد الصورة",
+  "imageGenerationCancelled": "أُلغي توليد الصورة",
   "imageGenerationDetails": "تفاصيل توليد الصورة",
   "openViewImagePreview": "فتح معاينة الصورة",
   "viewImageUnavailable": "معاينة الصورة غير متاحة",
