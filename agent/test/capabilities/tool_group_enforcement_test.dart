@@ -445,6 +445,8 @@ void main() {
                 String? errorCode,
                 Map<String, dynamic>? background,
                 bool? backgroundMove,
+                String? displayError,
+                bool? executionStarted,
               }) async {
                 if (isStart) flag = backgroundMove;
               },
@@ -633,6 +635,8 @@ void main() {
               String? errorCode,
               Map<String, dynamic>? background,
               bool? backgroundMove,
+              String? displayError,
+              bool? executionStarted,
             }) async {
               if (!isStart) typedErrorCodes[toolRunId ?? ''] = errorCode;
             },

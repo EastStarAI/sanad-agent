@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
+import 'package:sanad_client/features/conversations/data/mappers/tool_execution_started_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
@@ -19,6 +20,7 @@ class ConversationEventHandler {
     'reasoning_stream',
     'reasoning',
     'tool_use',
+    'tool_execution_started',
     'tool_result',
     'user_message',
     'background_result',
@@ -261,6 +263,20 @@ class ConversationEventHandler {
         });
         if (canonical != null) _conversationStore.apply(canonical);
       }
+      return;
+    }
+
+    if (eventType == 'tool_execution_started') {
+      if (eventSessionId != null &&
+          !_conversationStore.shouldAcceptStreamingEvent(eventSessionId)) {
+        return;
+      }
+      final canonical = toolExecutionStartedEvent(
+        payload,
+        sessionId: eventSessionId,
+        runId: runId,
+      );
+      if (canonical != null) _conversationStore.apply(canonical);
       return;
     }
 

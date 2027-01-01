@@ -32,6 +32,7 @@ Message buildToolResultMessage({
       'tool_call_id': toolCall.id,
       'model_step_id': ?modelStepId,
       'is_error': result.isError,
+      'display_error': ?result.displayError,
       'started_at': ?startedAt?.toIso8601String(),
       'terminal_at': ?terminalAt?.toIso8601String(),
       'runtime_ms': ?runtimeMs,

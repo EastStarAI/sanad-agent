@@ -267,6 +267,10 @@ class CanonicalEventTypes {
   static const String toolPermissionRequest = 'tool_permission_request';
   static const String toolPermissionResponse = 'tool_permission_response';
   static const String toolPermissionResolved = 'tool_permission_resolved';
+
+  /// Additive evidence that an allowed tool call really began running (after
+  /// its permission gate, or with no ask). An older Client ignores it.
+  static const String toolExecutionStarted = 'tool_execution_started';
   static const String platformToolCall = 'platform_tool_call';
   static const String platformToolResult = 'platform_tool_result';
 

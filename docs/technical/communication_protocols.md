@@ -1774,6 +1774,8 @@ sequenceDiagram
 8. **Restart classification:** An unresolved checkpoint covering every executing tool call restores the session as `waiting`, without an `Execution interrupted` notice or a synthetic cancelled tool result.
 9. **Durable resume:** A restart-restored response claims the work item as `resuming`; terminal delivery occurs only after the original run/generation owner commits the item as `completed`.
 10. **Notice reconciliation:** Startup removes runtime notices that have no active non-terminal work owner. A restoration exception never attaches recovery notices to completed or cancelled historical sessions.
+11. **Execution-start evidence:** When an allowed tool call really begins running after its own permission gate (or never asked), the Agent emits one additive streaming event `tool_execution_started` carrying `session_id`, `tool`, `tool_call_id`, and optional `run_id`/`turn_id`/`model_step_id`; an older Client ignores the unknown type. Tail history carries the same `execution_started: true` field on that call's running `tool_use` row from the active checkpoint progress, so reopening a running turn keeps the evidence. The Client folds the event into the call's running row (same `tool_<tool_call_id>` identity) and never paints its own row; a running call without the evidence keeps today's in-group row. No Gateway change is required.
+12. **Display error apart from model text (additive):** live `tool_result` events and `get_session_history` `tool_result` rows carry `displayError` when the Agent result has a user-facing failure message distinct from the result text (for example `generate_image` provider refusals keep the model-directed follow-up sentence in `output` and put the display message in `displayError`). It is optional and additive: an older Client falls back to the result text unchanged, and no Client strips text from a result. No Gateway change is required.
 
 ## 6. Phase 27 — Unified Cross-Transport Event Delivery
 
@@ -1998,8 +2000,8 @@ identity is `payload.notification.event_id`, which is the canonical `event_id`
 of the `tool_permission_request` that raised an ask, or a deterministic id for
 a finished-work notification, and is therefore stable across local, cloud, and
 push copies. A Client shows one notification per `notification.event_id` on
-that device: a later step carrying the same identity (the 90-second escalation
-reaching the origin device, or a replay after a restart) is a duplicate and
+that device: a later step carrying the same identity (a replay after a restart,
+or the 90-second escalation reaching another device) is a duplicate and
 does not raise another banner or sound. Asks keep their Allow/Deny actions.
 
 There is no standalone opened command. Explicit foreground navigation still
@@ -2014,10 +2016,11 @@ the Agent cancels that conversation's result timers and withdraws its result
 notifications on the marker, an older Agent ignores the §7.14 commands, and an
 older Client sends no reports; an open conversation never withdraws or cancels
 an ask. A policy-capable Client does not send a focus/restore history read
-solely because it holds a pending result. For a Client known to be older,
-sending a real user message in a conversation still cancels its pending
-results on the Agent side with no field at all (§7.5); a modern or unknown
-origin is not withdrawn by that legacy admission, and asks are untouched.
+solely because it holds a pending result. Sending a real user message in a
+conversation from any Sanad Client cancels that conversation's finished-work
+notifications on the Agent side with no field at all, including a modern or
+unknown Client (§7.5); a schedule, sub-agent, machine-made message, or automatic
+resume from another family never does, and asks are untouched.
 
 ### 7.2 Payload
 
@@ -2101,7 +2104,7 @@ taxonomy. The taxonomy has exactly six kinds in Settings order:
 |---|---|---|
 | `permission_request` | The run is blocked on an execution decision. | On, `high` |
 | `user_question` | The run is blocked on an answer or a requested secret/form. | On, `high` |
-| `completed` | A turn reached its final reply and no queued, running, or pending work continues. | On, `high` |
+| `completed` | A turn reached its final reply, no queued, running, or pending work continues, and no question, permission, or secret request of the conversation is open. | On, `high` |
 | `failed` | The run ended in a terminal error or exhausted provider limit. | On, `high` |
 | `scheduled_result` | A scheduled run ended normally. | On, `high` |
 | `background_task_done` | One background task settled while other work continues. | **Off**, `high` when enabled |
@@ -2120,8 +2123,11 @@ kinds are removed from the taxonomy, Settings, and copy.
 turn, and a sub-agent delegated inside a turn never notify. A scheduled turn
 notifies only through its own run decision (below), never as ordinary
 `completed`. `completed` is emitted only when no queued
-work, active turn, running background task, or pending background delivery
-remains; a `background_task_done` is emitted only while work continues and is
+work, active turn, running background task, pending background delivery, or open
+question, permission, or secret request of the same conversation (including one
+moved to the background and waiting for the user) remains; the open request's
+own ask notification is enough, the next turn after the answer notifies as
+usual, and a failed turn still notifies. A `background_task_done` is emitted only while work continues and is
 not emitted when the user stopped the task. A command started in the
 background or moved there still counts as running background work for
 `completed` even though it holds no queue, so while a never-ending command (a
@@ -2191,13 +2197,16 @@ kinds and action labels only.
   reply as plain text, carrying the same redaction and length bound; when no
   readable sentence exists (for example a code-only reply) the kind's authored
   fixed body is used.
-- One instruction carries one locale, chosen from the origin instance and
-  reused by every step of that ask. Per-device locale selection belongs to the
-  Client surface work.
-- The facts are held per connection. A closing socket releases only its own
-  claim; the registration survives while another live connection still holds
-  the same instance id, because a reconnect or a second window is the same
-  Client.
+- One instruction carries one locale: the origin step uses the origin instance's
+  locale, and each named step (escalation or explicit opt-in) uses the locale of the
+  device it names.
+- The facts are held in a bounded in-memory registry. A closing socket releases only
+  its own connection claim and keeps the remembered facts (locale, preferences,
+  platform family), because a reconnecting Client, a second window, and the later
+  90-second step all name the same instance; a later hello replaces them. Platform
+  family comes from the local `client.hello` display metadata (`platform_family` or
+  `client_kind`) or from the authenticated origin of a policy report, and is
+  remembered for every device the Agent has met.
 
 **Cloud route limitation.** A cloud Client cannot register either fact today.
 The cloud envelope carries a Gateway-authored `origin_client` block with no
@@ -2231,7 +2240,10 @@ Client reports it reads, and §9 of that policy owns the timing constants.
    with `step: "origin"` and
    `target: { scope: "client_instance", client_instance_id: "<last-used>" }`,
    then arm exactly one escalation timer keyed by `session_id + request_id`.
-   Asks and finished-work notifications share this delivery path.
+   Asks and finished-work notifications share this delivery path. If that
+   first device detaches after its first step was sent, nothing is published
+   then and the timer stays armed: a lost connection neither alerts anyone
+   early nor alerts the first device again.
 2. **Immediate fan-out.** If the last-used device is unknown, detached, or not
    known yet, send one dispatch with `step: "immediate"` and
    `target: { scope: "account" }` and arm no timer. A policy-capable Client that
@@ -2239,10 +2251,24 @@ Client reports it reads, and §9 of that policy owns the timing constants.
    profile is not known yet, have none known, so every device is notified at
    once. Only an origin whose registered profile is known to lack
    `notification_policy_v1` keeps origin-first delivery.
-3. **Escalation.** After 90 seconds the timer sends one dispatch with
-   `step: "escalation"` and `target: { scope: "account" }`, including the first
-   device. The title is read again, and a second escalation for the same
-   identity never happens.
+3. **Escalation.** After 90 seconds the timer sends the step once, chosen by the
+   first device's platform (from its hello metadata or authenticated origin facts).
+   A desktop first device gets one dispatch with `step: "escalation"` and
+   `target: { scope: "account" }`: a desktop gets no system push and a running
+   Client drops an event id it already showed, so it is not rung twice, and this
+   is the only step that reaches a phone the registry never met. A phone or web
+   first device gets one dispatch per other known device with
+   `step: "escalation"` and
+   `target: { scope: "client_instance", client_instance_id: "<device>" }`, each
+   in that device's remembered locale; the already alerted first device is never
+   named again. An attached target's declaration filters its kinds and caps its
+   urgency. A detached target gets the Agent's urgency without a remembered mute
+   veto and applies its stored choices where the platform allows. Default-off
+   kinds still require a known explicit opt-in. An unknown first platform is treated as a phone when another device is
+   known, and otherwise uses the account-wide step. The title is read again, and
+   a second escalation for the same identity never happens. Device facts live in
+   the Agent's in-memory profile registry, survive a device's last disconnect, and
+   are replaced by a later hello; an Agent restart forgets them.
 4. **Seen reports.** A `seen: true` report (§7.14) marks one item seen on the
    reporting device. A finished-work result ends immediately: the Agent removes
    it from pending, cancels its timers, and sends `notification.withdraw` once
@@ -2287,8 +2313,8 @@ Client reports it reads, and §9 of that policy owns the timing constants.
    A finished-work notification (every kind other than the two asks) ends when
    it is seen on any device, and is never withdrawn by a terminal turn state.
    Compatibility triggers remain: the legacy `conversation_opened` marker
-   (§7.1), admission of a real user message in that conversation from a Client
-   known to be older (card 727), a disabled conversation switch, conversation
+   (§7.1), admission of a real user message in that conversation from any
+   Sanad Client, a disabled conversation switch, conversation
    deletion, or daemon disposal cancel its timers and withdraw it
    account-wide. Each
    applies to `completed`, `failed`, `scheduled_result`, and
@@ -2543,12 +2569,14 @@ hosted service ignores these `app_authenticate` fields):
   treated as the product default, where `background_task_done` is off.
 
 **Applying it.** `NotificationDispatcher` applies the target device's
-declaration at the step that names that device:
+declaration at the step that names that device, except that a named 90-second
+step applies its mute and urgency only if the target is attached (explicit
+opt-in eligibility still applies to default-off kinds):
 
 - a `client_instance` step for a kind that device muted is not published at all,
   so no payload is spent on a device that asked not to be interrupted; the
-  escalation timer is still armed and the account step still reaches the other
-  devices, which is what keeps one device's choice from affecting another;
+  escalation timer is still armed and its step still reaches the other eligible
+  devices, so one device's choice does not affect another;
 - the payload's `urgency` and its `platform_hints.android_channel_id` are
   composed with the lower of the Agent decision and the device ceiling, so a
   quietened kind selects the quieter channel instead of the default one.
@@ -2582,9 +2610,9 @@ fan-out list the relay has to interpret. Every recipient therefore applies its
 own stored declaration before display: the desktop and mobile Clients through
 `NotificationDisplayPolicy`, and a browser tab through the display policy its
 Client publishes to the worker. This is the same gate for every route, so one
-device's choice can neither silence nor interrupt another's. An addressable
-`client_instance` step is still filtered by the Agent as described above, and
-`174e` owns the relay side of any future addressable fan-out.
+device's choice can neither silence nor interrupt another's. The Agent filters
+addressable steps subject to the attachment and opt-in rules above; `174e` owns
+the relay side of any future addressable fan-out.
 
 ### 7.11 Mobile registration and provider payload
 

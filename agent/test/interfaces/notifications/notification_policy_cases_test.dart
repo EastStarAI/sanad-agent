@@ -76,6 +76,7 @@ const _phoneOrigin = OriginContext(
 final class _Harness {
   _Harness({
     Set<String> attached = const {_desktop, _phone},
+    Set<String>? registered,
     bool titlePendingValue = false,
     Map<String, String?>? titles,
   }) : titles = titles ?? {'session-1': 'Fix the build'} {
@@ -103,14 +104,13 @@ final class _Harness {
       now: () => DateTime.utc(2026, 12, 30, 10),
       notificationsEnabled: (_) => true,
     );
-    profiles.register(
-      clientInstanceId: _desktop,
-      capabilities: const ['notification_policy_v1'],
-    );
-    profiles.register(
-      clientInstanceId: _phone,
-      capabilities: const ['notification_policy_v1'],
-    );
+    for (final id in registered ?? {_desktop, _phone}) {
+      profiles.registerFromHello({
+        'client_instance_id': id,
+        'capabilities': const ['notification_policy_v1'],
+        'metadata': {'platform_family': id == _desktop ? 'macos' : 'ios'},
+      });
+    }
   }
 
   final List<NotificationInstructionMessage> instructions = [];
@@ -268,7 +268,7 @@ void main() {
           );
         },
         steps: ['origin', 'escalation'],
-        targets: ['client_instance', 'account'],
+        targets: ['client_instance', 'client_instance'],
         withdrawals: 0,
       ),
       (
@@ -501,21 +501,344 @@ void main() {
     });
   });
 
-  group('disconnected first device', () {
-    test('disconnect before the 90 s step fans out immediately', () {
+  // Card 1401: a device that was already alerted for an item is never alerted
+  // again for it by a lost connection or by the 90-second step, and the step
+  // names only the other known devices.
+  group('one alert per item and device (card 1401)', () {
+    String targetIdOf(_Harness h, int index) =>
+        ((h.notificationOf(h.dispatches[index])['target']
+            as Map)['client_instance_id'] ?? 'account')
+        .toString();
+
+    test('reply: phone detaches after 8 s, nothing more then, desktop at 90 s and not the phone', () {
       final h = _Harness();
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+      expect(h.dispatches, hasLength(1));
+      expect(targetIdOf(h, 0), _phone);
+
+      h.presence.attached.remove(_phone);
+      h.dispatcher.onPresenceChanged();
+      expect(
+        h.dispatches,
+        hasLength(1),
+        reason: 'a lost connection publishes nothing for the item',
+      );
+      final escalation = h.timers
+          .of(NotificationPolicyConstants.escalationStep)
+          .single;
+      expect(escalation.cancelled, isFalse, reason: 'the step stays armed');
+
+      h.timers.fire(escalation);
+      expect(h.steps, ['origin', 'escalation']);
+      expect(targetIdOf(h, 1), _desktop);
+      expect(
+        targetIdOf(h, 1),
+        isNot(_phone),
+        reason: 'the alerted phone is never named again',
+      );
+      expect(h.targets, ['client_instance', 'client_instance']);
+    });
+
+    test('question: phone detaches after 8 s, nothing more then, desktop at 90 s and not the phone', () {
+      final h = _Harness();
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onAskCreated(ask: _ask(), origin: _phoneOrigin);
+      expect(h.dispatches, hasLength(1));
+      expect(targetIdOf(h, 0), _phone);
+
+      h.presence.attached.remove(_phone);
+      h.dispatcher.onPresenceChanged();
+      expect(h.dispatches, hasLength(1));
+
+      final escalation = h.timers
+          .of(NotificationPolicyConstants.escalationStep)
+          .single;
+      expect(escalation.cancelled, isFalse);
+      h.timers.fire(escalation);
+      expect(h.steps, ['origin', 'escalation']);
+      expect(targetIdOf(h, 1), _desktop);
+      expect(h.targets, ['client_instance', 'client_instance']);
+    });
+
+    test('detach before the first step keeps the all-devices-at-once rule', () {
+      final h = _Harness(titlePendingValue: true, titles: {'session-1': null});
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+      expect(h.dispatches, isEmpty);
+
+      h.presence.attached.remove(_phone);
+      h.dispatcher.onPresenceChanged();
+      h.timers.fire(h.timers.of(NotificationPolicyConstants.titleWait).single);
+
+      expect(h.steps, ['immediate']);
+      expect(h.targets, ['account']);
+      expect(
+        h.timers.of(NotificationPolicyConstants.escalationStep),
+        isEmpty,
+        reason: 'there is no second step after an all-devices dispatch',
+      );
+    });
+
+    test('only one device known: the 90 s step names nobody and no account step follows', () {
+      final h = _Harness(registered: {_phone});
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      final escalation = h.timers
+          .of(NotificationPolicyConstants.escalationStep)
+          .single;
+      h.timers.fire(escalation);
+
+      expect(h.dispatches, hasLength(1));
+      expect(h.targets, ['client_instance']);
+      expect(targetIdOf(h, 0), _phone);
+    });
+
+    test('desktop first, phone offline: the 90 s step reaches the phone account-wide', () {
+      final h = _Harness(attached: {_desktop});
       h.dispatcher.onDeviceUsed(_desktop);
       h.dispatcher.onResultCreated(result: _result(), origin: _desktopOrigin);
+      expect(targetIdOf(h, 0), _desktop);
 
-      h.presence.attached.remove(_desktop);
+      h.timers.fire(
+        h.timers.of(NotificationPolicyConstants.escalationStep).single,
+      );
+
+      expect(h.steps, ['origin', 'escalation']);
+      expect(h.targets, ['client_instance', 'account']);
+    });
+
+    test('phone first, desktop connected and tablet offline: both named at 90 s, the phone not', () {
+      const tablet = '44444444-4444-4444-8444-444444444444';
+      final h = _Harness(attached: {_desktop, _phone});
+      h.profiles.registerFromHello({
+        'client_instance_id': tablet,
+        'capabilities': const ['notification_policy_v1'],
+        'metadata': const {'platform_family': 'android'},
+      });
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      h.timers.fire(
+        h.timers.of(NotificationPolicyConstants.escalationStep).single,
+      );
+
+      expect(h.steps, ['origin', 'escalation', 'escalation']);
+      expect(h.targets, ['client_instance', 'client_instance', 'client_instance']);
+      expect([for (var i = 0; i < 3; i++) targetIdOf(h, i)], [
+        _phone,
+        _desktop,
+        tablet,
+      ]);
+    });
+
+    test('unknown first platform with another known device is treated as a phone', () {
+      final h = _Harness(registered: {_desktop});
+      h.profiles.register(
+        clientInstanceId: _phone,
+        capabilities: const ['notification_policy_v1'],
+      );
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      h.timers.fire(
+        h.timers.of(NotificationPolicyConstants.escalationStep).single,
+      );
+
+      expect(h.steps, ['origin', 'escalation']);
+      expect(h.targets, ['client_instance', 'client_instance']);
+      expect(targetIdOf(h, 1), _desktop);
+    });
+
+    test('unknown first platform with no other known device falls to account-wide', () {
+      final h = _Harness(registered: {});
+      h.profiles.register(
+        clientInstanceId: _phone,
+        capabilities: const ['notification_policy_v1'],
+      );
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      h.timers.fire(
+        h.timers.of(NotificationPolicyConstants.escalationStep).single,
+      );
+
+      expect(h.steps, ['origin', 'escalation']);
+      expect(h.targets, ['client_instance', 'account']);
+    });
+
+    test('a disconnected policy peer gets no visibility question', () {
+      final profiles = ClientInstanceProfiles();
+      profiles.registerFromHello({
+        'client_instance_id': _desktop,
+        'capabilities': const ['notification_policy_v1'],
+        'metadata': const {'platform_family': 'macos'},
+      });
+      profiles.registerFromHello({
+        'client_instance_id': _phone,
+        'capabilities': const ['notification_policy_v1'],
+        'metadata': const {'platform_family': 'ios'},
+      });
+      final presence = _Presence({_desktop});
+      final timers = _Timers();
+      final instructions = <NotificationInstructionMessage>[];
+      final dispatcher = NotificationDispatcher(
+        sink: instructions.add,
+        presence: presence,
+        profiles: profiles,
+        sessionTitle: (_) => 'Fix the build',
+        timerFactory: timers.create,
+      );
+      dispatcher.onDeviceUsed(_desktop);
+      dispatcher.onResultCreated(result: _result(), origin: _desktopOrigin);
+
+      final check = instructions
+          .where(
+            (item) =>
+                item.eventType ==
+                CanonicalEventTypes.notificationVisibilityCheck,
+          )
+          .single;
+      dispatcher.onVisibilityAnswer(
+        queryId: check.payload['query_id']!.toString(),
+        clientInstanceId: _desktop,
+        seen: false,
+      );
+
+      expect(
+        instructions.where(
+          (item) => item.eventType == CanonicalEventTypes.notificationDispatch,
+        ),
+        hasLength(1),
+        reason: 'the disconnected phone is not awaited',
+      );
+      expect(
+        timers.of(NotificationPolicyConstants.visibilityWait).single.cancelled,
+        isTrue,
+      );
+    });
+
+    test('reconnect and detach twice neither re-alerts the phone nor wakes the desktop early', () {
+      final h = _Harness();
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      h.presence.attached.remove(_phone);
       h.dispatcher.onPresenceChanged();
-      for (final timer in h.timers.started.toList()) {
+      h.presence.attached.add(_phone);
+      h.dispatcher.onDeviceUsed(_phone, announceOnly: true);
+      h.presence.attached.remove(_phone);
+      h.dispatcher.onPresenceChanged();
+
+      expect(h.dispatches, hasLength(1));
+      final escalation = h.timers
+          .of(NotificationPolicyConstants.escalationStep)
+          .single;
+      expect(escalation.cancelled, isFalse);
+      h.timers.fire(escalation);
+      expect(h.steps, ['origin', 'escalation']);
+      expect(h.targets, ['client_instance', 'client_instance']);
+      expect(targetIdOf(h, 1), _desktop);
+    });
+
+    test('the 90 s step hands each other known device its own locale and urgency', () {
+      final h = _Harness();
+      h.profiles.register(
+        clientInstanceId: _desktop,
+        locale: 'ar',
+        notifications: const {
+          'kinds': {'completed': 'normal'},
+        },
+      );
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      h.timers.fire(
+        h.timers.of(NotificationPolicyConstants.escalationStep).single,
+      );
+
+      final escalation = h.notificationOf(h.dispatches.last);
+      expect(escalation['step'], 'escalation');
+      expect(escalation['locale'], 'ar');
+      expect(escalation['urgency'], 'normal');
+    });
+
+    for (final (preference, attached, expectedUrgency) in [
+      ('off', false, 'high'),
+      ('off', true, null),
+      ('normal', false, 'high'),
+    ]) {
+      test('the 90 s step with a $preference peer (attached: $attached)', () {
+        final h = _Harness(attached: {_phone, _cloudUnknown});
+        final socket = Object();
+        h.profiles.registerFromHello({
+          'client_instance_id': _cloudUnknown,
+          'locale': 'ar',
+          'metadata': {'platform_family': 'ios'},
+          'notifications': {
+            'kinds': {'completed': preference},
+          },
+        }, connectionKey: socket);
+        if (!attached) {
+          h.profiles.forget(_cloudUnknown, connectionKey: socket);
+          h.presence.attached.remove(_cloudUnknown);
+          h.dispatcher.onPresenceChanged();
+        }
+        h.dispatcher.onDeviceUsed(_phone);
+        h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+        h.timers.fire(
+          h.timers.of(NotificationPolicyConstants.escalationStep).single,
+        );
+
+        final peerDispatches = [
+          for (var i = 0; i < h.dispatches.length; i++)
+            if (targetIdOf(h, i) == _cloudUnknown)
+              h.notificationOf(h.dispatches[i]),
+        ];
+        if (expectedUrgency == null) {
+          expect(peerDispatches, isEmpty);
+        } else {
+          expect(peerDispatches.single['step'], 'escalation');
+          expect(peerDispatches.single['locale'], 'ar');
+          expect(peerDispatches.single['urgency'], expectedUrgency);
+        }
+      });
+    }
+
+    test('user message withdraws the old reply and nothing rings later', () {
+      final h = _Harness();
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+      h.dispatcher.onAskCreated(ask: _ask(), origin: _phoneOrigin);
+      final escalationTimers = h.timers
+          .of(NotificationPolicyConstants.escalationStep)
+          .toList();
+
+      h.dispatcher.onConversationOpened('session-1');
+
+      expect(h.withdrawals, hasLength(1));
+      expect(
+        h.notificationOf(h.withdrawals.single)['reason'],
+        NotificationWithdrawReason.conversationOpened,
+      );
+      for (final timer in escalationTimers) {
         h.timers.fire(timer);
       }
-
-      expect(h.steps, ['origin', 'immediate']);
-      expect(h.targets.last, 'account');
-      expect(h.timers.started.single.cancelled, isTrue);
+      expect(
+        h.dispatches.where(
+          (dispatch) => h.notificationOf(dispatch)['event_id'] == 'evt-result-1',
+        ),
+        hasLength(1),
+        reason: 'the withdrawn reply never rings again',
+      );
+      expect(h.steps, ['origin', 'origin', 'escalation']);
+      expect(
+        h.dispatcher.pendingCount,
+        1,
+        reason: 'the open question keeps its notification',
+      );
     });
   });
 

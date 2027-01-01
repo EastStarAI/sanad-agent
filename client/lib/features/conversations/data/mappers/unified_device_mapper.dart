@@ -108,6 +108,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
         'input': row['input'] ?? metadata['input'] ?? toolMetadata?['input'],
         'workspace_relative_path': row['workspace_relative_path'],
         'status': row['status'] ?? metadata['status'],
+        if (row['execution_started'] != null)
+          'execution_started': row['execution_started'],
       },
       'tool_result' => <String, dynamic>{
         'tool': row['tool'] ?? _historyToolName(metadata['tool']) ?? toolMetadata,
@@ -124,6 +126,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
           'tool_result': row['tool_result'] ?? metadata['tool_result'],
         if (row['errorCode'] != null || metadata['errorCode'] != null)
           'errorCode': row['errorCode'] ?? metadata['errorCode'],
+        if (row['displayError'] != null || metadata['displayError'] != null)
+          'displayError': row['displayError'] ?? metadata['displayError'],
         if (row['background'] is Map) 'background': row['background'],
       },
       'tool_call' => <String, dynamic>{
@@ -409,6 +413,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
             'input': event['input'],
             if (event['workspace_relative_path'] is String)
               'workspace_relative_path': event['workspace_relative_path'],
+            if (event['execution_started'] == true) 'execution_started': true,
           },
           timestamp: timestamp,
           sessionId: sessionId,
@@ -483,6 +488,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
             if (toolResult != null) 'toolResult': toolResult,
             if (toolResult?['errorCode'] != null || event['errorCode'] != null)
               'errorCode': toolResult?['errorCode'] ?? event['errorCode'],
+            if (event['displayError'] is String)
+              'displayError': event['displayError'],
           },
           timestamp: timestamp,
           sessionId: sessionId,

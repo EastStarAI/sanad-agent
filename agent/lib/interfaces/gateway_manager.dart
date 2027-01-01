@@ -510,19 +510,16 @@ class GatewayManager {
       );
     }
 
-    // Card 727 (a): a message a real user sent from a Client in this
-    // conversation proves any pending result of it was seen, so its timer
-    // is cancelled and its notification withdrawn everywhere. Only the
-    // Sanad Client family counts: a schedule, a sub-agent, a machine-made
-    // message or an automatic resume never arrives on this family, and
-    // asks are untouched because the dispatcher withdraws results only.
+    // Card 1401: a user message sent from a Sanad Client in this conversation
+    // ends the finished-work notifications of the conversation (the present
+    // resultsOnly withdrawal), not its open questions, so an old reply never
+    // rings again later. Only the Sanad Client family counts: a schedule, a
+    // sub-agent, a machine-made message or an automatic resume never arrives
+    // on this family.
     if (origin.platformFamily == PlatformFamily.sanadClient &&
         (event.type == 'message' || event.type == 'steer') &&
         getIt.isRegistered<NotificationDispatcher>()) {
-      final notifications = getIt<NotificationDispatcher>();
-      if (notifications.isKnownLegacyClient(origin.clientInstanceId)) {
-        notifications.onConversationOpened(event.sessionId);
-      }
+      getIt<NotificationDispatcher>().onConversationOpened(event.sessionId);
     }
 
     if (getIt.isRegistered<SessionRunOrchestrator>()) {

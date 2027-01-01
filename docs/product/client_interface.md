@@ -337,8 +337,38 @@ temporary failure reads that the image could not be loaded right now and offers
 `Retry`, and any other failure keeps the neutral `Image unavailable` state with
 no action. An attached image follows the same three states.
 
+A generated picture (`generate_image`) never sits inside a tool group, has no 72
+pt thumbnail under a group, and is not counted in a group's title; it stands at
+its own place in the timeline outside every group, while the turn's ordinary
+tools group exactly as if the generated calls were absent. The generated calls
+of one turn collect together in call order, even when ordinary calls interleave
+them. A call keeps today's tool group row until the Agent reports that execution
+really started (an older Agent keeps it until the picture arrives); the loading
+frame appears only then, never while permission waits. While the call runs, an
+empty frame of the shape its `size` argument promised (square, portrait or
+landscape) shows the app's loading ring over a faint border with a moving light,
+and the finished picture replaces it in the same place, changing the frame at
+most once if the result's shape differs. One picture takes the width of the
+reply; several sit two in a row in call order, each appearing when it is ready,
+and a tap opens the viewer at that picture. A picture whose descriptor is known
+gone or whose load fails keeps its place and shows the same states as `view_image`
+through the shared hydration owner: gone reads `Image no longer available` with
+no action, a temporary failure reads that it could not be loaded right now and
+offers `Retry`, and any other failure reads `Image unavailable`; the slot never
+collapses to zero height. A cancelled call keeps its outside place with no
+spinner and shows a short localized status in the same card style as a failure.
+Raw output is available only in details. A failed call shows the localized failure title
+(`imageGenerationFailed`) above its display error outside, with no frame, and
+under the pictures when several share the run. The Agent hands the display error
+and the model-directed 'Ask the user to resolve this before trying again.'
+sentence apart, so no text is edited in the Client and an older result shows its
+text unchanged; every generated call (picture, failure or cancelled) keeps its
+whole tool output reachable through a details chevron like other tool rows. Live
+and history rows look the same.
+
 Activating any picture in a conversation — a `view_image` or screenshot result,
-or an image attached to a message — opens the viewer over the whole window on
+a generated picture, or an image attached to a message — opens the viewer over
+the whole window on
 the app's glass background, with the picture fitted to the screen and its
 controls inside the safe area. The viewer walks every picture the conversation
 holds, in conversation order, so it reaches pictures farther along the timeline
