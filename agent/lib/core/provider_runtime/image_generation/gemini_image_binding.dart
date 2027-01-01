@@ -1,3 +1,4 @@
+import '../../../capabilities/image/image_policy.dart';
 import '../provider_credential_service.dart';
 import '../provider_instance_repository.dart';
 import 'image_generation_binding.dart';
@@ -24,6 +25,23 @@ const String geminiImageRevision = '2026-05-20';
 
 /// The one image size this model supports: 1K (2K and 4K are unsupported).
 const String geminiImageSize = '1K';
+
+/// Inline image data limits the whole Interactions request to 20 MB
+/// (`ai.google.dev/gemini-api/docs/image-understanding`, read 2027-01-01).
+/// The binding derives its per-picture ceiling from 20,000,000 bytes, the
+/// stricter decimal reading of that documented total.
+const int geminiImageInlineRequestLimitBytes = 20 * 1000 * 1000;
+
+/// Gemini documents PNG, JPEG, WebP, HEIC, and HEIF image inputs; Sanad
+/// source admission prepares PNG, JPEG, and WebP only, so those are the
+/// stated types here.
+final ImageGenerationSourcePictureLimits geminiImageSourcePictureLimits =
+    ImageGenerationSourcePictureLimits(
+      mimeTypes: const {'image/png', 'image/jpeg', 'image/webp'},
+      maxEncodedDataUrlChars:
+          ImagePolicy.base64LengthForBytes(geminiImageInlineRequestLimitBytes) +
+          'data:image/webp;base64,'.length,
+    );
 
 const Duration geminiImageTimeout = Duration(seconds: 300);
 
@@ -68,6 +86,13 @@ class GeminiImageBinding extends HttpImageGenerationBinding
   Uri get endpoint => Uri.parse(geminiImageEndpoint);
 
   @override
+  bool get acceptsSourcePicture => true;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits =>
+      geminiImageSourcePictureLimits;
+
+  @override
   String get providerIdentity => 'gemini:$instanceId';
 
   @override
@@ -106,6 +131,18 @@ class GeminiImageBinding extends HttpImageGenerationBinding
         ),
       );
     }
+    Map<String, Object?>? imageBlock;
+    if (sourcePicture != null) {
+      imageBlock = _sourceImageBlock(sourcePicture.dataUri);
+      if (imageBlock == null) {
+        return const RefusedImageRequest(
+          ImageGenerationFailure(
+            kind: ImageGenerationFailureKind.invalidRequest,
+            message: 'The Gemini source picture could not be prepared.',
+          ),
+        );
+      }
+    }
     return ReadyImageRequest(
       PreparedImageRequest(
         headers: {
@@ -122,6 +159,7 @@ class GeminiImageBinding extends HttpImageGenerationBinding
           'store': false,
           'input': [
             {'type': 'text', 'text': prompt},
+            ?imageBlock,
           ],
           'response_format': {
             'type': 'image',
@@ -131,6 +169,23 @@ class GeminiImageBinding extends HttpImageGenerationBinding
         },
       ),
     );
+  }
+
+  /// Splits the prepared data URL into the documented Interactions image
+  /// block: base64 data without the `data:` prefix, plus its MIME type. The
+  /// base64 payload is the prepared source bytes unchanged.
+  Map<String, Object?>? _sourceImageBlock(String dataUri) {
+    const marker = ';base64,';
+    if (!dataUri.startsWith('data:')) return null;
+    final markerAt = dataUri.indexOf(marker);
+    if (markerAt < 0) return null;
+    final mimeType = dataUri.substring('data:'.length, markerAt);
+    final data = dataUri.substring(markerAt + marker.length);
+    if (data.isEmpty ||
+        !geminiImageSourcePictureLimits.mimeTypes.contains(mimeType)) {
+      return null;
+    }
+    return {'type': 'image', 'mime_type': mimeType, 'data': data};
   }
 
   @override

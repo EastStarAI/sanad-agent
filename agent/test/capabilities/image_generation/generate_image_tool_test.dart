@@ -18,8 +18,12 @@ import 'package:sanad_agent/core/models/persisted_tool_media.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/models/view_image_media_metadata.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/codex_image_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/gemini_image_binding.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/openai_image_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/opencode_zen_image_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/openrouter_image_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/xai_image_binding.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
@@ -1015,6 +1019,57 @@ void main() {
         'size',
       ]);
       expect(properties(acceptingBinding()), contains('image_path'));
+
+      final repo = ProviderInstanceRepository.inMemory();
+      final credentials = ProviderCredentialService(
+        repo,
+        MemoryProviderSecretStore(),
+      );
+      final client = MockClient((_) async => http.Response('{}', 200));
+      expect(
+        properties(
+          GeminiImageBinding(
+            instanceId: 'gemini-spec-instance',
+            credentials: credentials,
+            instances: repo,
+            clientFactory: () => client,
+          ),
+        ),
+        contains('image_path'),
+      );
+      expect(
+        properties(
+          XaiImageBinding(
+            instanceId: 'xai-spec-instance',
+            credentials: credentials,
+            instances: repo,
+            clientFactory: () => client,
+          ),
+        ),
+        contains('image_path'),
+      );
+      expect(
+        properties(
+          OpenRouterImageBinding(
+            instanceId: 'openrouter-spec-instance',
+            credentials: credentials,
+            instances: repo,
+            clientFactory: () => client,
+          ),
+        ),
+        contains('image_path'),
+      );
+      expect(
+        properties(
+          OpenCodeZenImageBinding(
+            instanceId: 'zen-spec-instance',
+            credentials: credentials,
+            instances: repo,
+            clientFactory: () => client,
+          ),
+        ),
+        isNot(contains('image_path')),
+      );
     });
 
     test('paid permission refusal with a picture sends nothing', () async {
@@ -1232,6 +1287,83 @@ void main() {
       );
       expect(bridge.requestCount, 0);
       expect(sends, 0);
+
+      // The same refusal through the real Gemini binding, whose documented
+      // 20 MB inline ceiling sits below the shared local input ceiling. The
+      // provider-limit check runs on the sniffed type and length, before any
+      // decoding, so a signature plus padding is a sufficient fixture.
+      const geminiInstanceId = 'gemini-limit-instance';
+      repo.createInstance(
+        ProviderInstance(
+          id: geminiInstanceId,
+          templateId: 'gemini',
+          displayName: 'Gemini',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+          status: InstanceStatus.ready,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await secrets.write(
+        geminiInstanceId,
+        SecretRecord(
+          instanceId: geminiInstanceId,
+          apiKey: 'sk-test-source-limit',
+          authMethod: ProviderAuthMethod.apiKey,
+          status: 'configured',
+        ),
+      );
+      var geminiSends = 0;
+      final geminiBinding = GeminiImageBinding(
+        instanceId: geminiInstanceId,
+        credentials: credentials,
+        instances: repo,
+        clientFactory: () => MockClient((_) async {
+          geminiSends++;
+          return http.Response('{}', 200);
+        }),
+      );
+      final geminiFile = File('${workspaceDir.path}/big-gemini.png');
+      final geminiHandle = geminiFile.openSync(mode: FileMode.append);
+      geminiHandle.writeFromSync(const [
+        0x89,
+        0x50,
+        0x4E,
+        0x47,
+        0x0D,
+        0x0A,
+        0x1A,
+        0x0A,
+      ]);
+      geminiHandle.truncateSync(20500000);
+      geminiHandle.closeSync();
+      expect(
+        geminiFile.lengthSync(),
+        lessThanOrEqualTo(ImagePolicy.maxInputBytes),
+      );
+      expect(
+        'data:image/png;base64,'.length +
+            ImagePolicy.base64LengthForBytes(geminiFile.lengthSync()),
+        greaterThan(geminiImageSourcePictureLimits.maxEncodedDataUrlChars),
+      );
+      bridge.requestCount = 0;
+      final geminiResult = await buildSourceTool(
+        geminiBinding,
+        workspacePath: workspaceDir.path,
+      ).executeResult({
+        'prompt': prompt,
+        'image_path': 'big-gemini.png',
+      }, context: context());
+      expect(geminiResult.isError, isTrue);
+      expect(geminiResult.errorCode, ToolResultErrorCode.tooLarge);
+      expect(
+        geminiResult.displayText,
+        contains('too large for the selected image provider'),
+      );
+      expect(bridge.requestCount, 0);
+      expect(geminiSends, 0);
     });
 
     test('cancellation after the external permission cancels before reading', () async {

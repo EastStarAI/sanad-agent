@@ -121,6 +121,30 @@ void main() {
     },
   );
 
+  test('does not accept a source picture and refuses it before sending', () async {
+    var requests = 0;
+    final client = MockClient((request) async {
+      requests++;
+      return http.Response('{}', 200);
+    });
+    final image = binding(client);
+    expect(image.acceptsSourcePicture, isFalse);
+    expect(image.sourcePictureLimits, isNull);
+    final outcome = await image.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'A cat',
+        sourcePicture: ImageGenerationSourcePicture(
+          dataUri: 'data:image/png;base64,AAAA',
+        ),
+      ),
+    );
+    expect(requests, 0);
+    expect(
+      (outcome as ImageGenerationFailure).kind,
+      ImageGenerationFailureKind.invalidRequest,
+    );
+  });
+
   test('maps the three logical sizes to Zen pixel sizes', () async {
     final sizes = <String>[];
     final client = MockClient((request) async {

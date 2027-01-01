@@ -16,8 +16,11 @@ candidates in the same stored choice. Task 1395 (card 844) adds an OpenRouter
 API-key binding and an OpenCode Zen API-key binding as further candidates in
 the same choice. Task 1422 (card 877) adds one optional source picture
 (`image_path`) to `generate_image`: the OpenAI API-key and Codex bindings send
-it to their provider's image edit endpoint, and the other four bindings answer
-no (card 878 adds them). This Agent part
+it to their provider's image edit endpoint. Task 1446 (card 878) extends the
+same one-picture send to the Gemini, xAI, and OpenRouter bindings where each
+provider's official documentation states it for the model and route Sanad
+uses; the OpenCode Zen binding stays at no because its official documentation
+does not state an edit route or shape for `muse-image-2.0`. This Agent part
 does not add Client UI (the models-page change sheet and its strings are the
 Client remainder); masks, variations, and a hosted relay are unchanged.
 
@@ -178,6 +181,18 @@ background execution or `previous_interaction_id`, so nothing needs to be
 retained. No preview or shutdown-marked model id is
 used (`gemini-2.5-flash-image` is deprecated with a 2027-03-15 shutdown date).
 
+A source picture goes on the same Interactions endpoint as one extra input
+block after the text block: `{type: "image", mime_type, data}` where `data`
+is the base64 payload without the `data:` prefix (the documented REST edit
+example on `ai.google.dev/gemini-api/docs/image-generation`, read
+2027-01-01). The model page for `gemini-3.1-flash-lite-image` states Image
+and Text inputs and Image + Text output (`/docs/models/gemini-3.1-flash-lite-image`,
+read 2027-01-01). Inline image data limits the whole request to 20 MB and
+the documented formats are PNG, JPEG, WebP, HEIC, and HEIF
+(`/docs/image-understanding`, read 2027-01-01); Sanad admission prepares
+PNG, JPEG, and WebP only, and the binding derives its data-URL ceiling from
+20,000,000 bytes, the stricter decimal reading of the documented total.
+
 ## xAI API-key image binding
 
 `XaiImageBinding` (`xai_image_binding.dart`) sends the same one-image request
@@ -216,6 +231,21 @@ including an empty `data` list or an entry that carries only a `url`, fails as
 address" for a URL-only answer). No field is invented for a moderation signal,
 the address is never downloaded, and no second request is sent.
 
+The generation schema carries no image field. For a source picture the
+binding posts to the documented edit endpoint
+`POST https://api.grok.com/v1/images/edits` with the same model and
+`image: {url: <data URL>}` (official Image Editing guide, REST Images
+reference, and OpenAPI specification, read 2027-01-01:
+`docs.x.ai/developers/model-capabilities/images/editing`,
+`docs.x.ai/developers/rest-api-reference/inference/images`,
+`docs.grok.com/openapi.json`; the OpenAPI edit schema's model example is
+`grok-imagine-image` and the model page states a text, image → image
+modality for it, `docs.x.ai/developers/models/grok-imagine-image`). The
+`ImageUrl` schema documents JPEG, PNG, or WebP data URLs and no service
+size limit, so the binding states the shared local 20 MiB ceiling, as the
+Codex binding does. A single-image edit sends no `aspect_ratio`: the schema
+states it auto-detects from the input image.
+
 ## OpenRouter API-key image binding
 
 `OpenRouterImageBinding` (`openrouter_image_binding.dart`) sends the same
@@ -250,6 +280,19 @@ empty `data` list or a row that carries only a `url`, fails as `emptyData` with
 address" for a URL-only row). The address is never downloaded, no second
 request is sent, and the 402/403 billing-error `error.metadata.limit_source`
 values are not copied into any message.
+
+A source picture goes on the same endpoint as `input_references` with one
+`{type: "image_url", image_url: {url: <data URL>}}` entry (official Image
+Generation page, "Image-to-Image (Reference Images)", read 2027-01-01:
+`openrouter.ai/docs/guides/overview/multimodal/image-generation`). The
+public model list entry for `openai/gpt-image-2` declares
+`input_references` range 0–16 and an image input modality, with no
+per-reference size limits advertised (`GET /api/v1/images/models`, read
+2027-01-01). The page documents base64 `data:image/...` URLs without
+enumerating MIME types, so the binding states the shared local admission
+formats (PNG, JPEG, WebP) and the shared local 20 MiB ceiling, as the Codex
+binding does; the provider may still reject a picture outside its own
+limits.
 
 ## OpenCode Zen API-key image binding
 
@@ -291,6 +334,18 @@ no picture, only an address" for a URL-only row). A failed or withheld row is
 not parsed for provider text, the address is never downloaded, and no second
 request is sent.
 
+No source picture is sent on this binding. The official Images page lists
+only `gpt-image-2.5-sunburst` for the OpenAI Images generations-and-edits
+route, its generation field table carries no image field, and its OpenAI
+edit section documents multipart `image[]` uploads for that listed model
+(`opencode.ai/docs/console/api/images`, read 2027-01-01). `muse-image-2.0`
+is not listed on that route; the live model list describes it as an editing
+model but documents no endpoint or request shape for it
+(`GET https://opencode.ai/inference/v1/models`, read 2027-01-01). The
+documentation therefore does not state that the model and endpoint Sanad
+uses accept a source picture, so the capability stays false and the tool
+does not offer `image_path` on this route.
+
 All six real bindings expose non-secret provider facts through
 `ImageGenerationProviderInfo`: `providerIdentity` (`openai-codex:<instance id>`,
 `openai:<instance id>`, `gemini:<instance id>`, `xai:<instance id>`,
@@ -331,6 +386,9 @@ value with no button, and trial off stays Coming soon.
 ## Source picture (image editing)
 
 The official OpenAI pages and the open Codex source were read on 2027-01-01.
+Task 1446 (card 878) read the official Gemini, xAI, OpenRouter, and OpenCode
+Zen pages and model lists on 2027-01-01; each provider section above carries
+its own links and findings.
 
 **OpenAI Images edits** (`developers.openai.com/api/reference/resources/images/methods/edit`,
 `.md` form; guide `developers.openai.com/api/docs/guides/image-generation`,
@@ -365,14 +423,24 @@ binding states its own upload limits as `ImageGenerationSourcePictureLimits`
 (accepted MIME types and maximum encoded data-URL characters): `OpenAiImageBinding`
 takes PNG, JPEG, and WebP up to 20,971,520 data-URL characters and
 `CodexImageBinding` takes the same formats up to the data-URL length of the
-shared 20 MiB raw input ceiling. `OpenAiImageBinding` and `CodexImageBinding`
-return true and send one JSON POST to the edit address above with
-`images: [{image_url: <dataUri>}]` added to their existing body;
-`GeminiImageBinding`, `XaiImageBinding`, `OpenRouterImageBinding`, and
-`OpenCodeZenImageBinding` inherit `false` and the shared transport refuses a
-source picture with `invalidRequest` before preparing or sending (card 878
-adds them). Redirects, one-POST, header-only keys, response reading,
-unknown-outcome handling, and media storage are unchanged.
+shared 20 MiB raw input ceiling. `GeminiImageBinding` takes PNG, JPEG, and
+WebP up to the data-URL length of its documented 20 MB inline ceiling (see
+its section). `XaiImageBinding` and `OpenRouterImageBinding` take the same
+three formats up to the shared 20 MiB ceiling, as no service limit is
+documented for them. `OpenAiImageBinding` and `CodexImageBinding` return
+true and send one JSON POST to the edit address above with
+`images: [{image_url: <dataUri>}]` added to their existing body (task 1422).
+`GeminiImageBinding` returns true and adds the documented image input block
+to the same Interactions request, splitting the data URL into MIME type and
+base64 data. `XaiImageBinding` returns true and posts the documented edit
+body to `/v1/images/edits` with the same model. `OpenRouterImageBinding`
+returns true and adds the documented `input_references` entry to the same
+Images request. `OpenCodeZenImageBinding` inherits `false` and the shared
+transport refuses a source picture with `invalidRequest` before preparing
+or sending, because the official Zen documentation does not state an edit
+route or shape for `muse-image-2.0` (task 1446). Redirects, one-POST,
+header-only keys, response reading, unknown-outcome handling, and media
+storage are unchanged.
 
 ## `generate_image` tool contract
 
@@ -538,7 +606,8 @@ for reliable result pairing.
 - The provider ability execution declaration for `image_generation` and any
   further image provider.
 - Image editing beyond one source picture: masks, variations, multiple images,
-  or image editing for Gemini, xAI, OpenRouter, and OpenCode Zen (card 878).
+  or image editing for OpenCode Zen, whose official documentation does not
+  state an edit route or shape for `muse-image-2.0` (task 1446).
 - Hosted relay changes or a new media route.
 
 ## Owner live trial
