@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
-import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_transcription_picker.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import 'settings_widgets.dart';
@@ -130,10 +134,12 @@ class DictationSettingsCard extends StatelessWidget {
             alignment: AlignmentDirectional.centerEnd,
             child: TextButton(
               key: const Key('device_settings_dictation_manage'),
-              onPressed: () => DictationModelSheet.show(
-                context,
-                device: device,
-                isFirstUse: !dictation.ready,
+              onPressed: () => unawaited(
+                showTranscriptionPicker(
+                  context,
+                  device: device,
+                  cubit: context.read<DictationCubit>(),
+                ),
               ),
               child: Text(l10n.deviceSettingsDictationManage),
             ),

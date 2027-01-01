@@ -530,12 +530,12 @@ void main() {
     expect(focusNode.hasFocus, isTrue, reason: 'the mobile dictation model sheet does not take route focus');
     expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'the composer input connection stays live while open');
 
-    await tester.tap(find.byKey(const Key('dictation_sheet_close')));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('dictation_model_sheet')), findsNothing);
     expect(focusNode.hasFocus, isTrue);
     expect(tester.testTextInput.hasAnyClients, isTrue);
-    // Let the sheet's bounded status refresh timeout finish before teardown.
+    // Let the picker's bounded status refresh timeout finish before teardown.
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
   });

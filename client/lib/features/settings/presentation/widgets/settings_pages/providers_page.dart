@@ -25,9 +25,8 @@ import 'models_page_widgets.dart';
 import 'models_image_generation_change_sheet.dart';
 import 'models_read_aloud_change_sheet.dart';
 import 'models_search_change_sheet.dart';
-import 'models_transcription_change_sheet.dart';
+import 'models_transcription_picker.dart';
 import 'provider_manage_page.dart';
-import 'sanad_models_page.dart';
 
 class ProvidersPage extends StatefulWidget {
   const ProvidersPage({
@@ -352,7 +351,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Future<void> _openTranscriptionChangeSheet() async {
     final cubit = context.read<DictationCubit>();
     final page = _page;
-    final changed = await showTranscriptionChangeSheet(
+    final changed = await showTranscriptionPicker(
       context,
       device: widget.device,
       cubit: cubit,
@@ -420,9 +419,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   Future<void> _openSanadModelsPage() async {
-    final cubit = context.read<DictationCubit>();
-    await showSanadModelsPage(context, device: widget.device, cubit: cubit);
-    if (mounted) await _load();
+    // The Sanad provider's Models action opens the same one transcription
+    // picker window as the task row, where the local catalog is listed first.
+    await _openTranscriptionChangeSheet();
   }
 
   @override

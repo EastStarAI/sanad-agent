@@ -279,6 +279,8 @@ class DictationState extends Equatable {
   const DictationState({
     this.status = DictationStatus.idle,
     this.model = const DictationModelStatus(),
+    this.modelDeviceId,
+    this.modelUpdating = false,
     this.previewPolicy = DictationPreviewPolicy.live,
     this.segments = const [],
     this.partialSeq,
@@ -291,6 +293,14 @@ class DictationState extends Equatable {
 
   final DictationStatus status;
   final DictationModelStatus model;
+
+  /// The device whose projection [model] describes, or null before any read.
+  final String? modelDeviceId;
+
+  /// True while a status read for [modelDeviceId] is in flight: a picker
+  /// window keeps the list it already has and shows its thin progress line.
+  final bool modelUpdating;
+
   final DictationPreviewPolicy previewPolicy;
 
   /// Terminal text of each closed segment, indexed by the daemon's own `seq`.
@@ -372,6 +382,8 @@ class DictationState extends Equatable {
   DictationState copyWith({
     DictationStatus? status,
     DictationModelStatus? model,
+    String? modelDeviceId,
+    bool? modelUpdating,
     DictationPreviewPolicy? previewPolicy,
     List<String>? segments,
     int? partialSeq,
@@ -386,6 +398,8 @@ class DictationState extends Equatable {
     return DictationState(
       status: status ?? this.status,
       model: model ?? this.model,
+      modelDeviceId: modelDeviceId ?? this.modelDeviceId,
+      modelUpdating: modelUpdating ?? this.modelUpdating,
       previewPolicy: previewPolicy ?? this.previewPolicy,
       segments: segments ?? this.segments,
       partialSeq: clearPartialSeq ? null : (partialSeq ?? this.partialSeq),
@@ -402,6 +416,8 @@ class DictationState extends Equatable {
   List<Object?> get props => [
         status,
         model,
+        modelDeviceId,
+        modelUpdating,
         previewPolicy,
         segments,
         partialSeq,

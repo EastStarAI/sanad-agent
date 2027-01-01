@@ -543,7 +543,10 @@ one sticky provider header, one group box and one row:
   2 px progress line in a constant-height slot under the search field
   while the list refreshes underneath, moving nothing. Because the content
   comes from the builder, a window whose state changes (loading,
-  refreshing, progress) rebuilds in place.
+  refreshing, progress) rebuilds in place. On mobile `showPickerWindow`
+  opens without taking focus, and openers dismiss the composer keyboard
+  first, so a picker opened from the composer never reopens the keyboard
+  when it closes.
 - `PickerProviderHeader` (+ `PickerProviderHeaderDelegate` for the sticky
   sliver form) — the coloured see-through provider tint: icon slot, name,
   a check only when something in the group is chosen, an error-sign slot,
@@ -558,19 +561,21 @@ one sticky provider header, one group box and one row:
   with lazily built rows (a 300-row list builds only what is near the
   viewport), dividers, the expand row, and the body's side padding and
   inter-group gap.
-- `PickerRow` — one choice row: leading and trailing sign slots, title,
-  optional second line, chosen tint and check, disabled/progress states,
-  optional inset for a row nested under its parent (a voice under its
-  model), expand arrow, keyboard highlight and semantics (the label is
-  read once — by the texts, or by a custom `semanticsLabel` alone). Rows
-  are at least 44 high; long titles wrap rather than being cut, and Latin
-  names keep their order inside Arabic text.
+- `PickerRow` — one choice row: leading and trailing sign slots, title
+  (with an optional `titleKey` for key-driven tests), optional second
+  line, an optional `details` slot under it for badges, a description,
+  facts or inline install progress, chosen tint and check,
+  disabled/progress states, optional inset for a row nested under its
+  parent (a voice under its model), expand arrow, keyboard highlight and
+  semantics (the label is read once — by the texts, or by a custom
+  `semanticsLabel` alone). Rows are at least 44 high; long titles wrap
+  rather than being cut, and Latin names keep their order inside Arabic
+  text.
 - `PickerUsageRing` — the usage ring, orange from 70% used and red from
   90%, with tap-to-reveal details.
 
-Use these parts for any new picker window; do not build a private frame,
-header or row for one surface. The present windows keep their existing
-code paths until their own tasks switch them over.
+Use these parts for any picker window; do not build a private frame,
+header or row for one surface.
 
 Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
@@ -593,16 +598,32 @@ Change/Choose opens that task's dedicated change sheet (chat, transcription,
 or web search). The chat sheet notes that a new conversation starts with the
 last-used model (including the one saved during setup), and that this choice
 sets the Agent's default for implicit model routing.
-The transcription sheet lists the Sanad models first (audio
-never leaves the device) and then, on an Agent that can choose the source,
-a **With your key** section: every connected provider usable for
-transcription with how the text arrives and a **Connected** mark, the check
-and highlighted row on the one in use, and the note that the sound goes to
-the chosen company at the user's cost there; Groq without a connection
-offers **Add key** into the Add provider flow at Groq. Pressing a provider
-row chooses it and closes the sheet; pressing a Sanad model goes back to
-the internal model. The built-in Sanad row's **Models** action opens the
-Sanad models page. **Providers** lists the built-in Sanad row
+Transcription uses one shared glass picker window — opened by a mic
+long-press, a first-use press, transcription **Change**, or the built-in
+Sanad row's **Models** action. It lists the local Sanad models under a
+Sanad provider heading (audio never leaves the device) and, on an Agent
+that can choose the source, a **With your key** section: one provider
+heading with its icon and count per connected provider usable for
+transcription, each row showing how the text arrives (batch or while
+speaking), and the check on the chosen provider heading and row. No
+cloud chip, place label, or brand icon before a model appears; Sanad is
+a provider heading like the others. Groq or Deepgram without a connection
+offer **Add key** into the Add provider flow for that provider. Pressing
+a provider row chooses it and closes on confirmation; pressing a Sanad
+model goes back to the internal model. A first-use press that confirms a
+choice continues straight into recording. The window re-reads on open and
+refresh behind a 2 px updating line, renders the last answer cached for
+that device immediately, replaces the list in place when the new answer
+arrives, and shows a full loading view or an empty catalog sentence only
+when no answer for that device exists yet in this run; a failed quiet
+read keeps the list. A blocked or preparing state shows its localized
+reason with repair or refresh cadence, a failed load or save shows its
+localized reason with Retry, and install rows keep download progress,
+percentage, remaining time or phase and Cancel; installed models keep
+**Use**, and hosted installed models not in use offer **Delete** after
+confirmation. Gear opens provider settings, Refresh re-reads, and Close
+dismisses. The old Sanad models page is gone; its list and delete action
+live in this window. **Providers** lists the built-in Sanad row
 first (installed-model count, transcription chip, not removable) then stored
 instances in repository order. Each row shows the name with its **Default**
 mark when it is the chat default (and, on wide layouts, its **Local server**
@@ -630,14 +651,14 @@ owner — one request per supported provider per page opening, whether or not
 another page covers the list, a cached snapshot shown at once, and no silent
 retry of an already failed row when returning from Manage — so returning
 from Manage after a relink or a delete shows the new state. Returning from
-Manage, the Sanad models page, a Change sheet or Add provider re-reads the
+Manage, the transcription picker, a Change sheet or Add provider re-reads the
 list quietly: the content on screen, the scroll position and the active
 filter stay while the answer arrives, and the new answer replaces them in
 place (a failed quiet read keeps the on-screen content; the full loading
 view appears only before the first answer for a device or on a device
 change). **Manage**
-opens the provider manage page for that instance, **Models** the built-in
-Sanad models page, **Relink** a sign-in that needs auth, and **Complete** an
+opens the provider manage page for that instance, **Models** opens the
+transcription picker, **Relink** a sign-in that needs auth, and **Complete** an
 unfinished setup: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here). When an account's usage reports that sign-in is required, its connection card shows red **Sign-in ended** with **Relink** and no green Connected mark, even if the stored instance is ready. A stored state of `needs_auth` on its own still shows **Sign in required**, and API-key connections never show **Sign-in ended**; the usage panel then keeps its message without a second reconnect button, a confirmed relink returns the card to **Connected**, and displaying the ended sign-in never changes the stored instance status; the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice, where a failed test shows as one short amber line carrying the reason alone in place of the green success line; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**
 opens the three-step Add provider surface even when instances exist: a bottom
 sheet on phone and a small centered window on desktop. Step 1 searches and

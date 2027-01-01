@@ -213,6 +213,77 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   });
 
+  testWidgets('a first-use choice continues into recording', (tester) async {
+    await tester.pumpWidget(build());
+    final pending = cubit.refreshStatus(device);
+    await tester.pump();
+    transport.eventsController.add({
+      'event': 'stt_status',
+      'supported': true,
+      'ready': false,
+      'reason': 'engine_load_failed',
+      'selected': 'model-a',
+      'models': [
+        {
+          'id': 'model-a',
+          'name': 'Model A',
+          'installed': true,
+          'hosted': true,
+          'size_bytes': 100000000,
+        },
+        {
+          'id': 'model-b',
+          'name': 'Model B',
+          'installed': true,
+          'hosted': true,
+          'size_bytes': 100000000,
+        },
+      ],
+    });
+    await tester.pump();
+    await pending;
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.byKey(const Key('dictation_model_sheet')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('dictation_use_model-b')));
+    await tester.pump();
+    expect(transport.commands, contains('select'));
+    transport.eventsController.add({
+      'event': 'stt_status',
+      'supported': true,
+      'ready': true,
+      'selected': 'model-b',
+      'models': [
+        {
+          'id': 'model-a',
+          'name': 'Model A',
+          'installed': true,
+          'hosted': true,
+        },
+        {
+          'id': 'model-b',
+          'name': 'Model B',
+          'installed': true,
+          'hosted': true,
+        },
+      ],
+    });
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.byKey(const Key('dictation_model_sheet')), findsNothing);
+    expect(transport.commands, contains('start'));
+    expect(capture.started, isTrue);
+
+    await cubit.cancel();
+    await tester.pump(const Duration(seconds: 6));
+  });
+
   testWidgets('a late model_not_installed refusal ends in the sheet', (
     tester,
   ) async {

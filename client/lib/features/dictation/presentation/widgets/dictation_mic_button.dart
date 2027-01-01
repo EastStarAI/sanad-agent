@@ -12,7 +12,7 @@ import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubi
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/dictation/presentation/utils/dictation_insertion.dart';
-import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_transcription_picker.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
@@ -218,7 +218,13 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           'reason=${cubit.state.model.blockedReason}',
         );
         if (!ready) {
-          await DictationModelSheet.show(context, device: device);
+          final chosen = await showTranscriptionPicker(
+            context,
+            device: device,
+            cubit: cubit,
+          );
+          if (!mounted || !chosen) return;
+          await _startAfterChoice(device);
           return;
         }
         // Pin the insertion to the caret the user had when they pressed.
@@ -236,14 +242,39 @@ class _DictationMicButtonState extends State<DictationMicButton> {
     }
   }
 
-  Future<void> _openSheet(DictationState state) async {
+  /// Starts recording after a first-use choice was confirmed in the picker.
+  /// The confirmation status already carries the daemon's ready verdict; a
+  /// choice that is still blocked ends here instead of starting a refused
+  /// session.
+  Future<void> _startAfterChoice(DeviceConfig device) async {
+    if (!mounted) return;
+    final cubit = context.read<DictationCubit>();
+    if (cubit.state.isActive) return;
+    final model = cubit.state.model;
+    if (!model.isReady || model.blockedReason != null) return;
+    _insertion.begin(widget.chatController);
+    await cubit.start(device);
+  }
+
+  Future<void> _openSheet(
+    DictationState state, {
+    bool continueAfterChoice = false,
+  }) async {
     final device = widget.device;
     if (device == null) return;
+    final cubit = context.read<DictationCubit>();
     if (state.isActive) {
-      await context.read<DictationCubit>().cancel();
+      await cubit.cancel();
       if (!mounted) return;
     }
-    await DictationModelSheet.show(context, device: device);
+    final chosen = await showTranscriptionPicker(
+      context,
+      device: device,
+      cubit: cubit,
+    );
+    if (continueAfterChoice && chosen && mounted) {
+      await _startAfterChoice(device);
+    }
   }
 
   void _announce(DictationState state) {
@@ -338,7 +369,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
         // the session ever starts.
         if (state.sessionNeedsFirstUseSheet && !_firstUseSheetShown) {
           _firstUseSheetShown = true;
-          unawaited(_openSheet(state));
+          unawaited(_openSheet(state, continueAfterChoice: true));
         }
         if (state.status == DictationStatus.idle) {
           // The session is over: cancelled text leaves, finished text stays.

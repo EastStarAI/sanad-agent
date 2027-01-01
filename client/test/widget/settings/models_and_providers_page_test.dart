@@ -222,13 +222,14 @@ void main() {
     await tester.tap(find.byKey(ModelsPageKeys.providerAction('sanad')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
     dictation.transport.controller.add(_sttStatus());
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('decisions row appears only when used and never has an action', (
@@ -512,20 +513,22 @@ void main() {
     dictation.transport.controller.add(_sttStatus());
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byKey(const Key('models_change_close')));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
 
     await tester.tap(find.byKey(ModelsPageKeys.providerAction('sanad')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
     dictation.transport.controller.add(_sttStatus());
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('chat Change opens the chat sheet; Add opens the add-provider picker; Manage opens the manage page', (

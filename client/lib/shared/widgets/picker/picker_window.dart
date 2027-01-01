@@ -265,6 +265,7 @@ Future<T?> showPickerWindow<T>(
   }
   return showDialog<T>(
     context: context,
+    requestFocus: !AppPlatform.isMobile,
     barrierColor: AppGlass.barrier,
     builder: (dialogContext) => Dialog(
       backgroundColor: Colors.transparent,

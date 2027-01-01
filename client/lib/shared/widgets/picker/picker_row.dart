@@ -9,12 +9,15 @@ import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.da
 /// end; [highlighted] is the keyboard-focus row; [inset] indents the row
 /// (a voice nested under its model); [progress] draws a determinate bar
 /// under the row (a download) and [busy] a spinner in the trailing slot
-/// area; [expanded] adds the expand/collapse arrow.
+/// area; [expanded] adds the expand/collapse arrow. [details] puts caller
+/// content under the subtitle (badges, size, progress) inside the row.
 class PickerRow extends StatelessWidget {
   const PickerRow({
     super.key,
     required this.title,
+    this.titleKey,
     this.subtitle,
+    this.details,
     this.leading,
     this.trailing,
     this.selected = false,
@@ -29,7 +32,13 @@ class PickerRow extends StatelessWidget {
   });
 
   final String title;
+
+  /// Key on the title text, for consumers whose tests address it by id.
+  final Key? titleKey;
   final String? subtitle;
+
+  /// Optional block under the subtitle (badges, size, progress, ...).
+  final Widget? details;
 
   /// Optional leading slot (brand mark, play button, ...).
   final Widget? leading;
@@ -85,6 +94,7 @@ class PickerRow extends StatelessWidget {
                     children: [
                       Text(
                         title,
+                        key: titleKey,
                         textDirection: _strongDirection(title),
                         style: TextStyle(
                           color: titleColor,
@@ -102,6 +112,11 @@ class PickerRow extends StatelessWidget {
                             fontSize: 12,
                             height: 1.5,
                           ),
+                        ),
+                      if (details != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: details!,
                         ),
                     ],
                   ),

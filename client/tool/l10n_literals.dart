@@ -104,9 +104,9 @@ const List<String> excludedSourceSuffixes = <String>[
 /// forced through the catalog; the guard and the generated inventory both
 /// drop these hits, so the list is the single honest record of the exception.
 const Map<String, String> intentionalEnglish = <String, String>{
-  'lib/features/settings/presentation/widgets/settings_pages/models_transcription_change_sheet.dart|Groq':
+  'lib/features/settings/presentation/widgets/settings_pages/models_transcription_picker.dart|Groq':
       'provider proper noun, identical in every locale',
-  'lib/features/settings/presentation/widgets/settings_pages/models_transcription_change_sheet.dart|Deepgram':
+  'lib/features/settings/presentation/widgets/settings_pages/models_transcription_picker.dart|Deepgram':
       'provider proper noun, identical in every locale',
   'lib/features/devices/data/daemon/local_daemon_controller.dart|Source agent updates remain developer-managed.':
       'data-layer lifecycle diagnostic; the installer UI renders localized copy',

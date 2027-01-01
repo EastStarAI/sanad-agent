@@ -16,6 +16,7 @@ import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+import 'package:sanad_client/shared/widgets/picker/picker_row.dart';
 
 import 'support/models_change_screenshot_capture.dart';
 import '../../helpers/pump_app.dart';
@@ -297,7 +298,7 @@ void main() {
         expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
         expect(note, findsNothing);
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byKey(const Key('models_change_close')));
+        await tester.tap(find.byKey(const Key('picker_window_close_btn')));
         await _frames(tester);
 
         await _openSearch(tester);
@@ -581,7 +582,13 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-ar')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-en')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-small')), findsOneWidget);
-      expect(find.byType(ModelsChangeBox), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionSheet),
+          matching: find.text(_l10n(tester).modelsProviderSanad),
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('dictation_download_whisper-en')), findsNothing);
       expect(find.byKey(const Key('dictation_download_whisper-small')), findsOneWidget);
       expect(find.text(_l10n(tester).modelsChangeAudioNeverLeaves), findsOneWidget);
@@ -759,7 +766,7 @@ void main() {
           of: find.byKey(ModelsChangeKeys.transcriptionSheet),
           matching: find.text('Groq'),
         ),
-        findsOneWidget,
+        findsNWidgets(2),
       );
       expect(
         find.descendant(
@@ -768,16 +775,13 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        find.descendant(
-          of: find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')),
-          matching: find.text(l10n.modelsChangeTranscriptionConnected),
-        ),
-        findsOneWidget,
-      );
       expect(find.text(l10n.modelsChangeTranscriptionCloudNote), findsOneWidget);
-      // The local model is the one in use: exactly one check mark.
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      // Exactly the chosen provider heading and the chosen model row carry checks.
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      expect(
+        tester.widget<PickerRow>(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1'))).selected,
+        isFalse,
+      );
     });
 
     testWidgets('with-your-key section at 402 in Arabic: Groq in use', (tester) async {
@@ -794,7 +798,11 @@ void main() {
       await _frames(tester);
 
       final l10n = _l10n(tester);
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      expect(
+        tester.widget<PickerRow>(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1'))).selected,
+        isTrue,
+      );
       expect(find.textContaining(l10n.modelsChangeUsedNow), findsWidgets);
       expect(
         find.descendant(
@@ -999,7 +1007,7 @@ void main() {
           of: find.byKey(ModelsChangeKeys.transcriptionSheet),
           matching: find.text('Groq'),
         ),
-        findsOneWidget,
+        findsNWidgets(2),
       );
     });
 
@@ -1982,7 +1990,6 @@ void main() {
           await _frames(tester);
 
           await _openTranscription(tester, width: width);
-          expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
           dictation.transport.controller.add(
             _sttStatus(
               selected: 'whisper-ar',
@@ -2002,8 +2009,9 @@ void main() {
             ),
           );
           await _frames(tester);
+          expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
           expect(tester.takeException(), isNull);
-          await tester.tap(find.byKey(const Key('models_change_close')));
+          await tester.tap(find.byKey(const Key('picker_window_close_btn')));
           await _frames(tester);
 
           await _openSearch(tester, width: width);
@@ -2017,7 +2025,7 @@ void main() {
           await tester.pump();
           await tester.tap(sanad);
           await _frames(tester);
-          expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+          expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
           dictation.transport.controller.add(
             _sttStatus(
               selected: 'whisper-ar',
@@ -2044,7 +2052,7 @@ void main() {
           );
           await _frames(tester);
           expect(tester.takeException(), isNull);
-          await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+          await tester.tap(find.byKey(const Key('picker_window_close_btn')));
           await _frames(tester);
         });
       }

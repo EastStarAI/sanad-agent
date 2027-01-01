@@ -15,6 +15,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import '../widgets/dictation_level_range.dart';
 import 'dictation_state.dart';
 
+part 'dictation_cubit_model_cache.dart';
 part 'dictation_cubit_source_selection.dart';
 part 'dictation_cubit_status_projection.dart';
 part 'dictation_cubit_take_lifecycle.dart';
@@ -124,6 +125,15 @@ class DictationCubit extends Cubit<DictationState> {
   /// Device whose transport most recently answered a status: the only
   /// device whose projection may outrank a fresher page read.
   String? _answeredStatusDeviceId;
+
+  /// The last status answer per device in this run of the app.
+  final Map<String, DictationModelStatus> _modelByDevice = {};
+
+  /// Devices with at least one status read in flight.
+  final Map<String, int> _readingByDevice = {};
+
+  /// Device whose projection the visible state currently projects.
+  String? _projectionDeviceId;
 
   DeviceConfig? _device;
   String? _sessionId;
@@ -480,15 +490,14 @@ class DictationCubit extends Cubit<DictationState> {
     if (state.model.installingModelId == modelId) return;
     final transport = await _ensureTransport(device);
     if (transport == null) return;
-    emit(
-      state.copyWith(
-        model: state.model.copyWith(
-          installingModelId: modelId,
-          downloadProgress: state.model.installingModelId == null ? 0 : null,
-        ),
-        clearError: true,
+    final seeded = _storeModel(
+      device.id,
+      state.model.copyWith(
+        installingModelId: modelId,
+        downloadProgress: state.model.installingModelId == null ? 0 : null,
       ),
     );
+    emit(state.copyWith(model: seeded, modelDeviceId: device.id, clearError: true));
     transport.sendCommand('install', {'model_id': modelId});
   }
 
@@ -510,17 +519,23 @@ class DictationCubit extends Cubit<DictationState> {
     Duration timeout = statusReplyTimeout,
     bool silent = false,
   }) async {
-    final transport = await _ensureTransport(device, silent: silent);
-    if (transport == null) return;
-    final completer = Completer<void>();
-    _statusCompleter = completer;
-    transport.sendCommand('status');
+    _lastCommandDevice = device;
+    _beginModelRead(device.id);
     try {
-      await completer.future.timeout(timeout);
-    } on TimeoutException {
-      _logger.info('dictation status reply timed out');
+      final transport = await _ensureTransport(device, silent: silent);
+      if (transport == null) return;
+      final completer = Completer<void>();
+      _statusCompleter = completer;
+      transport.sendCommand('status');
+      try {
+        await completer.future.timeout(timeout);
+      } on TimeoutException {
+        _logger.info('dictation status reply timed out');
+      } finally {
+        if (identical(_statusCompleter, completer)) _statusCompleter = null;
+      }
     } finally {
-      if (identical(_statusCompleter, completer)) _statusCompleter = null;
+      _endModelRead(device.id);
     }
   }
 
@@ -570,8 +585,8 @@ class DictationCubit extends Cubit<DictationState> {
     }
     if (!sameDevice) {
       // A projection — including an install — that answered another device is
-      // not a guess about this one. The status this call returns rebuilds it.
-      emit(state.copyWith(model: const DictationModelStatus()));
+      // not a guess about this one: project this device's own last answer.
+      _projectDevice(device.id);
     }
     final sessionId = _sessionIdFactory();
     if (attempt == null || attempt == _attempt) _sessionId = sessionId;
@@ -676,43 +691,41 @@ class DictationCubit extends Cubit<DictationState> {
     switch (name) {
       case 'stt_status':
         _statusReplies++;
-        _answeredStatusDeviceId = _transportDeviceId ?? _lastCommandDevice?.id;
+        final deviceId = _transportDeviceId ?? _lastCommandDevice?.id;
+        _answeredStatusDeviceId = deviceId;
         _statusCompleter?.complete();
         // The status is the daemon's whole answer, install included: it is
         // reconstructed here rather than merged into the previous projection, so
         // a refresh can neither erase a running download nor invent one.
-        final status = _modelStatusFromEvent(event);
-        emit(
-          state.copyWith(
-            model: status.copyWith(
-              // The projection is only ever as good as the moment the daemon
-              // answered it, and a press decides from that age whether to ask
-              // again (another Client can change the selection at any time).
-              fetchedAt: _now(),
-            ),
-          ),
+        final status = _modelStatusFromEvent(event).copyWith(
+          // The projection is only ever as good as the moment the daemon
+          // answered it, and a press decides from that age whether to ask
+          // again (another Client can change the selection at any time).
+          fetchedAt: _now(),
         );
+        _applyModel(status, deviceId: deviceId);
       case 'stt_download_progress':
+        final deviceId = _transportDeviceId ?? _lastCommandDevice?.id;
         final received = (event['received_bytes'] as num?)?.toInt() ?? 0;
         final total = (event['total_bytes'] as num?)?.toInt() ?? 0;
         final phase = event['phase'] as String?;
-        emit(
-          state.copyWith(
-            model: state.model.copyWith(
-              installingModelId: event['model_id'] as String?,
-              downloadProgress: total <= 0 ? null : (received / total).clamp(0, 1),
-              installReceivedBytes: received,
-              installTotalBytes: total <= 0 ? null : total,
-              installBytesPerSecond: (event['bytes_per_second'] as num?)?.toInt(),
-              installPhase: phase,
-            ),
+        _applyModel(
+          _modelBaseFor(deviceId).copyWith(
+            installingModelId: event['model_id'] as String?,
+            downloadProgress: total <= 0 ? null : (received / total).clamp(0, 1),
+            installReceivedBytes: received,
+            installTotalBytes: total <= 0 ? null : total,
+            installBytesPerSecond: (event['bytes_per_second'] as num?)?.toInt(),
+            installPhase: phase,
           ),
+          deviceId: deviceId,
         );
       case 'dictation_ready':
         _sessionReady = true;
         // The daemon names the model it actually loaded. That answer is
         // authoritative for the projection, so a selection another Client
         // changed is corrected here instead of surviving as a stale label.
+        final deviceId = _transportDeviceId ?? _lastCommandDevice?.id;
         final readyModel = (event['model_id'] as String?)?.trim() ?? '';
         final runningModel = readyModel.isEmpty ? state.model.selectedModelId : readyModel;
         _logger.info(
@@ -721,12 +734,16 @@ class DictationCubit extends Cubit<DictationState> {
         );
         emit(
           state.copyWith(
-            model: state.model.copyWith(
-              selectedModelId: readyModel.isEmpty ? null : readyModel,
-              isReady: true,
-              clearReadinessReason: true,
-              fetchedAt: _now(),
+            model: _storeModel(
+              deviceId,
+              _modelBaseFor(deviceId).copyWith(
+                selectedModelId: readyModel.isEmpty ? null : readyModel,
+                isReady: true,
+                clearReadinessReason: true,
+                fetchedAt: _now(),
+              ),
             ),
+            modelDeviceId: deviceId ?? state.modelDeviceId,
             // The recognizer exists now, so the loading mark clears. Capture
             // has been running since the press; a session already stopped stays
             // finalizing while the latched stop drains.
@@ -832,9 +849,14 @@ class DictationCubit extends Cubit<DictationState> {
         if (state.model.installingModelId != null) {
           // The install died, not the session: the row is cleared and the code
           // is reported, but the transport stays open so the sheet can retry.
+          final deviceId = _transportDeviceId ?? _lastCommandDevice?.id;
           emit(
             state.copyWith(
-              model: state.model.copyWith(clearInstallingModel: true),
+              model: _storeModel(
+                deviceId,
+                state.model.copyWith(clearInstallingModel: true),
+              ),
+              modelDeviceId: deviceId ?? state.modelDeviceId,
               errorCode: effective,
             ),
           );
@@ -852,7 +874,7 @@ class DictationCubit extends Cubit<DictationState> {
   }
 
   void _onTransportClosed() {
-    final device = _device ?? _lastCommandDevice;
+    final device = _device;
     final lostInstall = state.model.installingModelId != null;
     unawaited(_reset(clearText: false));
     if (!lostInstall) return;
@@ -861,8 +883,18 @@ class DictationCubit extends Cubit<DictationState> {
     // stale percentage after a hard Agent restart, and the install it pointed at
     // no longer exists (the process died). Drop the row and ask the device for
     // the truth, a bounded number of times: the live restart was back in ~8 s.
-    emit(state.copyWith(model: state.model.copyWith(clearInstallingModel: true)));
-    if (device != null) unawaited(_recoverModelTruth(device));
+    final deviceId = _transportDeviceId ?? _lastCommandDevice?.id;
+    emit(
+      state.copyWith(
+        model: _storeModel(
+          deviceId,
+          state.model.copyWith(clearInstallingModel: true),
+        ),
+        modelDeviceId: deviceId ?? state.modelDeviceId,
+      ),
+    );
+    final target = device ?? _lastCommandDevice;
+    if (target != null) unawaited(_recoverModelTruth(target));
   }
 
   /// Re-asks [device] for its model truth after the socket was lost.
