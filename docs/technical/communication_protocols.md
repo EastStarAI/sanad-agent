@@ -405,9 +405,10 @@ for an unknown field type or a missing required field (`invalid_request`).
 
 - **Command: `read_aloud.options`**
   - `{"request_id"}`. Answers `read_aloud.options_result` — `local_models`: one row (`id:
-    "eghelper"`, `name`, `installed`, `download_bytes`, `voices`: `[{id, name, gender?}]`) — and
+    "eghelper"`, `name`, `installed`, `download_bytes`, `default_voice`, `voices`: `[{id, name, gender?}]`) — and
     `providers`: every usable stored connection whose template has a cloud voice binding (key
-    present, sign-in not known invalid), as `{provider_id, name, models: [{id, name}], voice_count}`.
+    present, sign-in not known invalid), as `{provider_id, name, models: [{id, name}], voice_count, default_model, default_voice}`.
+    The default fields are additive; older Agents may omit them.
     `voice_count` is the fixed catalog's count read locally, or `null` when the provider's voices are
     listed from the account (unknown without asking the account). Disk and provider-runtime reads
     only; no network.

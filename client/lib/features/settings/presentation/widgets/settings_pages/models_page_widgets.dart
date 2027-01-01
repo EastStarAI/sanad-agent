@@ -61,6 +61,7 @@ class ModelsTasksSection extends StatelessWidget {
     required this.onOpenTranscription,
     required this.onOpenSearch,
     required this.onOpenImageGeneration,
+    required this.onOpenReadAloud,
     this.answeredDictation,
   });
 
@@ -69,6 +70,7 @@ class ModelsTasksSection extends StatelessWidget {
   final VoidCallback onOpenTranscription;
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenImageGeneration;
+  final VoidCallback onOpenReadAloud;
 
   /// The last answered transcription status for the inspected device;
   /// null before any answer (or on an older Agent).
@@ -89,6 +91,7 @@ class ModelsTasksSection extends StatelessWidget {
         onOpenTranscription: onOpenTranscription,
         onOpenSearch: onOpenSearch,
         onOpenImageGeneration: onOpenImageGeneration,
+        onOpenReadAloud: onOpenReadAloud,
         answeredDictation: answeredDictation,
       );
       if (visual == null) continue;
@@ -156,6 +159,7 @@ _TaskVisual? _taskVisual(
   required VoidCallback onOpenTranscription,
   required VoidCallback onOpenSearch,
   required VoidCallback onOpenImageGeneration,
+  required VoidCallback onOpenReadAloud,
   DictationModelStatus? answeredDictation,
 }) {
   final title = _taskTitle(l10n, task.ability);
@@ -354,19 +358,45 @@ _TaskVisual? _taskVisual(
         actionLabel: l10n.modelsActionChoose,
         onAction: onOpenImageGeneration,
       );
-    default:
-      // read_aloud and realtime have no execution path yet.
-      if (task.isChosen && task.executable) {
-        final provider = task.providerName?.trim() ?? '';
-        if (provider.isNotEmpty) {
-          final model = task.model?.trim() ?? '';
-          return _TaskVisual(
-            title: title,
-            value: model.isEmpty ? provider : l10n.modelsFromProvider(model, provider),
-            place: _knownPlace(task.place),
-          );
-        }
+    case 'read_aloud':
+      // A newer Agent reports the stored choice (voice, model, provider)
+      // and is executable; an older Agent keeps today's coming-soon row
+      // with no action.
+      if (!task.executable) {
+        return _TaskVisual(title: title, value: l10n.modelsComingSoon);
       }
+      final provider = task.providerName?.trim() ?? '';
+      final model = (task.modelName ?? task.model)?.trim() ?? '';
+      final voice = (task.voiceName ?? task.voice)?.trim() ?? '';
+      final String value;
+      if (provider.isNotEmpty) {
+        final spoken = [
+          if (voice.isNotEmpty) voice,
+          if (model.isNotEmpty) model,
+        ].join(' · ');
+        value = spoken.isEmpty ? provider : l10n.modelsFromProvider(spoken, provider);
+      } else {
+        // The local Egyptian voice: its wire names are English, so the
+        // row names it in the interface language, with the stated gender.
+        final gender = switch (task.voice) {
+          'male' => l10n.modelsReadAloudMan,
+          'female' => l10n.modelsReadAloudWoman,
+          _ => null,
+        };
+        value = [
+          l10n.modelsReadAloudEgyptianVoice,
+          if (gender != null) gender,
+        ].join(' · ');
+      }
+      return _TaskVisual(
+        title: title,
+        value: task.isChosen ? value : l10n.modelsNotChosenYet,
+        place: _knownPlace(task.place),
+        actionLabel: task.isChosen ? l10n.modelsActionChange : l10n.modelsActionChoose,
+        onAction: onOpenReadAloud,
+      );
+    default:
+      // realtime has no execution path yet.
       return _TaskVisual(title: title, value: l10n.modelsComingSoon);
   }
 }

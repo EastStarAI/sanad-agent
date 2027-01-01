@@ -17,6 +17,11 @@ class ProviderPageTaskDto {
   final bool searchHasKey;
   final String? reason;
 
+  /// The stored read-aloud voice id and display name, sent by a newer
+  /// Agent beside the model; absent on the local default and older Agents.
+  final String? voice;
+  final String? voiceName;
+
   /// Connected providers that can make pictures, reported by a newer Agent;
   /// null on an older Agent that sends no candidates (the row keeps no action).
   final List<ProviderPageImageCandidateDto>? candidates;
@@ -35,6 +40,8 @@ class ProviderPageTaskDto {
     this.searchProvider,
     this.searchHasKey = false,
     this.reason,
+    this.voice,
+    this.voiceName,
     this.candidates,
   });
 
@@ -56,6 +63,8 @@ class ProviderPageTaskDto {
     searchProvider: json['search_provider']?.toString(),
     searchHasKey: (json['has_key'] as bool?) ?? false,
     reason: json['reason']?.toString(),
+    voice: json['voice']?.toString(),
+    voiceName: json['voice_name']?.toString(),
     candidates: json['candidates'] is List
         ? [
             for (final raw in json['candidates'] as List)
@@ -90,17 +99,16 @@ class ProviderPageImageCandidateDto {
     this.selected = false,
   });
 
-  factory ProviderPageImageCandidateDto.fromJson(Map<String, dynamic> json) =>
-      ProviderPageImageCandidateDto(
-        providerInstanceId: (json['provider_instance_id'] ?? '').toString(),
-        providerName: (json['provider_name'] ?? '').toString(),
-        templateId: json['template_id']?.toString(),
-        place: json['place']?.toString(),
-        model: json['model']?.toString(),
-        ready: (json['ready'] as bool?) ?? false,
-        reason: json['reason']?.toString(),
-        selected: (json['selected'] as bool?) ?? false,
-      );
+  factory ProviderPageImageCandidateDto.fromJson(Map<String, dynamic> json) => ProviderPageImageCandidateDto(
+    providerInstanceId: (json['provider_instance_id'] ?? '').toString(),
+    providerName: (json['provider_name'] ?? '').toString(),
+    templateId: json['template_id']?.toString(),
+    place: json['place']?.toString(),
+    model: json['model']?.toString(),
+    ready: (json['ready'] as bool?) ?? false,
+    reason: json['reason']?.toString(),
+    selected: (json['selected'] as bool?) ?? false,
+  );
 }
 
 /// One provider row answered by the Agent page projection.
@@ -147,8 +155,7 @@ class ProviderPageProviderDto {
 
   /// Whether the Agent declares a chat ability for this row at all; an
   /// absent ability list keeps the legacy chat assumption.
-  bool get declaresChat =>
-      abilities.isEmpty || abilities.any((a) => a.ability == 'chat');
+  bool get declaresChat => abilities.isEmpty || abilities.any((a) => a.ability == 'chat');
 
   factory ProviderPageProviderDto.fromJson(Map<String, dynamic> json) => ProviderPageProviderDto(
     id: (json['id'] ?? '').toString(),
@@ -159,8 +166,7 @@ class ProviderPageProviderDto {
     state: (json['state'] ?? '').toString(),
     installedModels: (json['installed_models'] as num?)?.toInt() ?? 0,
     chatEnabled: (json['chat_enabled'] as bool?) ?? true,
-    accountLabel:
-        (json['account_label'] ?? json['account_name'])?.toString(),
+    accountLabel: (json['account_label'] ?? json['account_name'])?.toString(),
     defaultModel: json['default_model']?.toString(),
     isDefault: json['is_default'] == true,
     abilities: parseProviderAbilities(
@@ -248,9 +254,7 @@ class ProviderPageDto {
               templateId: instance.templateId,
               state: instance.status,
               chatEnabled: instance.chatEnabled,
-              accountLabel:
-                  instance.credential?.accountLabel ??
-                  instance.credential?.accountName,
+              accountLabel: instance.credential?.accountLabel ?? instance.credential?.accountName,
               defaultModel: instance.defaultModel,
               isDefault: instance.isDefault,
               abilities: [

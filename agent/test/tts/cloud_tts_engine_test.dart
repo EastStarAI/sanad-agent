@@ -225,7 +225,7 @@ void main() {
     final voices = await binding.voices();
     expect(voices, hasLength(30));
     expect(voices.first.languages, contains('ar-EG'));
-    expect(voices.first.gender, isNull);
+    expect(voices.singleWhere((voice) => voice.id == 'Kore').gender, 'female');
     expect(binding.offers(model: kGeminiFlashTtsModel, voice: 'Puck'), isTrue);
     expect(
       binding.offers(model: kGeminiFlashTtsModel, voice: 'Nobody'),

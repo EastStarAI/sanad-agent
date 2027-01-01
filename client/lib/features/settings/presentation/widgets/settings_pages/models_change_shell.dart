@@ -172,6 +172,12 @@ class ModelsChangeKeys {
   static const Key transcriptionDeepgramAddKey = Key(
     'models_change_transcription_deepgram_add_key',
   );
+  static const Key readAloudLocalRow = Key('models_change_read_aloud_local');
+  static const Key readAloudAddProvider = Key('models_change_read_aloud_add_provider');
+  static Key readAloudProvider(String id) => Key('models_change_read_aloud_provider_$id');
+  static Key readAloudModel(String id) => Key('models_change_read_aloud_model_$id');
+  static Key readAloudVoice(String id) => Key('models_change_read_aloud_voice_$id');
+  static Key readAloudSample(String id) => Key('models_change_read_aloud_sample_$id');
   static Key sanadDelete(String id) => Key('models_sanad_delete_$id');
   static Key sanadUsed(String id) => Key('models_sanad_used_$id');
   static Key sanadRow(String id) => Key('models_sanad_row_$id');
@@ -242,11 +248,13 @@ class ModelsChangeLayout extends StatelessWidget {
     required this.title,
     required this.children,
     this.header,
+    this.footer,
   });
 
   final bool isSheet;
   final String title;
   final Widget? header;
+  final Widget? footer;
   final List<Widget> children;
 
   @override
@@ -318,7 +326,7 @@ class ModelsChangeLayout extends StatelessWidget {
               horizontal,
               0,
               horizontal,
-              isSheet ? 28 : 18,
+              footer == null ? (isSheet ? 28 : 18) : 0,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -326,6 +334,11 @@ class ModelsChangeLayout extends StatelessWidget {
             ),
           ),
         ),
+        if (footer != null)
+          Padding(
+            padding: EdgeInsets.fromLTRB(horizontal + 4, 10, horizontal + 4, isSheet ? 28 : 18),
+            child: footer,
+          ),
       ],
     );
   }
@@ -410,7 +423,7 @@ class ModelsChangeSectionHeader extends StatelessWidget {
   }
 }
 
-enum ModelsChangeChipKind { insideSanad, local, neutral }
+enum ModelsChangeChipKind { insideSanad, local, cloud, neutral }
 
 class ModelsChangeChip extends StatelessWidget {
   const ModelsChangeChip({super.key, required this.label, required this.kind});
@@ -430,6 +443,7 @@ class ModelsChangeChip extends StatelessWidget {
         colors.localBackground,
         colors.localForeground,
       ),
+      ModelsChangeChipKind.cloud => (colors.primary.withValues(alpha: 0.22), colors.primary),
       ModelsChangeChipKind.neutral => (
         colors.neutralBackground,
         colors.neutralForeground,

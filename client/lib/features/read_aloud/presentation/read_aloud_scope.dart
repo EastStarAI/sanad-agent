@@ -44,13 +44,26 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
   // and the cubit (pauses on interruptions).
   final ReadAloudAudioSession _session = PhoneReadAloudSession();
 
-  late final ReadAloudCubit _cubit =
-      widget.cubit ??
-      ReadAloudCubit(
+  late final ReadAloudCubit _cubit = widget.cubit ?? _resolveCubit();
+
+  /// False when the cubit came from the app-scoped provider: the scope
+  /// drives it for the conversation but must not close it, so the
+  /// settings sample surfaces share the one player.
+  bool _ownsCubit = true;
+
+  ReadAloudCubit _resolveCubit() {
+    try {
+      final cubit = context.read<ReadAloudCubit>();
+      _ownsCubit = false;
+      return cubit;
+    } on ProviderNotFoundException {
+      return ReadAloudCubit(
         client: ReadAloudClient(getIt<DeviceConnectionCoordinator>()),
         player: ReadAloudPlayer(session: _session, onHandoff: () => _cubit.stop()),
         session: _session,
       );
+    }
+  }
 
   late final StreamSubscription<void> _connectionChanges;
   StreamSubscription<String>? _capabilityRefreshes;
@@ -84,7 +97,11 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
   void dispose() {
     unawaited(_connectionChanges.cancel());
     unawaited(_capabilityRefreshes?.cancel());
-    unawaited(_cubit.close());
+    if (_ownsCubit) {
+      unawaited(_cubit.close());
+    } else if (_cubit.state.sampleVoice == null && !_cubit.isClosed) {
+      _cubit.stop();
+    }
     super.dispose();
   }
 
