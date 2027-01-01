@@ -13,11 +13,13 @@ import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
 import 'package:sanad_client/features/read_aloud/domain/read_aloud_catalogue.dart';
 import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import 'models_change_shell.dart';
 import 'models_read_aloud_change_sheet.dart';
 import 'models_read_aloud_local_group.dart';
+import 'models_read_aloud_package_follow.dart';
 
 const _localProviderId = 'local';
 
@@ -129,6 +131,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
   final Map<String, List<ReadAloudVoice>> _voices = {};
   final Set<String> _loadingVoices = {};
   final Map<String, String> _voiceErrors = {};
+  final ReadAloudPackageFollow _package = ReadAloudPackageFollow();
   int _generation = 0;
   final ScrollController _scroll = ScrollController();
   final GlobalKey _chosenRowKey = GlobalKey();
@@ -172,6 +175,16 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       _seedVoices(cached);
       _openChosenModel(cached);
     }
+    _package.attach(
+      device: widget.device,
+      client: widget.client,
+      isCurrent: () => _isCurrent,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+      onSettled: _load,
+      seed: cached?.local?.install,
+    );
     _scheduleReveal();
     unawaited(_load());
     if (_choicePending) unawaited(_readChoice());
@@ -180,6 +193,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
   @override
   void dispose() {
     _generation++;
+    _package.dispose();
     _stopSample();
     _scroll.dispose();
     super.dispose();
@@ -266,6 +280,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       _seedVoices(catalogue);
       setState(() {
         _catalogue = catalogue;
+        _package.syncCatalogue(catalogue.local);
         _firstLoad = false;
         _updating = false;
         _offline = false;
@@ -335,6 +350,56 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
         });
       }
     }
+  }
+
+  bool get _localChosen => _chosenProviderId == _localProviderId;
+
+  Future<void> _confirmDeleteLocal() async {
+    if (_package.busy || !_isCurrent) return;
+    final l10n = AppLocalizations.of(context)!;
+    final local = _catalogue?.local;
+    final size = modelsChangeByteLabel(l10n, local?.installedBytes ?? local?.downloadBytes);
+    final chosen = _localChosen;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierColor: AppGlass.barrier,
+      builder: (dialogContext) => GlassAlertDialog(
+        title: Text(l10n.modelsReadAloudDeleteTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(chosen ? l10n.modelsReadAloudDeleteChosenConfirm : l10n.modelsReadAloudDeleteConfirm),
+            if (size != null) ...[const SizedBox(height: 8), Text(size)],
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: Text(l10n.cancel)),
+          TextButton(
+            key: ModelsChangeKeys.readAloudLocalDeleteConfirm,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || !_isCurrent) return;
+    setState(() => _errorCode = null);
+    final failure = await _package.delete();
+    if (!mounted || failure == null) return;
+    setState(() => _errorCode = failure);
+  }
+
+  Widget? _localDeleteButton(AppLocalizations l10n) {
+    final colors = ModelsChangeColors.of(context);
+    return IconButton(
+      key: ModelsChangeKeys.readAloudLocalDelete,
+      tooltip: l10n.delete,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 24, height: 36),
+      onPressed: _package.busy ? null : () => unawaited(_confirmDeleteLocal()),
+      icon: Icon(Symbols.delete, size: 20, color: colors.muted),
+    );
   }
 
   void _toggleModel(String providerId, String modelId) {
@@ -574,6 +639,11 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       if (catalogue.local case final local?)
         ?ReadAloudLocalGroup(
           local: local,
+          install: local.installed ? null : (_package.install ?? local.install),
+          packageErrorCode: _package.errorCode,
+          oldAgent: _package.oldAgent,
+          onDownload: _package.busy ? null : () => unawaited(_package.download()),
+          onCancel: _package.cancelling ? null : () => unawaited(_package.cancel()),
           query: query,
           selected: _chosenProviderId == _localProviderId,
           isExpanded: (model) => _expanded.contains(_key(_localProviderId, model.id)),
@@ -824,6 +894,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
               ?spec.packageSize,
             ].join(' · '),
             leading: _sampleButton(l10n, providerId, model.id, singleVoice, cubitState),
+            trailing: isLocal ? _localDeleteButton(l10n) : null,
             selected: chosen,
             onTap: _selecting == null ? () => unawaited(_selectVoice(providerId, model, singleVoice)) : null,
           );
@@ -837,6 +908,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
           key: modelKey,
           title: title,
           subtitle: _modelSubtitle(l10n, spec),
+          trailing: isLocal ? _localDeleteButton(l10n) : null,
           selected: selected,
           expanded: showArrow ? expanded : null,
           onTap: showArrow ? () => _toggleModel(providerId, model.id) : null,

@@ -180,6 +180,10 @@ class ModelsChangeKeys {
   static Key readAloudVoice(String id) => Key('models_change_read_aloud_voice_$id');
   static Key readAloudSample(String id) => Key('models_change_read_aloud_sample_$id');
   static Key readAloudVoicesRetry(String model) => Key('models_change_read_aloud_voices_retry_$model');
+  static const Key readAloudLocalDownload = Key('models_change_read_aloud_local_download');
+  static const Key readAloudLocalCancel = Key('models_change_read_aloud_local_cancel');
+  static const Key readAloudLocalDelete = Key('models_change_read_aloud_local_delete');
+  static const Key readAloudLocalDeleteConfirm = Key('models_change_read_aloud_local_delete_confirm');
   static Key sanadDelete(String id) => Key('models_sanad_delete_$id');
   static Key sanadUsed(String id) => Key('models_sanad_used_$id');
   static Key sanadRow(String id) => Key('models_sanad_row_$id');
