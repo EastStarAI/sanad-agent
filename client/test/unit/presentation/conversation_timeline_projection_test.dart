@@ -229,6 +229,21 @@ void main() {
       );
     });
 
+    test('counts viewed pictures but never shown or generated ones', () {
+      final summary = projectConversationTimeline([
+        _tool('view-1', 'view_image'),
+        _tool('view-2', 'view_image'),
+        _tool('show-1', 'show_image'),
+        _tool('gen-1', 'generate_image'),
+        _tool('terminal', 'shell_execute'),
+      ]).single.toolSummary!;
+
+      expect(
+        summary.headerMetrics.map((metric) => '${metric.value}${metric.suffix}'),
+        ['2 view images', '1 terminal run'],
+      );
+    });
+
     test('aggregates MCP tools by server instead of individual operation', () {
       final summary = projectConversationTimeline([
         _tool('github-search', 'mcp__github__search_repositories'),

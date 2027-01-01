@@ -507,9 +507,12 @@ void main() {
       'web search' => _tool('web-search-$index', 'web_search', input: {'query': 'q$index'}, output: 'done'),
       'web fetch' => _tool('web-fetch-$index', 'web_fetch', input: {'url': 'https://example.invalid/$index'}, output: 'done'),
       'skill load' => _tool('skill-$index', 'skill_load', input: {'name': 'skill-$index'}, output: 'done'),
+      'view image' => _tool('view-$index', 'view_image', input: {'path': 'img$index.png'}, output: 'done'),
+      'memory' => _tool('memory-$index', 'memory', input: {'action': 'read'}, output: 'done'),
+      'capability search' => _tool('caps-$index', 'tool_search', input: {'query': 'q$index'}, output: 'done'),
       _ => throw StateError(kind),
     };
-    final filler = _tool('filler', 'memory', input: {'action': 'read'}, output: 'done');
+    final filler = _tool('filler', 'schedule_task', input: {'action': 'create'}, output: 'done');
     final cases = <({String kind, Map<int, String> en, Map<int, String> ar})>[
       (kind: 'terminal run', en: {1: 'terminal run', 2: 'terminal runs', 11: 'terminal runs'}, ar: {1: 'أمر طرفية', 2: 'أوامر طرفية', 11: 'أمر طرفية'}),
       (kind: 'file search', en: {1: 'file search', 2: 'file searches', 11: 'file searches'}, ar: {1: 'بحث في الملفات', 2: 'بحث في الملفات', 11: 'بحث في الملفات'}),
@@ -518,6 +521,9 @@ void main() {
       (kind: 'web search', en: {1: 'web search', 2: 'web searches', 11: 'web searches'}, ar: {1: 'بحث في الويب', 2: 'بحث في الويب', 11: 'بحث في الويب'}),
       (kind: 'web fetch', en: {1: 'web fetch', 2: 'web fetches', 11: 'web fetches'}, ar: {1: 'صفحة ويب', 2: 'صفحات ويب', 11: 'صفحة ويب'}),
       (kind: 'skill load', en: {1: 'skill load', 2: 'skill loads', 11: 'skill loads'}, ar: {1: 'مهارة', 2: 'مهارات', 11: 'مهارة'}),
+      (kind: 'view image', en: {1: 'view image', 2: 'view images', 11: 'view images'}, ar: {1: 'عرض صورة', 2: 'عرض صور', 11: 'عرض صورة'}),
+      (kind: 'memory', en: {1: 'memory', 2: 'memories', 11: 'memories'}, ar: {1: 'ذاكرة', 2: 'ذواكر', 11: 'ذاكرة'}),
+      (kind: 'capability search', en: {1: 'capability search', 2: 'capability searches', 11: 'capability searches'}, ar: {1: 'بحث إمكانيات', 2: 'بحوث إمكانيات', 11: 'بحث إمكانيات'}),
     ];
 
     for (final locale in const [Locale('en'), Locale('ar')]) {
