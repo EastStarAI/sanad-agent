@@ -1947,6 +1947,74 @@
       }
     }
   },
+  "pickerUsageRemaining": "{label}: {percent}% remaining",
+  "@pickerUsageRemaining": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "pickerUsageRemainingLine": "{label}: {percent}% remaining (resets {when})",
+  "@pickerUsageRemainingLine": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      },
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "pickerUsageResetAnyMoment": "any moment",
+  "pickerUsageResetInMoment": "in a moment",
+  "pickerUsageResetInMinutes": "in {count}m",
+  "@pickerUsageResetInMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pickerUsageResetInHours": "in {count}h",
+  "@pickerUsageResetInHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pickerUsageResetInDays": "in {count}d",
+  "@pickerUsageResetInDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pickerUsageResetOnDate": "on {when}",
+  "@pickerUsageResetOnDate": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "pickerUsageResetsAvailable": "Resets: {count} available",
+  "@pickerUsageResetsAvailable": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pickerUsageNoData": "No usage data fetched yet",
   "providerUsageResetAvailableSingle": "1 reset available",
   "providerUsageResetNotApplicable": "This reset credit cannot be applied right now.",
   "providerUsageResetCreditLabel": "Reset credit",
@@ -2493,6 +2561,17 @@
     }
   },
   "recentlyUsed": "Recently Used",
+  "pickerCountOf": "{shown} of {total}",
+  "@pickerCountOf": {
+    "placeholders": {
+      "shown": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "refreshUsage": "Refresh usage",
   "sessionRouteChanged": "Session route changed",
   "thinkingLabel": "Thinking",
@@ -3186,6 +3265,15 @@
   "modelsReadAloudErrorLimit": "The provider has reached its limit.",
   "modelsReadAloudErrorSampleNotCached": "The sample is still being prepared. Try again.",
   "modelsReadAloudErrorProviderChanged": "The provider connection changed. Try again.",
+  "modelsReadAloudPackageDownloadFailed": "Couldn't download the voice. Check your connection and try again.",
+  "modelsReadAloudPackageStorageFull": "Not enough space on this device for the voice. Free some space and try again.",
+  "modelsReadAloudPackageDamaged": "The downloaded voice was damaged. Try again.",
+  "modelsReadAloudPackageBusy": "The voice is busy right now. Try again in a moment.",
+  "modelsReadAloudPackageUnsupported": "This voice isn't available on this device.",
+  "modelsReadAloudPackageFailed": "The voice couldn't be downloaded. Try again.",
+  "modelsReadAloudDeleteTitle": "Delete the Egyptian voice",
+  "modelsReadAloudDeleteConfirm": "Delete the Egyptian voice from this device? You can download it again when you need it.",
+  "modelsReadAloudDeleteChosenConfirm": "The Egyptian voice is your chosen voice. After you delete it, replies won't be read aloud until you download it again or choose another voice.",
   "modelsSanadPageTitle": "Sanad models",
   "modelsSanadInstalled": "Transcription: installed",
   "modelsSanadAvailable": "Available to download",

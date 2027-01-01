@@ -15,6 +15,8 @@ import 'package:sanad_client/features/devices/domain/device_client_registry.dart
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
+import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/infrastructure/devices/models/device_client.dart';
 
 import '../../helpers/fake_device_repository.dart';
@@ -40,6 +42,43 @@ class _LenientClientRegistry implements IDeviceClientRegistry, ConversationClien
 }
 
 class _NoopDeviceClient extends Fake implements DeviceClient, ConversationClient {}
+
+class _PickerCacheClient extends ProviderSetupClient {
+  @override
+  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async => const ModelCacheSnapshotDto(
+    instances: [
+      ModelCacheInstanceDto(
+        id: 'provider-1',
+        displayName: 'Provider One',
+        status: 'ready',
+        isDefault: true,
+        cacheStatus: 'fetched',
+        models: [ModelCacheModelDto(id: 'model-1')],
+      ),
+    ],
+    recent: [],
+  );
+
+  @override
+  Future<void> modelRefresh({
+    required String providerInstanceId,
+    bool manual = false,
+    DeviceConfig? agent,
+  }) async {}
+
+  @override
+  Future<List<RecentModelDto>> modelRecentList({DeviceConfig? agent}) async => const [];
+
+  @override
+  Future<void> modelRecentRecord({
+    required String providerInstanceId,
+    required String modelId,
+    DeviceConfig? agent,
+  }) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
 
 class _ControlledFetchDeviceRepository extends FakeDeviceRepository {
   final Completer<List<DeviceConfig>> fetchCompleter = Completer<List<DeviceConfig>>();
@@ -667,6 +706,32 @@ void main() {
     expect(voices.catalogueFor(otherDevice.id), isNull);
     expect(voices.voicesFor(otherDevice.id, 'p', 'm'), isNull);
     expect(models.modelFor(otherDevice.id), isNull);
+    await cubit.close();
+  });
+
+  test('logout clears kept picker answers even for retained local inventory', () async {
+    final picker = _PickerCacheClient();
+    getIt.registerSingleton<ProviderSetupClient>(picker);
+    addTearDown(getIt.reset);
+
+    final otherDevice = DeviceConfig(id: 'cloud-device-2', name: 'Other', isOnline: true);
+    repository.seedAgents([localDevice, otherDevice], activeAgentId: localDevice.id);
+    await picker.readPickerCatalog(agent: localDevice);
+    await picker.readPickerCatalog(agent: otherDevice);
+    expect(picker.cachedPickerCatalog(agent: localDevice), isNotNull);
+    expect(picker.cachedPickerCatalog(agent: otherDevice), isNotNull);
+
+    final cubit = buildCubit();
+    await cubit.init();
+    await Future<void>.delayed(Duration.zero);
+    repository.seedAgents([localDevice], activeAgentId: localDevice.id);
+    repository.emitAgentsUpdate();
+    await Future<void>.delayed(Duration.zero);
+    expect(picker.cachedPickerCatalog(agent: otherDevice), isNull);
+    expect(picker.cachedPickerCatalog(agent: localDevice), isNotNull);
+
+    await cubit.resetForLogout();
+    expect(picker.cachedPickerCatalog(agent: localDevice), isNull);
     await cubit.close();
   });
 

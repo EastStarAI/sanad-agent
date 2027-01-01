@@ -108,6 +108,57 @@ void main() {
     );
   });
 
+  testWidgets('single-line row content is vertically centred; a second line stays top-aligned', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PickerRow(
+              key: Key('row-single'),
+              title: 'single-model',
+              centerSingleLine: true,
+              leading: SizedBox(width: 24, height: 24),
+              selected: true,
+            ),
+            PickerRow(
+              key: Key('row-default'),
+              title: 'default-model',
+              leading: SizedBox(width: 24, height: 24),
+            ),
+            PickerRow(
+              key: Key('row-double'),
+              title: 'double-model',
+              subtitle: 'second line',
+              centerSingleLine: true,
+              leading: SizedBox(width: 24, height: 24),
+              selected: true,
+            ),
+          ],
+        ),
+      ),
+    );
+    final singleRow = find.byKey(const Key('row-single'));
+    final singleOffset =
+        (tester.getCenter(find.descendant(of: singleRow, matching: find.text('single-model'))).dy -
+                tester.getCenter(singleRow).dy)
+            .abs();
+    expect(singleOffset, lessThan(2), reason: 'title, leading slot and check centre in the 58 pt row');
+    final defaultRow = find.byKey(const Key('row-default'));
+    expect(
+      tester.getCenter(defaultRow).dy - tester.getCenter(find.text('default-model')).dy,
+      closeTo(10, 0.1),
+      reason: 'unchanged for callers that do not opt into centring',
+    );
+    final doubleRow = find.byKey(const Key('row-double'));
+    final doubleOffset =
+        tester.getCenter(doubleRow).dy -
+        tester.getCenter(find.descendant(of: doubleRow, matching: find.text('double-model'))).dy;
+    expect(doubleOffset, greaterThan(4), reason: 'a row with a second line keeps its top alignment');
+  });
+
   testWidgets('provider header count sits at the far edge in both directions', (
     tester,
   ) async {

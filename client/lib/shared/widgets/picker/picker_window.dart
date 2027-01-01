@@ -25,6 +25,7 @@ class PickerWindow extends StatefulWidget {
     required this.title,
     this.slivers = const [],
     this.isSheet = false,
+    this.fitContent = false,
     this.onRefresh,
     this.isRefreshing = false,
     this.refreshTooltip,
@@ -37,7 +38,10 @@ class PickerWindow extends StatefulWidget {
     this.searchFieldKey,
     this.scrollController,
     this.isUpdating = false,
-    this.fitContent = false,
+    this.refreshKey = const Key('picker_window_refresh_btn'),
+    this.settingsKey = const Key('picker_window_settings_btn'),
+    this.closeKey = const Key('picker_window_close_btn'),
+    this.footer,
   });
 
   /// Title slot (leading side of the header row).
@@ -68,6 +72,15 @@ class PickerWindow extends StatefulWidget {
   /// Optional external search controller; one is owned when omitted.
   final TextEditingController? searchController;
   final Key? searchFieldKey;
+
+  /// Keys of the refresh, gear and close buttons; the shared defaults apply
+  /// unless a surface keeps its own established keys.
+  final Key refreshKey;
+  final Key settingsKey;
+  final Key closeKey;
+
+  /// Optional pinned content under the scrolling body (a surface's note).
+  final Widget? footer;
 
   /// Optional scroll controller of the body, so a caller can scroll a
   /// chosen row into view; the caller owns it.
@@ -168,7 +181,7 @@ class _PickerWindowState extends State<PickerWindow> {
               ),
               if (widget.onRefresh != null)
                 IconButton(
-                  key: const Key('picker_window_refresh_btn'),
+                  key: widget.refreshKey,
                   tooltip: widget.refreshTooltip,
                   // While isUpdating the line below is the only progress
                   // sign: the button keeps its glyph and place, disabled.
@@ -184,14 +197,14 @@ class _PickerWindowState extends State<PickerWindow> {
                 ),
               if (widget.onSettings != null)
                 IconButton(
-                  key: const Key('picker_window_settings_btn'),
+                  key: widget.settingsKey,
                   tooltip: widget.settingsTooltip,
                   icon: const Icon(Icons.settings, size: 18),
                   onPressed: widget.onSettings,
                   visualDensity: VisualDensity.compact,
                 ),
               IconButton(
-                key: const Key('picker_window_close_btn'),
+                key: widget.closeKey,
                 tooltip: l10n?.close,
                 icon: const Icon(Icons.close, size: 18),
                 onPressed: close,
@@ -231,6 +244,11 @@ class _PickerWindowState extends State<PickerWindow> {
             slivers: widget.slivers.isEmpty ? const [SliverToBoxAdapter(child: SizedBox.shrink())] : widget.slivers,
           ),
         ),
+        if (widget.footer != null)
+          Padding(
+            padding: EdgeInsets.fromLTRB(horizontal + 4, 10, horizontal + 4, widget.isSheet ? 28 : 18),
+            child: widget.footer,
+          ),
       ],
     );
   }
@@ -256,11 +274,13 @@ Future<T?> showPickerWindow<T>(
   if (compact) {
     return showModalBottomSheet<T>(
       context: context,
-      requestFocus: !AppPlatform.isMobile,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       elevation: 0,
       barrierColor: AppGlass.barrier,
+      // A phone sheet owns no text field; opening it never steals focus from
+      // the screen behind it (a composer or the schedule editor).
+      requestFocus: !AppPlatform.isMobile,
       builder: (sheetContext) => Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
@@ -279,8 +299,8 @@ Future<T?> showPickerWindow<T>(
   }
   return showDialog<T>(
     context: context,
-    requestFocus: !AppPlatform.isMobile,
     barrierColor: AppGlass.barrier,
+    requestFocus: !AppPlatform.isMobile,
     builder: (dialogContext) => Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,

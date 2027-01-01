@@ -6,6 +6,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import 'models_change_shell.dart';
+import 'models_read_aloud_local_group.dart';
 import 'models_read_aloud_voice_window.dart';
 
 /// Short localized text for one Agent voice-refusal code; the raw code
@@ -21,6 +22,13 @@ String readAloudCodeLabel(AppLocalizations l10n, String? code) => switch (code) 
   'reading_active' => l10n.modelsReadAloudReadingActive,
   'not_installed' => l10n.readAloudNotInstalled,
   'unsupported_language' => l10n.readAloudUnsupportedLanguage,
+  'download_failed' ||
+  'storage_full' ||
+  'checksum_mismatch' ||
+  'extract_failed' ||
+  'busy' ||
+  'unsupported_platform' ||
+  'not_hosted' => readAloudPackageLabel(l10n, code),
   _ => l10n.readAloudFailed,
 };
 

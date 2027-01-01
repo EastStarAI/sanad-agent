@@ -64,6 +64,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late final DeviceSettingsClient _settingsClient;
   late final ProviderUsageCubit? _usageCubit;
   late final bool _ownsUsageCubit;
+  late final ValueNotifier<DeviceConfig> _deviceScope;
   ProviderPageDto? _page;
   DeviceSettingsSnapshot? _settings;
   bool _loading = true;
@@ -85,6 +86,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     super.initState();
     _pageClient = widget.pageClient ?? getIt<ProviderPageClient>();
     _settingsClient = widget.settingsClient ?? getIt<DeviceSettingsClient>();
+    _deviceScope = ValueNotifier<DeviceConfig>(widget.device);
     // One usage owner for this page and the Manage pages it opens, so a
     // cached snapshot shows at once and a relink/delete is seen on return.
     final supplied = widget.usageCubit;
@@ -111,6 +113,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   void dispose() {
     _closeTranscriptionSession();
     if (_ownsUsageCubit) unawaited(_usageCubit!.close());
+    _deviceScope.dispose();
     super.dispose();
   }
 
@@ -125,6 +128,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.device.id != widget.device.id) {
       _closeTranscriptionSession();
+      _deviceScope.value = widget.device;
       _readAloudCubit?.stopSample();
       unawaited(_load());
     }
@@ -341,6 +345,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
       providers: _usableChatProviders(page),
       currentProviderId: chatTask?.providerInstanceId,
       currentModel: chatTask?.model,
+      usageCubit: _usageCubit,
+      deviceScope: _deviceScope,
     );
     if (changed && mounted) await _load();
   }

@@ -443,13 +443,9 @@ class _DictationMicButtonState extends State<DictationMicButton> {
           );
         }
         final scheme = Theme.of(context).colorScheme;
-        final errorLook = isActive && widget.recordingLook;
-        final color = errorLook
-            ? scheme.error
-            : notReady
-            ? scheme.onSurfaceVariant
-            : scheme.primary;
-        final iconColor = errorLook ? color : Color.lerp(color, scheme.onSurface, 0.5)!;
+        final neutral = widget.dimTextColor ?? scheme.onSurfaceVariant;
+        final color = neutral;
+        final iconColor = neutral;
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -476,9 +472,7 @@ class _DictationMicButtonState extends State<DictationMicButton> {
                   onLongPress: widget.device == null ? null : () => _openSheet(state),
                   constraints: const BoxConstraints.tightFor(width: 36, height: 36),
                   style: IconButton.styleFrom(
-                    backgroundColor: errorLook
-                        ? color.withValues(alpha: 0.12)
-                        : color.withValues(alpha: 0.15),
+                    backgroundColor: color.withValues(alpha: 0.15),
                     shape: const CircleBorder(),
                     padding: EdgeInsets.zero,
                   ),

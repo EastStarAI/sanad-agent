@@ -29,7 +29,10 @@ import '../helpers/fake_device_repository.dart';
 import '../helpers/fake_socket.dart';
 import '../helpers/pump_app.dart';
 
-class _FakeProviderClient extends Fake implements ProviderSetupClient {
+class _FakeProviderClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
     return const ModelCacheSnapshotDto(

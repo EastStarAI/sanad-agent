@@ -5,8 +5,9 @@ import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.da
 ///
 /// A long [title] wraps instead of being cut, and a Latin name keeps its
 /// left-to-right order inside Arabic text. The row is at least 44 logical
-/// pixels high. [selected] paints the chosen tint and a check at the far
-/// end; [highlighted] is the keyboard-focus row; [inset] indents the row
+/// pixels high. [selected] paints the chosen tint and (unless [showCheck] is
+/// false) a check at the far end; [highlighted] is the keyboard-focus row;
+/// [inset] indents the row
 /// (a voice nested under its model); [progress] draws a determinate bar
 /// under the row (a download) and [busy] a spinner in the trailing slot
 /// area; [expanded] adds the expand/collapse arrow. [details] puts caller
@@ -18,9 +19,11 @@ class PickerRow extends StatelessWidget {
     this.titleKey,
     this.subtitle,
     this.details,
+    this.centerSingleLine = false,
     this.leading,
     this.trailing,
     this.selected = false,
+    this.showCheck = true,
     this.highlighted = false,
     this.enabled = true,
     this.busy = false,
@@ -40,6 +43,9 @@ class PickerRow extends StatelessWidget {
   /// Optional block under the subtitle (badges, size, progress, ...).
   final Widget? details;
 
+  /// Centre title-only content in the minimum row height.
+  final bool centerSingleLine;
+
   /// Optional leading slot (brand mark, play button, ...).
   final Widget? leading;
 
@@ -47,6 +53,11 @@ class PickerRow extends StatelessWidget {
   final Widget? trailing;
 
   final bool selected;
+
+  /// Whether [selected] also shows the check sign; false keeps only the tint
+  /// (a chosen row in the recently-used group, whose group row carries the
+  /// one check).
+  final bool showCheck;
   final bool highlighted;
   final bool enabled;
   final bool busy;
@@ -82,6 +93,9 @@ class PickerRow extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 44),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: centerSingleLine && subtitle == null && details == null && progress == null
+              ? MainAxisAlignment.center
+              : MainAxisAlignment.start,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
@@ -138,7 +152,7 @@ class PickerRow extends StatelessWidget {
                     color: subtitleColor,
                   ),
                 ],
-                if (selected) ...[
+                if (selected && showCheck) ...[
                   const SizedBox(width: 6),
                   Icon(Icons.check_circle, size: 20, color: scheme.primary),
                 ],

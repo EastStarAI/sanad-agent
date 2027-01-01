@@ -11,7 +11,6 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/route_thinking_control.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/thinking_level_style.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
@@ -27,10 +26,6 @@ typedef RouteThinkingModeChipBuilder =
       BuildContext context,
       String label, {
       required bool enabled,
-
-      /// Colour of the shown level, or `null` when it names no known level and
-      /// for every state that shows no level.
-      Color? levelColor,
     });
 
 class RouteThinkingModeSelector extends StatefulWidget {
@@ -363,7 +358,6 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
 
   List<_ThinkingMenuEntry> _menuEntries({
     required AppLocalizations l10n,
-    required Brightness brightness,
     required RouteThinkingSelectorState selectorState,
     required ThinkingControlDescriptorDto? descriptor,
   }) {
@@ -377,7 +371,6 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
             (mode) => _ThinkingMenuEntry(
               optionId: mode,
               label: mode,
-              levelColor: _levelColor(brightness, optionId: mode),
             ),
           )
           .toList(growable: false);
@@ -401,26 +394,10 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
             option: option,
           ),
           isNativeDefault: option.id == nativeDefaultId,
-          levelColor: _levelColor(brightness, optionId: option.id, descriptor: descriptor, option: option),
         ),
       ),
     ];
   }
-
-  /// The level colour of one choice; a token budget is never a level, whatever
-  /// its preset is called. The caller passes the brightness: reading the theme
-  /// through this State would make a theme change re-run the route sync.
-  Color? _levelColor(
-    Brightness brightness, {
-    required String? optionId,
-    ThinkingControlDescriptorDto? descriptor,
-    ThinkingControlOptionDto? option,
-  }) => thinkingLevelColor(
-    brightness,
-    optionId: optionId,
-    isOff: option?.isOff ?? false,
-    isBudget: descriptor?.kind == ThinkingControlKind.tokenBudget || option?.budgetTokens != null,
-  );
 
   /// Budget annotation for an option: its exact declared token count when the
   /// descriptor declared one, otherwise a plain budget marker for a
@@ -627,14 +604,9 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       final selectTooltip = selectedBudgetAnnotation == null
           ? l10n.thinkingModeSelectTooltip
           : l10n.thinkingModeSelectBudgetTooltip(selectedBudgetAnnotation);
-      final brightness = Theme.of(context).brightness;
-      final levelColor = isLegacy
-          ? _levelColor(brightness, optionId: legacyCheckedId)
-          : _levelColor(brightness, optionId: selectedOption?.id, descriptor: descriptor, option: selectedOption);
 
       final menuEntries = _menuEntries(
         l10n: l10n,
-        brightness: brightness,
         selectorState: selectorState,
         descriptor: descriptor,
       );
@@ -648,7 +620,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
         // Bounded width so a label plus its budget annotation stays readable
         // instead of overflowing the menu row.
         constraints: const BoxConstraints(minWidth: 240),
-        child: widget.chipBuilder(context, label, enabled: true, levelColor: levelColor),
+        child: widget.chipBuilder(context, label, enabled: true),
         itemBuilder: (context) {
           final theme = Theme.of(context);
           return menuEntries
@@ -674,7 +646,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
                           Icon(
                             Symbols.neurology,
                             size: 19,
-                            color: entry.levelColor ?? theme.colorScheme.onSurfaceVariant,
+                            color: theme.colorScheme.onSurfaceVariant,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -797,14 +769,10 @@ class _ThinkingMenuEntry {
   /// default, which carries the menu-only provider-default hint.
   final bool isNativeDefault;
 
-  /// Colour of the level this option names, or `null` for a neutral row.
-  final Color? levelColor;
-
   const _ThinkingMenuEntry({
     required this.optionId,
     required this.label,
     this.secondaryLabel,
     this.isNativeDefault = false,
-    this.levelColor,
   });
 }

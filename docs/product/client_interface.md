@@ -609,6 +609,47 @@ groups, model rows and nested voice rows, showing the last list read for
 the device before the quiet refresh. Remaining windows keep their existing
 code paths until their own tasks switch them over.
 
+### The chat model window
+
+One chat model window (`ModelPickerDialog`, built from the shared picker
+parts) opens from the composer chip, the provider notice, turn retry actions,
+and Settings → Models and Providers → chat **Change**. On a phone it is the
+bottom sheet, fitting short content and scrolling at its height cap; on a
+wide screen it is the centred dialog. It lists recently
+used models first (up to five, `provider / model`, the chosen one tinted
+without a second check), then each usable provider with its brand mark before
+the header and before every model row, its usage ring, its error sign when it
+is not runtime-ready, and the count of shown models (`shown of total` while a
+group is folded, the total once all are shown). Each group shows five models
+then **Load more** (**Show less** to fold); models are ordered by recent use,
+search filters by model name and lists every match with no folding, arrow keys
+move the highlight, Enter picks it, and the row's trailing sign slot stays free
+for the model picture badge. Exactly one check appears in the window: on the
+chosen provider and its chosen model. The chosen provider comes first in the
+Settings chat window without reordering the others, and the chosen model row
+keeps the **Used now** line.
+
+The window is **list first** and **one window is one device**: it opens for
+the device it was opened for and closes when that device changes or leaves the
+inventory, instead of retargeting or swapping its catalog or save recipient.
+An inventory refresh or brief disconnect alone does not close it. Saves and
+recent writes always name the bound device. It opens at once with
+the last catalog answer read for that device (kept per device by
+`ProviderSetupClient`, never by a widget) and shows the thin 2 px updating line
+under the search field while it reads again; reopening during a slow refresh
+joins the same read, the loading spinner appears only when nothing has been
+read for that device yet in this run, and a known empty catalog stays empty
+even when the quiet read fails offline instead of turning into a retry
+surface. A fresh answer replaces the rows in place, keeping the open groups,
+the typed search and the scroll offset, and a failed quiet read keeps the
+remembered list. Removed devices lose their kept answers and sign-out clears
+every kept answer, including a retained local inventory, rejecting late reads. The Settings chat window keeps its own established
+keys (`models_change_sheet_chat`, `models_change_close`,
+`models_change_search_field`, `models_change_retry`, `models_change_error`,
+`models_change_no_providers`, `ModelsChangeKeys.option` / `.group`), and the
+conversation window keeps `model_picker_*`, `model_option_*`,
+`recent_model_option_*` and `model_picker_load_more_*`.
+
 Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
 allowances and reset times through this interface.
@@ -838,13 +879,16 @@ Primary actions provide semantic labels and tooltips. Narrow layouts retain
 touch-friendly targets, and the composer grows for multiline input without
 hiding send, stop, permission, provider, model, or thinking controls. The
 composer card is one 8 pt frame from the conversation edges with a 26 pt top
-radius and a bottom radius of `max(26, displayCorner - 8)`; with the keyboard
-closed its bottom gap is 8 pt plus the bottom safe-area inset, and with the
-keyboard open it sits 8 pt above the keyboard. The text field and controls share
-one composer surface border. Its bottom row is a single fixed 48 pt-tall row in
-every state and through every animation frame, with 5 pt gaps and no wrapping:
-add, optional permission chip, thinking control, flexible model/provider chip,
-optional dictation control, and send/stop. Entering or leaving dictation never
+radius and a bottom radius of `max(26, displayCorner - bottomGap)`; its bottom
+gap follows the real inset: 8 pt with no inset, 28 pt for a 34 pt inset, and
+otherwise at least the full inset so system controls stay clear. The keyboard
+retains the previous remaining inset plus 8 pt during its transition and
+leaves 8 pt when fully open. The text
+field and controls share one composer surface border. Its bottom row is a
+single fixed 48 pt-tall row in every state and through every animation frame,
+with 5 pt gaps and no wrapping: add, optional permission chip, free space, the
+thinking control directly beside the fixed model/provider chip, optional
+dictation control, and send/stop (mirrored in RTL). Entering or leaving dictation never
 changes the row height: the add button rotates into an x (which aborts the
 session and keeps the typed text), the typing chips stay mounted while they
 fade, sink and scale out in place, and the live dictation meter grows in the
@@ -861,12 +905,18 @@ While the conversation status bar shows above the composer (activity, a waiting
 indicator, or more than one drafted attachment), the bar and composer frame
 share one width and one continuous outline: the bar rounds the top corners, the
 composer squares its top corners and drops its top seam edge, and the outer
-outline runs unbroken around both. The model/provider chip
-stays flexible, shows the model over the provider when both lines fit at the
-system text size, and keeps the model name LTR with end ellipsis. At larger
-sizes the chip gives its space to the model; the full model and provider remain
-in the chip tooltip. Usage fill follows the inner chip edge, not the label
-inset. The schedule editor retains its own chip layout. Phones are
+outline runs unbroken around both. The model/provider chip has a fixed width (168 pt on compact phone rows, 240 pt
+on wide desktop rows) and shrinks only when a narrow phone row has no room; it
+never changes width with the model name. It measures with the real text scaler:
+when both fit it shows one LTR line `provider | model` with a thin dim vertical
+divider; otherwise it stacks the model over the smaller provider. A long model
+ellipsizes at the end, and at large text scale the fixed 36 pt chip keeps one
+ellipsized model line. The full route name remains in the chip tooltip and
+semantic label. Usage fill follows the inner chip edge, not the label
+inset. Permission and thinking icons and the non-recording mic use the
+default-permission neutral grey; Full Access switches to the warning amber
+(`ColorScheme.warningColor`, #FBBF24 on dark and golden amber #996B00 on light).
+The schedule editor retains its own chip layout. Phones are
 portrait only, on iPhone and Android alike; iPad and Android 16+ tablets keep
 every orientation, while Android before 16 also locks tablets to portrait.
 
