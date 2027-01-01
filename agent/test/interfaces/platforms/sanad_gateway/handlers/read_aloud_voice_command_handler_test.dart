@@ -14,7 +14,10 @@ import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.da
 import 'package:sanad_agent/infrastructure/stt/cloud_provider_directory.dart';
 import 'package:sanad_agent/infrastructure/tts/cloud_tts_bindings.dart';
 import 'package:sanad_agent/infrastructure/tts/read_aloud_source.dart';
+import 'package:sanad_agent/infrastructure/stt/stt_types.dart';
 import 'package:sanad_agent/infrastructure/tts/read_aloud_state.dart';
+import 'package:sanad_agent/infrastructure/tts/tts_voice_catalog.dart';
+import 'package:sanad_agent/infrastructure/tts/tts_voice_store.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/read_aloud_session_owner.dart';
@@ -564,4 +567,504 @@ void main() {
       expect(source.readState().choice!.voice, 'Kore');
     });
   });
+
+  group('read_aloud.package', () {
+    const sentinel = '/SENTINEL_SECRET_HOME/';
+    late _FakeVoiceStore store;
+    late ReadAloudCommandHandler pkgHandler;
+    late TtsVoicePackage? pkg;
+    late Map<Object, List<({String event, Map<String, dynamic> payload})>> taps;
+    late Set<Object> failingSends;
+    late List<({Object? envelope, Object? origin})> replyRoutes;
+
+    List<({String event, Map<String, dynamic> payload})> tapOf(Object client) =>
+        taps.putIfAbsent(client, () => []);
+
+    void sendPkg(Object client, Map<String, dynamic> payload) =>
+        pkgHandler.handle(
+          command: CanonicalEventTypes.readAloudPackage,
+          payload: payload,
+          client: client,
+          emitEnvelope: (envelope) async {
+            if (failingSends.contains(client)) {
+              throw StateError('${sentinel}send failed');
+            }
+            final answer = Map<String, dynamic>.from(
+              envelope['payload'] as Map,
+            );
+            replyRoutes.add((
+              envelope: envelope['request_id'],
+              origin: (envelope['delivery'] as Map)['request_id'],
+            ));
+            tapOf(
+              client,
+            ).add((event: envelope['event'] as String, payload: answer));
+          },
+        );
+
+    List<Map<String, dynamic>> eventsOf(Object client, String event) => [
+      for (final entry in tapOf(client))
+        if (entry.event == event) entry.payload,
+    ];
+
+    Future<void> waitFor(
+      bool Function() condition, {
+      String why = 'condition',
+    }) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (DateTime.now().isBefore(deadline)) {
+        if (condition()) return;
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      fail('timed out waiting for $why');
+    }
+
+    String wire(Object client) => tapOf(
+      client,
+    ).map((e) => '${e.event} ${jsonEncode(e.payload)}').join('\n');
+
+    setUp(() {
+      store = _FakeVoiceStore(home);
+      taps = {};
+      failingSends = {};
+      replyRoutes = [];
+      pkg = const TtsVoicePackage(
+        target: 'macos-arm64',
+        version: '1.0.0',
+        packedBytes: 4,
+        unpackedBytes: 9,
+        executables: ['eghelper'],
+        url:
+            'https://github.com/SanadAgent/sanad-agent/releases/download/'
+            'v1/eghelper.tar.gz',
+        sha256: 'abc',
+      );
+      pkgHandler = ReadAloudCommandHandler(
+        sessions: ReadAloudSessionOwner(engine: FakeTtsEngine.new),
+        available: () => false,
+        voiceStore: store,
+        package: () => pkg,
+      );
+    });
+
+    test('install answers progress then exactly one terminal status', () async {
+      store.gate = Completer<void>();
+      sendPkg('local-1', {'request_id': 'p1', 'action': 'install'});
+      await waitFor(
+        () => eventsOf(
+          'local-1',
+          CanonicalEventTypes.readAloudPackageProgress,
+        ).isNotEmpty,
+        why: 'first progress',
+      );
+      expect(eventsOf('local-1', 'error'), isEmpty);
+      store.gate!.complete();
+      await waitFor(
+        () =>
+            eventsOf(
+              'local-1',
+              CanonicalEventTypes.readAloudPackageStatus,
+            ).length ==
+            1,
+        why: 'terminal status',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final status = eventsOf(
+        'local-1',
+        CanonicalEventTypes.readAloudPackageStatus,
+      ).single;
+      expect(status['request_id'], 'p1');
+      expect(replyRoutes, everyElement((envelope: 'p1', origin: 'p1')));
+      expect(status['package_id'], 'eghelper');
+      expect(status['installed'], isTrue);
+      expect(status['installing'], isFalse);
+      expect(status.containsKey('install'), isFalse);
+      expect(eventsOf('local-1', 'error'), isEmpty);
+      expect(wire('local-1'), isNot(contains(sentinel)));
+    });
+
+    test('a not-hosted package is its own single refusal', () async {
+      pkg = const TtsVoicePackage(
+        target: 'macos-arm64',
+        version: '1.0.0',
+        packedBytes: 4,
+        unpackedBytes: 9,
+        executables: ['eghelper'],
+      );
+      sendPkg('local-1', {'request_id': 'p2', 'action': 'install'});
+      await waitFor(() => eventsOf('local-1', 'error').isNotEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(eventsOf('local-1', 'error'), hasLength(1));
+      expect(eventsOf('local-1', 'error').single['code'], 'not_hosted');
+      expect(
+        eventsOf('local-1', CanonicalEventTypes.readAloudPackageStatus),
+        isEmpty,
+      );
+      expect(store.installCalls, 0);
+    });
+
+    test('refuses unknown action and unsupported platform once', () async {
+      sendPkg('local-1', {'request_id': 'p3', 'action': 'bogus'});
+      await waitFor(() => eventsOf('local-1', 'error').isNotEmpty);
+      expect(eventsOf('local-1', 'error').single['code'], 'invalid_request');
+      pkg = null;
+      sendPkg('local-1', {'request_id': 'p4', 'action': 'delete'});
+      await waitFor(() => eventsOf('local-1', 'error').length == 2);
+      expect(eventsOf('local-1', 'error').last['code'], 'unsupported_platform');
+      expect(store.deleteCalls, 0);
+    });
+
+    test('install failure is one sanitized error, never a path', () async {
+      store.gate = Completer<void>();
+      store.installError = SttException(
+        'extract_failed',
+        'could not install into ${sentinel}models/tts/eghelper',
+      );
+      sendPkg('local-1', {'request_id': 'p5', 'action': 'install'});
+      await waitFor(
+        () => eventsOf(
+          'local-1',
+          CanonicalEventTypes.readAloudPackageProgress,
+        ).isNotEmpty,
+      );
+      store.gate!.complete();
+      await waitFor(() => eventsOf('local-1', 'error').isNotEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(eventsOf('local-1', 'error'), hasLength(1));
+      final error = eventsOf('local-1', 'error').single;
+      expect(error['code'], 'extract_failed');
+      expect(error['message'], isNot(contains(sentinel)));
+      expect(
+        eventsOf('local-1', CanonicalEventTypes.readAloudPackageStatus),
+        isEmpty,
+      );
+      expect(wire('local-1'), isNot(contains(sentinel)));
+    });
+
+    test('an unexpected install error maps to the safe failed code', () async {
+      store.installError = FileSystemException('rename failed', sentinel);
+      sendPkg('local-1', {'request_id': 'p6', 'action': 'install'});
+      await waitFor(() => eventsOf('local-1', 'error').isNotEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(eventsOf('local-1', 'error'), hasLength(1));
+      // The shared control maps an unexpected throw to its closed
+      // download_failed code; the handler never forwards its message.
+      expect(eventsOf('local-1', 'error').single['code'], 'download_failed');
+      expect(wire('local-1'), isNot(contains(sentinel)));
+    });
+
+    test('delete succeeds once and refuses once, never both', () async {
+      store.installedFlag = true;
+      sendPkg('local-1', {'request_id': 'p7', 'action': 'delete'});
+      await waitFor(
+        () => eventsOf(
+          'local-1',
+          CanonicalEventTypes.readAloudPackageStatus,
+        ).isNotEmpty,
+      );
+      final deleted = eventsOf(
+        'local-1',
+        CanonicalEventTypes.readAloudPackageStatus,
+      ).single;
+      expect(deleted['installed'], isFalse);
+      store.deleteError = SttException(
+        'busy',
+        'locked under ${sentinel}models',
+      );
+      sendPkg('local-1', {'request_id': 'p8', 'action': 'delete'});
+      await waitFor(() => eventsOf('local-1', 'error').isNotEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(eventsOf('local-1', 'error'), hasLength(1));
+      expect(eventsOf('local-1', 'error').single['code'], 'busy');
+      expect(
+        eventsOf('local-1', CanonicalEventTypes.readAloudPackageStatus),
+        hasLength(1),
+      );
+      expect(wire('local-1'), isNot(contains(sentinel)));
+    });
+
+    test(
+      'a filesystem delete failure still ends with one safe error',
+      () async {
+        store.deleteError = FileSystemException('remove failed', sentinel);
+        sendPkg('local-1', {'request_id': 'p9', 'action': 'delete'});
+        await waitFor(() => eventsOf('local-1', 'error').isNotEmpty);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(eventsOf('local-1', 'error'), hasLength(1));
+        expect(eventsOf('local-1', 'error').single['code'], 'failed');
+        expect(
+          eventsOf('local-1', CanonicalEventTypes.readAloudPackageStatus),
+          isEmpty,
+        );
+        expect(wire('local-1'), isNot(contains(sentinel)));
+      },
+    );
+
+    test('delete during install and install during delete are busy', () async {
+      store.gate = Completer<void>();
+      sendPkg('local-1', {'request_id': 'p10', 'action': 'install'});
+      await waitFor(
+        () => eventsOf(
+          'local-1',
+          CanonicalEventTypes.readAloudPackageProgress,
+        ).isNotEmpty,
+      );
+      sendPkg('local-1', {'request_id': 'p11', 'action': 'delete'});
+      await waitFor(() => eventsOf('local-1', 'error').isNotEmpty);
+      expect(eventsOf('local-1', 'error').single['code'], 'busy');
+      expect(store.deleteCalls, 0);
+      store.gate!.complete();
+      await waitFor(
+        () => eventsOf(
+          'local-1',
+          CanonicalEventTypes.readAloudPackageStatus,
+        ).isNotEmpty,
+      );
+
+      store.deleteGate = Completer<void>();
+      sendPkg('local-1', {'request_id': 'p12', 'action': 'delete'});
+      await waitFor(() => store.deleteCalls == 1);
+      sendPkg('local-1', {'request_id': 'p13', 'action': 'install'});
+      await waitFor(() => eventsOf('local-1', 'error').length == 2);
+      expect(eventsOf('local-1', 'error').last['code'], 'busy');
+      expect(store.installCalls, 1);
+      store.deleteGate!.complete();
+      await waitFor(
+        () =>
+            eventsOf(
+              'local-1',
+              CanonicalEventTypes.readAloudPackageStatus,
+            ).length ==
+            2,
+      );
+    });
+
+    test('cancel ends the install with a status, not an error', () async {
+      store.gate = Completer<void>();
+      sendPkg('local-1', {'request_id': 'p14', 'action': 'install'});
+      await waitFor(
+        () => eventsOf(
+          'local-1',
+          CanonicalEventTypes.readAloudPackageProgress,
+        ).isNotEmpty,
+      );
+      sendPkg('local-1', {'request_id': 'p15', 'action': 'cancel'});
+      await waitFor(
+        () => eventsOf(
+          'local-1',
+          CanonicalEventTypes.readAloudPackageStatus,
+        ).isNotEmpty,
+      );
+      store.gate!.complete();
+      await waitFor(
+        () =>
+            eventsOf(
+              'local-1',
+              CanonicalEventTypes.readAloudPackageStatus,
+            ).length ==
+            2,
+        why: 'settled status after cancel',
+      );
+      expect(
+        eventsOf(
+          'local-1',
+          CanonicalEventTypes.readAloudPackageStatus,
+        ).map((answer) => answer['request_id']),
+        ['p15', 'p14'],
+      );
+      expect(eventsOf('local-1', 'error'), isEmpty);
+      expect(store.installedFlag, isFalse);
+    });
+
+    test('leaving stops its messages; returning sees the live state', () async {
+      store.gate = Completer<void>();
+      sendPkg('local-1', {'request_id': 'p16', 'action': 'install'});
+      await waitFor(() => tapOf('local-1').isNotEmpty);
+      final seenAtLeave = tapOf('local-1').length;
+      pkgHandler.localClientLeft('local-1');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(tapOf('local-1'), hasLength(seenAtLeave));
+
+      // The same client returns and asks options: it sees the install in
+      // flight and follows it to its one terminal status.
+      var optionsInstalls = 0;
+      pkgHandler.handle(
+        command: CanonicalEventTypes.readAloudOptions,
+        payload: {'request_id': 'p17'},
+        client: 'local-1',
+        emitEnvelope: (envelope) async {
+          tapOf('local-1').add((
+            event: envelope['event'] as String,
+            payload: Map<String, dynamic>.from(envelope['payload'] as Map),
+          ));
+          if (envelope['event'] == CanonicalEventTypes.readAloudOptionsResult) {
+            final models =
+                ((envelope['payload'] as Map)['local_models'] as List)
+                    .cast<Map>();
+            if (models.single['install'] != null) optionsInstalls++;
+          }
+        },
+      );
+      await waitFor(
+        () => optionsInstalls == 1,
+        why: 'options install snapshot',
+      );
+      store.gate!.complete();
+      await waitFor(
+        () => eventsOf(
+          'local-1',
+          CanonicalEventTypes.readAloudPackageStatus,
+        ).isNotEmpty,
+        why: 'terminal after return',
+      );
+      expect(store.installedFlag, isTrue);
+    });
+
+    test(
+      'joined installs retain their own hosted and local request IDs',
+      () async {
+        store.gate = Completer<void>();
+        const phone = (instanceId: 'phone-1');
+        sendPkg(phone, {'request_id': 'phone-a', 'action': 'install'});
+        sendPkg(phone, {'request_id': 'phone-b', 'action': 'install'});
+        sendPkg('local-1', {'request_id': 'desktop', 'action': 'install'});
+        expect(store.installCalls, 1);
+        final progress = CanonicalEventTypes.readAloudPackageProgress;
+        expect(eventsOf(phone, progress).first['request_id'], 'phone-a');
+        store.gate!.complete();
+        final status = CanonicalEventTypes.readAloudPackageStatus;
+        await waitFor(() => eventsOf('local-1', status).isNotEmpty);
+        expect(
+          eventsOf(phone, status).map((e) => e['request_id']),
+          unorderedEquals(['phone-a', 'phone-b']),
+        );
+        expect(eventsOf('local-1', status).single['request_id'], 'desktop');
+      },
+    );
+
+    test(
+      'relay loss with options in flight cannot revive the old route',
+      () async {
+        store.gate = Completer<void>();
+        sendPkg('local-1', {'request_id': 'download', 'action': 'install'});
+        final flushed = Completer<void>();
+        final staleEvents = <Object?>[];
+        const phone = (instanceId: 'phone-1');
+        pkgHandler.handle(
+          command: CanonicalEventTypes.readAloudOptions,
+          payload: {'request_id': 'old-options'},
+          client: phone,
+          emitEnvelope: (envelope) async {
+            staleEvents.add(envelope['event']);
+            await flushed.future;
+          },
+        );
+        pkgHandler.relayLost();
+        flushed.complete();
+        await Future<void>.delayed(Duration.zero);
+        sendPkg(phone, {'request_id': 'new-install', 'action': 'install'});
+        store.gate!.complete();
+        final status = CanonicalEventTypes.readAloudPackageStatus;
+        await waitFor(() => eventsOf(phone, status).isNotEmpty);
+        expect(staleEvents, [CanonicalEventTypes.readAloudOptionsResult]);
+        expect(eventsOf(phone, status).single['request_id'], 'new-install');
+      },
+    );
+
+    test('a delete completing after phone departure sends nothing', () async {
+      store.deleteGate = Completer<void>();
+      const phone = (instanceId: 'phone-1');
+      sendPkg(phone, {'request_id': 'delete', 'action': 'delete'});
+      expect(store.deleteCalls, 1);
+      pkgHandler.hostedClientsLeft({'phone-1'});
+      store.deleteGate!.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(tapOf(phone), isEmpty);
+    });
+
+    test('hosted departure and relay loss detach only theirs', () async {
+      store.gate = Completer<void>();
+      const phone = (instanceId: 'phone-1');
+      sendPkg(phone, {'request_id': 'p18', 'action': 'install'});
+      await waitFor(() => tapOf(phone).isNotEmpty);
+      pkgHandler.hostedClientsLeft({'phone-1'});
+      final seen = tapOf(phone).length;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(tapOf(phone), hasLength(seen));
+      store.gate!.complete();
+      await waitFor(() => store.installedFlag, why: 'install kept running');
+      expect(tapOf(phone), hasLength(seen));
+
+      store.installedFlag = false;
+      store.gate = Completer<void>();
+      sendPkg(phone, {'request_id': 'p19', 'action': 'install'});
+      await waitFor(() => tapOf(phone).length > seen);
+      pkgHandler.relayLost();
+      final seen2 = tapOf(phone).length;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(tapOf(phone), hasLength(seen2));
+      store.gate!.complete();
+      await waitFor(
+        () => store.installedFlag,
+        why: 'install survives relay loss',
+      );
+      expect(tapOf(phone), hasLength(seen2));
+    });
+
+    test('a failing send is contained and detaches that channel', () async {
+      store.gate = Completer<void>();
+      failingSends.add('local-1');
+      sendPkg('local-1', {'request_id': 'p20', 'action': 'install'});
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      store.gate!.complete();
+      await waitFor(() => store.installedFlag, why: 'install completes');
+      // No unhandled async error reached the zone: reaching here is the
+      // assertion, and the departed channel recorded nothing.
+      expect(tapOf('local-1'), isEmpty);
+    });
+  });
+}
+
+class _FakeVoiceStore extends TtsVoiceStore {
+  _FakeVoiceStore(String home) : super(sanadHome: home);
+
+  bool installedFlag = false;
+  Completer<void>? gate;
+  Completer<void>? deleteGate;
+  Object? installError;
+  Object? deleteError;
+  var installCalls = 0;
+  var deleteCalls = 0;
+
+  @override
+  bool isInstalled(TtsVoicePackage package) => installedFlag;
+
+  @override
+  String partialPath(TtsVoicePackage package) => '$sanadHome/absent.tar.gz';
+
+  @override
+  Future<void> install(
+    TtsVoicePackage package, {
+    TtsVoiceProgress? onProgress,
+    void Function(TtsVoiceInstallPhase phase)? onPhase,
+    bool Function()? isCancelled,
+  }) async {
+    installCalls++;
+    onPhase?.call(TtsVoiceInstallPhase.downloading);
+    onProgress?.call(package.target, 1, package.packedBytes);
+    if (gate != null) await gate!.future;
+    if (isCancelled?.call() ?? false) {
+      throw const SttException('cancelled', 'install cancelled');
+    }
+    if (installError != null) throw installError!;
+    installedFlag = true;
+  }
+
+  @override
+  Future<void> delete(TtsVoicePackage package) async {
+    deleteCalls++;
+    if (deleteGate != null) await deleteGate!.future;
+    if (deleteError != null) throw deleteError!;
+    installedFlag = false;
+  }
 }

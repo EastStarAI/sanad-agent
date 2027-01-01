@@ -584,6 +584,11 @@ class CanonicalEventTypes {
   static const String readAloudOptionsResult = 'read_aloud.options_result';
   static const String readAloudVoicesResult = 'read_aloud.voices_result';
   static const String readAloudSelectResult = 'read_aloud.select_result';
+
+  // ── Task 1397: read aloud voice package install ──────────────────────
+  static const String readAloudPackage = 'read_aloud.package';
+  static const String readAloudPackageProgress = 'read_aloud.package_progress';
+  static const String readAloudPackageStatus = 'read_aloud.package_status';
 }
 
 /// Additive `background` block carried on an existing tool event (Plan 252).
@@ -660,9 +665,5 @@ abstract final class BackgroundTaskSourceWire {
     state,
     startedAt,
   };
-  static const Set<String> optionalItemKeys = {
-    movedAt,
-    finishedAt,
-    runtimeMs,
-  };
+  static const Set<String> optionalItemKeys = {movedAt, finishedAt, runtimeMs};
 }

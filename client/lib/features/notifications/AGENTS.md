@@ -239,6 +239,20 @@ This contract applies to `client/lib/features/notifications/`.
   still-open or newer ask, and an id-less copy while any ask is pending are all
   kept. Opening a conversation's fresh snapshot re-runs the pass through the
   attention-state listener; desktop is unchanged.
+- The same pass registers each delivered finished-work entry with
+  `NotificationSeenOwner` (open, resume, attention change, conversation
+  surface change), so a reply that arrived while the app slept reports seen
+  through the normal path as soon as its end is on screen and leaves the
+  local tray at once — even when the Agent no longer knows the item.
+  Another conversation or a scrolled-up end stays registered, unreported,
+  and in the tray. Live and tray copies sharing a request or event id are
+  one item; completed tray keys are remembered for the run so a repeated
+  listing never reports twice. A tray read failure/timeout, sign-out, or
+  account switch during the read registers and removes nothing. A
+  same-session surface re-report preserves tail and visible-ask state, and
+  an ask-card reporter's disposal defers its clear past a replacement's
+  next-frame report, so route/history rebuilds never flicker a visible
+  question seen-then-not-seen.
 - Never suppress a local ask because "push is active" (the phone cannot know
   relay configuration, token liveness, or provider delivery). Durable bounded
   event-id dedupe (`notifications_seen_event_ids`; the legacy

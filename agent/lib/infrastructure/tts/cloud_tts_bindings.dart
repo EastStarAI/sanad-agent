@@ -9,10 +9,10 @@
 ///
 /// This file owns the interface, the registry, and the shared bound-GET and
 /// raw-PCM helpers. Each provider wire lives in its own part file —
-/// `gemini_tts_binding.dart`, `elevenlabs_tts_binding.dart` and
-/// `cartesia_tts_binding.dart` — so adding a provider does not reopen the
-/// other implementations. Official pages were read 2027-01-01; no live or
-/// paid request was made.
+/// `gemini_tts_binding.dart`, `elevenlabs_tts_binding.dart`,
+/// `cartesia_tts_binding.dart` and `openrouter_tts_binding.dart` — so adding
+/// a provider does not reopen the other implementations. Official pages were
+/// read 2027-01-01; no live or paid request was made.
 library;
 
 import 'dart:async';
@@ -28,6 +28,7 @@ import 'tts_engine.dart';
 part 'gemini_tts_binding.dart';
 part 'elevenlabs_tts_binding.dart';
 part 'cartesia_tts_binding.dart';
+part 'openrouter_tts_binding.dart';
 
 /// One model a binding offers.
 typedef CloudTtsModel = ({String id, String name});
@@ -50,12 +51,17 @@ class CloudTtsRequestSpec {
     this.query = const {},
     required this.headers,
     required this.body,
+    this.answerContentType,
   });
 
   final String path;
   final Map<String, String> query;
   final Map<String, String> headers;
   final Map<String, dynamic> body;
+
+  /// The documented media type of a successful answer; when set, an answer of
+  /// any other type fails before a byte is emitted and never reports done.
+  final String? answerContentType;
 }
 
 /// One GET on the binding's pinned origin, used for the key check and the
@@ -192,8 +198,9 @@ abstract class CloudTtsBinding {
   /// [voices]; this synchronous check covers the model and the voice shape.
   bool offers({required String model, String? voice});
 
-  /// Whether [voices] lives on the provider account and must be asked before
-  /// a sentence is sent; a fixed catalog (Gemini) proceeds synchronously.
+  /// Whether [voices] lives on the provider account or in a public list and
+  /// must be asked before a sentence is sent; a fixed catalog (Gemini)
+  /// proceeds synchronously.
   bool get listsAccountVoices => false;
 
   /// Whether a successful answer must carry complete HTTP framing: the
@@ -202,13 +209,15 @@ abstract class CloudTtsBinding {
   bool get requiresCompleteHttpFrame => false;
 
   /// The voices this binding offers. A fixed catalog answers at once; an
-  /// account list performs one bounded GET, cached in memory for
+  /// account or public list performs one bounded GET, cached in memory for
   /// [kCloudTtsVoiceCacheTtl], with Arabic first and Egyptian before other
-  /// Arabic. [providerId] is the cache identity; [get] and [now] are test
-  /// seams. Never called at setup or readiness.
+  /// Arabic. [providerId] is the cache identity and [model] names the model
+  /// whose voices a provider keeps per model; [get] and [now] are test seams.
+  /// Never called at setup or readiness.
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,
+    String? model,
     CloudTtsGet? get,
     DateTime Function()? now,
   });
@@ -240,11 +249,15 @@ final CloudTtsBinding kElevenLabsTts = _ElevenLabsTtsBinding();
 /// The Cartesia binding: account voices, raw PCM 24 kHz.
 final CloudTtsBinding kCartesiaTts = _CartesiaTtsBinding();
 
+/// The OpenRouter binding: its public speech models list, raw PCM 24 kHz.
+final CloudTtsBinding kOpenRouterTts = _OpenRouterTtsBinding();
+
 /// Every binding this build offers.
 final List<CloudTtsBinding> kBoundCloudTts = [
   kGeminiTts,
   kElevenLabsTts,
   kCartesiaTts,
+  kOpenRouterTts,
 ];
 
 /// The binding for [templateId], or null when this build binds no such
@@ -256,9 +269,9 @@ CloudTtsBinding? boundCloudTtsBinding(String templateId) {
   return null;
 }
 
-/// The raw PCM answer of ElevenLabs and Cartesia: every byte arrives as PCM,
-/// the complete HTTP frame is the end (Content-Length reached or chunked end),
-/// and the engine refuses an empty or odd byte count.
+/// The raw PCM answer of ElevenLabs, Cartesia and OpenRouter: every byte
+/// arrives as PCM, the complete HTTP frame is the end (Content-Length reached
+/// or chunked end), and the engine refuses an empty or odd byte count.
 class _RawPcmDecoder implements CloudTtsDecoder {
   const _RawPcmDecoder();
 
@@ -270,54 +283,51 @@ class _RawPcmDecoder implements CloudTtsDecoder {
   void close() {}
 }
 
-/// One bounded, cached list GET shared by the account-voice bindings. The
-/// cache key carries a SHA-256 credential digest, never the raw key; expired
+/// One bounded, cached list GET shared by the bindings whose voices or models
+/// come from a list (ElevenLabs, Cartesia, OpenRouter). When [credential] is
+/// given the cache key carries its SHA-256 digest, never the raw key; expired
 /// entries leave the map on every read, and overlapping misses of the same
-/// connection and credential share one GET.
-class _AccountVoiceCache {
-  final Map<String, ({DateTime at, List<CloudTtsVoice> voices})> _entries = {};
-  final Map<String, Future<List<CloudTtsVoice>>> _pending = {};
+/// key share one GET.
+class _BoundListCache<T> {
+  final Map<String, ({DateTime at, T value})> _entries = {};
+  final Map<String, Future<T>> _pending = {};
 
-  Future<List<CloudTtsVoice>> read({
+  Future<T> read({
     required String origin,
     required String cacheKey,
-    required String apiKey,
     required CloudTtsGetSpec spec,
-    required List<CloudTtsVoice> Function(Object? json) parse,
+    required T Function(Object? json) parse,
+    String? credential,
     CloudTtsGet? get,
     DateTime Function()? now,
   }) async {
     final clock = now ?? DateTime.now;
     final at = clock();
-    final digest = sha256.convert(utf8.encode(apiKey)).toString();
-    final key = '$cacheKey:$digest';
+    final key = credential == null
+        ? cacheKey
+        : '$cacheKey:${sha256.convert(utf8.encode(credential))}';
     _entries.removeWhere(
       (_, entry) => !at.isBefore(entry.at.add(kCloudTtsVoiceCacheTtl)),
     );
     final cached = _entries[key];
-    if (cached != null) return cached.voices;
+    if (cached != null) return cached.value;
     final pending = _pending[key];
     if (pending != null) return pending;
-    final future = _fetch(
-      origin: origin,
-      spec: spec,
-      parse: parse,
-      get: get,
-    );
+    final future = _fetch(origin: origin, spec: spec, parse: parse, get: get);
     _pending[key] = future;
     try {
-      final voices = await future;
-      _entries[key] = (at: clock(), voices: voices);
-      return voices;
+      final value = await future;
+      _entries[key] = (at: clock(), value: value);
+      return value;
     } finally {
       if (identical(_pending[key], future)) _pending.remove(key);
     }
   }
 
-  Future<List<CloudTtsVoice>> _fetch({
+  Future<T> _fetch({
     required String origin,
     required CloudTtsGetSpec spec,
-    required List<CloudTtsVoice> Function(Object? json) parse,
+    required T Function(Object? json) parse,
     CloudTtsGet? get,
   }) async {
     final uri = pinnedCloudTtsUri(origin, spec.path, spec.query);
@@ -342,7 +352,7 @@ class _AccountVoiceCache {
     } on Object {
       throw const TtsException('failed', 'unreadable voice list');
     }
-    final List<CloudTtsVoice> parsed;
+    final T parsed;
     try {
       parsed = parse(decoded);
     } on TtsException {
@@ -350,43 +360,43 @@ class _AccountVoiceCache {
     } on Object {
       throw const TtsException('failed', 'unreadable voice list');
     }
-    return _orderedVoices(parsed);
+    return parsed;
   }
+}
 
-  /// Arabic first, Egyptian before other Arabic; provider order otherwise,
-  /// capped at [kCloudTtsVoiceListCap].
-  List<CloudTtsVoice> _orderedVoices(List<CloudTtsVoice> voices) {
-    int rank(CloudTtsVoice voice) {
-      var arabic = false;
-      var egyptian = false;
-      for (final raw in voice.languages) {
-        final token = raw.trim().toLowerCase();
-        if (token.isEmpty) continue;
-        if (token.contains('egypt') || token == 'ar-eg' || token == 'ar_eg') {
-          egyptian = true;
-        }
-        if (token == 'ar' ||
-            token.startsWith('ar-') ||
-            token.startsWith('ar_') ||
-            token.contains('arabic')) {
-          arabic = true;
-        }
+/// Arabic first, Egyptian before other Arabic; provider order otherwise, capped
+/// at [kCloudTtsVoiceListCap].
+List<CloudTtsVoice> _orderedCloudVoices(List<CloudTtsVoice> voices) {
+  int rank(CloudTtsVoice voice) {
+    var arabic = false;
+    var egyptian = false;
+    for (final raw in voice.languages) {
+      final token = raw.trim().toLowerCase();
+      if (token.isEmpty) continue;
+      if (token.contains('egypt') || token == 'ar-eg' || token == 'ar_eg') {
+        egyptian = true;
       }
-      if (egyptian) return 0;
-      if (arabic) return 1;
-      return 2;
+      if (token == 'ar' ||
+          token.startsWith('ar-') ||
+          token.startsWith('ar_') ||
+          token.contains('arabic')) {
+        arabic = true;
+      }
     }
-
-    final indexed = [
-      for (var index = 0; index < voices.length; index++)
-        (index: index, voice: voices[index]),
-    ];
-    indexed.sort((a, b) {
-      final byRank = rank(a.voice).compareTo(rank(b.voice));
-      return byRank != 0 ? byRank : a.index.compareTo(b.index);
-    });
-    return List<CloudTtsVoice>.unmodifiable(
-      indexed.take(kCloudTtsVoiceListCap).map((entry) => entry.voice),
-    );
+    if (egyptian) return 0;
+    if (arabic) return 1;
+    return 2;
   }
+
+  final indexed = [
+    for (var index = 0; index < voices.length; index++)
+      (index: index, voice: voices[index]),
+  ];
+  indexed.sort((a, b) {
+    final byRank = rank(a.voice).compareTo(rank(b.voice));
+    return byRank != 0 ? byRank : a.index.compareTo(b.index);
+  });
+  return List<CloudTtsVoice>.unmodifiable(
+    indexed.take(kCloudTtsVoiceListCap).map((entry) => entry.voice),
+  );
 }

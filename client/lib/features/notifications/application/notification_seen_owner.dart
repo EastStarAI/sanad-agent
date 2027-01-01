@@ -66,6 +66,7 @@ class NotificationSeenOwner {
 
   StreamSubscription<NotificationPresence>? _presenceSubscription;
   StreamSubscription<void>? _deviceUsedSubscription;
+  final List<void Function(NotificationSeenItem item, bool seen)> _seenListeners = [];
   final Map<String, NotificationSeenItem> _items = {};
   final Map<String, bool> _reportedSeen = {};
   DateTime? _lastInteractionAt;
@@ -73,14 +74,84 @@ class NotificationSeenOwner {
   Timer? _presenceTimer;
   bool _disposed = false;
 
+  /// Adds a listener notified after the primary seen callback on every
+  /// transition. The mobile tray reconciler uses this so a delivered result
+  /// that becomes seen later (scrolled to the end) still leaves the tray.
+  void addSeenChangedListener(void Function(NotificationSeenItem item, bool seen) listener) {
+    _seenListeners.add(listener);
+  }
+
+  void removeSeenChangedListener(void Function(NotificationSeenItem item, bool seen) listener) {
+    _seenListeners.remove(listener);
+  }
+
+  /// The tracked item the strongest shared identity names, if any.
+  ///
+  /// A live copy carries the event id; an Android tray row only the request
+  /// id. Either one alone, with session and kind, proves the same item.
+  NotificationSeenItem? matchingItem({
+    required String sessionId,
+    required NotificationKind kind,
+    String? requestId,
+    String? eventId,
+  }) {
+    for (final item in _items.values) {
+      if (item.sessionId != sessionId || item.kind != kind) continue;
+      final sameRequest = requestId != null && requestId.isNotEmpty && item.requestId == requestId;
+      final sameEvent = eventId != null && eventId.isNotEmpty && item.eventId == eventId;
+      if (sameRequest || sameEvent) return item;
+    }
+    return null;
+  }
+
   /// Registers one delivered notification item. Escalations of the same item
   /// keep one entry; a new identity gets its own.
   void registerItem(NotificationPayload payload) {
     if (_disposed) return;
     final item = NotificationSeenItem.fromPayload(payload);
+    if (matchingItem(
+          sessionId: item.sessionId,
+          kind: item.kind,
+          requestId: item.requestId,
+          eventId: item.eventId,
+        ) !=
+        null) {
+      _evaluate();
+      return;
+    }
     _items[item.identity] = item;
     _reportedSeen.putIfAbsent(item.identity, () => false);
     _evaluate();
+  }
+
+  /// Tracks one finished-work tray entry without evaluating yet.
+  ///
+  /// The caller wires its tray removal first, then calls [refresh], so an
+  /// already-visible end reports seen exactly once with the tray entry
+  /// already addressable. An item a live event already registered is reused
+  /// instead of becoming a second sighting.
+  NotificationSeenItem trackDeliveredItem({
+    required String sessionId,
+    required NotificationKind kind,
+    String? requestId,
+    String? eventId,
+  }) {
+    final existing = matchingItem(
+      sessionId: sessionId,
+      kind: kind,
+      requestId: requestId,
+      eventId: eventId,
+    );
+    if (existing != null) return existing;
+    final item = NotificationSeenItem(
+      sessionId: sessionId,
+      kind: kind,
+      requestId: requestId,
+      eventId: eventId,
+    );
+    _items[item.identity] = item;
+    _reportedSeen.putIfAbsent(item.identity, () => false);
+    return item;
   }
 
   /// Registers an ask a silent visibility query confirmed on screen.
@@ -94,6 +165,17 @@ class NotificationSeenOwner {
     String? eventId,
   }) {
     if (_disposed) return;
+    final existing = matchingItem(
+      sessionId: sessionId,
+      kind: kind,
+      requestId: requestId,
+      eventId: eventId,
+    );
+    if (existing != null) {
+      _reportedSeen[existing.identity] = true;
+      _evaluate();
+      return;
+    }
     final item = NotificationSeenItem(
       sessionId: sessionId,
       kind: kind,
@@ -282,12 +364,18 @@ class NotificationSeenOwner {
       if (seen) {
         _reportedSeen[item.identity] = true;
         _onSeenChanged?.call(item, true);
+        for (final listener in List.of(_seenListeners)) {
+          listener(item, true);
+        }
       } else if (reported && !item.kind.isResult) {
         // A reply ends at seen and never reports no-longer-seen; the Agent's
         // withdrawal removes it. Keeping it until then lets an unsent seen
         // report check whether it is still true when the socket is ready.
         _reportedSeen[item.identity] = false;
         _onSeenChanged?.call(item, false);
+        for (final listener in List.of(_seenListeners)) {
+          listener(item, false);
+        }
       }
     }
   }
@@ -302,5 +390,6 @@ class NotificationSeenOwner {
     _deviceUsedSubscription = null;
     _items.clear();
     _reportedSeen.clear();
+    _seenListeners.clear();
   }
 }
