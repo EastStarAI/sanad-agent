@@ -254,22 +254,17 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
     );
   }
 
-  Future<void> _openAlwaysAllowMenu(BuildContext context, BuildContext buttonContext) async {
-    final l10n = AppLocalizations.of(context)!;
-    final box = buttonContext.findRenderObject() as RenderBox?;
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
-    final position = box != null && overlay != null
-        ? RelativeRect.fromLTRB(
-            box.localToGlobal(Offset.zero, ancestor: overlay).dx,
-            box.localToGlobal(Offset(0, box.size.height + 4), ancestor: overlay).dy,
-            overlay.size.width - box.localToGlobal(Offset.zero, ancestor: overlay).dx - box.size.width,
-            0,
-          )
-        : RelativeRect.fill;
-    final scope = await showAppMenu<String>(
-      context: context,
-      position: position,
-      menu: AppMenu<String>(
+  Widget _buildAlwaysAllowMenu(BuildContext context, AppLocalizations l10n) {
+    return AppMenuButton<String>(
+      tooltip: '',
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 4),
+      scope: (widget.request.requestId, widget.request.sessionId, widget.request.workspaceId),
+      onSelected: (scope) {
+        if (!mounted) return;
+        _approveSuspendedRequest(context, widget.request, scope);
+      },
+      menuBuilder: (context) => AppMenu<String>(
         entries: [
           AppMenuItem<String>(
             key: const ValueKey('permission_option_session'),
@@ -283,9 +278,15 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
           ),
         ],
       ),
+      child: IgnorePointer(
+        child: WaitingCardActionButton(
+          key: const ValueKey('permission_option_always'),
+          label: l10n.permissionAlwaysAllow,
+          icon: Icons.arrow_drop_down,
+          onTap: () {},
+        ),
+      ),
     );
-    if (scope == null || !mounted) return;
-    _approveSuspendedRequest(context, widget.request, scope);
   }
 
   @override
@@ -359,14 +360,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
           label: l10n.permissionDeny,
           onTap: _toggleDenyComment,
         ),
-        Builder(
-          builder: (buttonContext) => WaitingCardActionButton(
-            key: const ValueKey('permission_option_always'),
-            label: l10n.permissionAlwaysAllow,
-            icon: Icons.arrow_drop_down,
-            onTap: () => unawaited(_openAlwaysAllowMenu(context, buttonContext)),
-          ),
-        ),
+        _buildAlwaysAllowMenu(context, l10n),
         WaitingCardActionButton(
           key: const ValueKey('permission_option_once'),
           label: l10n.permissionAllowOnce,

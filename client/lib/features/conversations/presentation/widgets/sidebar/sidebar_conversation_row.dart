@@ -550,6 +550,7 @@ class _SidebarSessionTrailing extends StatelessWidget {
                 maintainState: true,
                 maintainAnimation: true,
                 child: AppMenuButton<String>(
+                  scope: (device.id, session.id),
                   tooltip: '',
                   icon: Icon(
                     Icons.more_vert,

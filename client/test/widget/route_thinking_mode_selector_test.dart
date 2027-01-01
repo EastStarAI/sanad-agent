@@ -442,9 +442,6 @@ void main() {
       await tester.pump();
     }
 
-    Color? chipColor(WidgetTester tester, String label) =>
-        tester.widget<Text>(find.byKey(Key('chip_$label'))).style?.color;
-
     Color menuLabelColor(WidgetTester tester, String id) =>
         tester.widget<Text>(find.byKey(Key('thinking_mode_title_$id'))).style!.color!;
 

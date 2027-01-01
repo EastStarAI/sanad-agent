@@ -7,6 +7,8 @@
 /// instead of a silent no-op.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -111,10 +113,14 @@ void main() {
     WidgetTester tester,
     WorkspacePermissionMode mode, {
     String? workspacePath = '/work/root',
+    String? deviceId = 'agent-1',
+    String? sessionId = 'run-session',
+    String? workspaceId = 'exec_root:/work/root',
     bool iconOnly = false,
     bool isLoading = false,
     Locale locale = const Locale('en'),
     ThemeData? theme,
+    Future<bool> Function()? onConfirmFullAccess,
   }) async {
     await tester.pumpWidget(
       BlocProvider<ConversationInputCubit>.value(
@@ -132,8 +138,11 @@ void main() {
               chipBgColor: Colors.grey.shade200,
               borderColor: Colors.grey,
               workspacePath: workspacePath,
+              deviceId: deviceId,
+              sessionId: sessionId,
+              workspaceId: workspaceId,
               iconOnly: iconOnly,
-              onConfirmFullAccess: () async => true,
+              onConfirmFullAccess: onConfirmFullAccess ?? () async => true,
             ),
           ),
         ),
@@ -428,7 +437,7 @@ void main() {
     expect(find.byType(AppMenuRow<WorkspacePermissionMode>), findsNWidgets(2));
     expect(find.text('Asks before sensitive commands'), findsOneWidget);
     expect(
-      find.text('No command approval prompts; MCP forms still ask'),
+      find.text('Runs commands without asking'),
       findsOneWidget,
     );
 
@@ -453,10 +462,101 @@ void main() {
             ),
           )
           .color,
-      const Color(0xFFB45309), // Light theme warning ink needs contrast.
+      const Color(0xFF996B00), // Light theme warning ink needs contrast.
     );
     expect(find.byKey(const Key('composer_permission_mode_check_default')), findsOneWidget);
     expect(find.byKey(const Key('composer_permission_mode_check_full_access')), findsNothing);
+    expect(
+      tester
+          .widget<AppMenuButton<WorkspacePermissionMode>>(
+            find.byKey(const Key('permission_mode_selector_button')),
+          )
+          .openAboveAlign,
+      AppMenuAlign.screenStart,
+    );
+  });
+
+  testWidgets('an open permission menu closes when its session, workspace or device target changes', (
+    tester,
+  ) async {
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('composer_permission_mode_full_access')), findsOneWidget);
+
+    sessionCubit.markSessionSelectedSync(
+      Session(
+        id: 'replacement-session',
+        title: 'Replacement',
+        deviceId: agent.id,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+        workspaceId: 'exec_root:/work/replacement',
+        workspacePath: '/work/replacement',
+        workspaceName: 'replacement',
+        metadata: const {'execution_root': '/work/replacement'},
+      ),
+    );
+    await pumpChip(
+      tester,
+      WorkspacePermissionMode.defaultMode,
+      workspacePath: '/work/replacement',
+      sessionId: 'replacement-session',
+      workspaceId: 'exec_root:/work/replacement',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('composer_permission_mode_full_access')), findsNothing);
+
+    // Even if a stale row is reached, it targets the captured workspace only.
+    final row = find.byKey(const Key('composer_permission_mode_full_access'));
+    if (row.evaluate().isNotEmpty) {
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+    }
+    expect(conversationRepository.setPermissionModeRequests, isEmpty);
+  });
+
+  testWidgets('the full-access confirmation writes nothing when the captured target changes while it is open', (
+    tester,
+  ) async {
+    final confirmation = Completer<bool>();
+    await pumpChip(
+      tester,
+      WorkspacePermissionMode.defaultMode,
+      onConfirmFullAccess: () => confirmation.future,
+    );
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('composer_permission_mode_full_access')));
+    await tester.pump();
+
+    // The session and workspace change while the confirmation waits.
+    sessionCubit.markSessionSelectedSync(
+      Session(
+        id: 'replacement-session',
+        title: 'Replacement',
+        deviceId: agent.id,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+        workspaceId: 'exec_root:/work/replacement',
+        workspacePath: '/work/replacement',
+        workspaceName: 'replacement',
+        metadata: const {'execution_root': '/work/replacement'},
+      ),
+    );
+    await pumpChip(
+      tester,
+      WorkspacePermissionMode.defaultMode,
+      workspacePath: '/work/replacement',
+      sessionId: 'replacement-session',
+      workspaceId: 'exec_root:/work/replacement',
+      onConfirmFullAccess: () => confirmation.future,
+    );
+    confirmation.complete(true);
+    await tester.pumpAndSettle();
+
+    expect(inputCubit.requestedModes, isEmpty);
+    expect(conversationRepository.setPermissionModeRequests, isEmpty);
   });
 
   testWidgets('the permission menu copy is Arabic and full access keeps the amber shield and check', (
@@ -468,10 +568,7 @@ void main() {
 
     expect(find.text('مستوى الإذن'), findsOneWidget);
     expect(find.text('يسأل قبل الأوامر الحساسة'), findsOneWidget);
-    expect(
-      find.text('لا يطلب إذنًا للأوامر؛ نماذج MCP ما زالت تسأل'),
-      findsOneWidget,
-    );
+    expect(find.text('ينفذ الأوامر دون أن يسأل'), findsOneWidget);
     final fullShield = tester.widget<Icon>(
       find.descendant(
         of: find.byKey(const Key('composer_permission_mode_full_access')),

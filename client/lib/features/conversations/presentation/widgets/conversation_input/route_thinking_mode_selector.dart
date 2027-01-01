@@ -32,6 +32,7 @@ class RouteThinkingModeSelector extends StatefulWidget {
   final Capability capabilities;
   final ConversationInputSlice inputSlice;
   final DeviceConfig? activeAgent;
+  final String? sessionId;
   final RouteThinkingModeChipBuilder chipBuilder;
 
   const RouteThinkingModeSelector({
@@ -40,6 +41,7 @@ class RouteThinkingModeSelector extends StatefulWidget {
     required this.inputSlice,
     required this.activeAgent,
     required this.chipBuilder,
+    this.sessionId,
   });
 
   @override
@@ -617,7 +619,14 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
         onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
         // The icon-only chip hides the word, so the tooltip names the level.
         tooltip: [label, selectTooltip].join(' — '),
+        scope: (
+          widget.activeAgent?.id,
+          widget.sessionId,
+          widget.inputSlice.selectedWorkspace?.id,
+          widget.inputSlice.selectedWorkspace?.path,
+        ),
         openAboveAnchorKey: AppMenuAnchorScope.maybeOf(context)?.anchorKey,
+        openAboveAlign: AppMenuAlign.buttonStart,
         child: widget.chipBuilder(context, label, enabled: true),
         menuBuilder: (context) {
           return AppMenu<String>(

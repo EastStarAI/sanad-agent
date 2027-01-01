@@ -147,6 +147,7 @@ class _DeviceDropdown extends StatelessWidget {
 
     return AppMenuButton<Object?>(
       key: const Key('sidebar_device_switcher_btn'),
+      scope: (activeDevice?.id, devices.map((d) => '${d.id}:${d.isOnline}:${d.isLocalReachable}').join(',')),
       tooltip: '',
       offset: const Offset(0, 26),
       onSelected: (value) {

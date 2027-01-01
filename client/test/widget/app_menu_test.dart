@@ -388,7 +388,7 @@ void main() {
   testWidgets('measured height matches the laid-out panel height in English, Arabic and large text', (
     tester,
   ) async {
-    const detail = 'Runs commands without asking; denied tools stay blocked and MCP forms still ask';
+    const detail = 'Runs commands without asking';
     for (final rtl in [false, true]) {
       for (final scale in [1.0, 1.4]) {
         tester.platformDispatcher.textScaleFactorTestValue = scale;
@@ -568,6 +568,190 @@ void main() {
         reason: 'framework PopupMenuPosition.over starts the menu at the button top',
       );
     });
+
+    testWidgets('the menu follows an anchor that grows and shrinks without a window resize', (tester) async {
+      final anchor = GlobalKey();
+      final height = ValueNotifier(120.0);
+      addTearDown(height.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ValueListenableBuilder(
+                valueListenable: height,
+                builder: (context, h, trigger) =>
+                    SizedBox(key: anchor, height: h, child: Center(child: trigger)),
+                child: AppMenuButton<String>(
+                  key: _buttonKey,
+                  icon: const Icon(Icons.more_vert),
+                  openAboveAnchorKey: anchor,
+                  menuBuilder: (_) => const AppMenu(
+                    width: 210,
+                    entries: [AppMenuItem(value: 'a', label: 'A')],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(_buttonKey));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(_panel()).bottom, closeTo(tester.getRect(find.byKey(anchor)).top - 8, 0.01));
+
+      height.value = 180;
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(_panel()).bottom,
+        closeTo(tester.getRect(find.byKey(anchor)).top - 8, 0.01),
+        reason: 'the menu follows the grown anchor instead of covering it',
+      );
+
+      height.value = 90;
+      await tester.pumpAndSettle();
+      expect(tester.getRect(_panel()).bottom, closeTo(tester.getRect(find.byKey(anchor)).top - 8, 0.01));
+    });
+
+    testWidgets('the menu follows the anchor on a window resize', (tester) async {
+      tester.view.physicalSize = const Size(420, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final anchor = GlobalKey();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                Positioned(
+                  top: 8,
+                  left: 20,
+                  child: AppMenuButton<String>(
+                    key: _buttonKey,
+                    icon: const Icon(Icons.more_vert),
+                    openAboveAnchorKey: anchor,
+                    menuBuilder: (_) => const AppMenu(
+                      width: 210,
+                      entries: [AppMenuItem(value: 'a', label: 'A')],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 120,
+                  child: SizedBox.expand(key: anchor),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(_buttonKey));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(_panel()).bottom, closeTo(800 - 120 - 8, 0.01));
+      tester.view.physicalSize = const Size(420, 600);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(_panel()).bottom, closeTo(600 - 120 - 8, 0.01));
+    });
+  });
+
+  group('menu alignment', () {
+    Future<Rect> pumpAligned(
+      WidgetTester tester, {
+      required AppMenuAlign align,
+      required bool rtl,
+    }) async {
+      tester.view.physicalSize = const Size(440, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final anchorKey = GlobalKey();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Directionality(
+            textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+            child: Scaffold(
+              body: Stack(
+                children: [
+                  Positioned(
+                    top: 100,
+                    left: rtl ? 300 : 140,
+                    child: AppMenuButton<String>(
+                      key: _buttonKey,
+                      icon: const Icon(Icons.more_vert),
+                      openAboveAnchorKey: anchorKey,
+                      openAboveAlign: align,
+                      menuBuilder: (_) => const AppMenu(
+                        width: 210,
+                        entries: [AppMenuItem(value: 'a', label: 'A')],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 120,
+                    child: SizedBox.expand(key: anchorKey),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(_buttonKey));
+      await tester.pumpAndSettle();
+      return tester.getRect(_panel());
+    }
+
+    testWidgets('the permission alignment is 16 from the start edge: right in Arabic, left in English', (tester) async {
+      final rtlPanel = await pumpAligned(tester, align: AppMenuAlign.screenStart, rtl: true);
+      expect(rtlPanel.right, closeTo(440 - 16, 0.01));
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+
+      final ltrPanel = await pumpAligned(tester, align: AppMenuAlign.screenStart, rtl: false);
+      expect(ltrPanel.left, closeTo(16, 0.01));
+    });
+
+    testWidgets('button alignment follows the button leading edge in both directions', (tester) async {
+      final rtlPanel = await pumpAligned(tester, align: AppMenuAlign.buttonStart, rtl: true);
+      final rtlButton = tester.getRect(find.byKey(_buttonKey));
+      expect(rtlPanel.right, closeTo(rtlButton.right, 0.01));
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+
+      final ltrPanel = await pumpAligned(tester, align: AppMenuAlign.buttonStart, rtl: false);
+      final ltrButton = tester.getRect(find.byKey(_buttonKey));
+      expect(ltrPanel.left, closeTo(ltrButton.left, 0.01));
+    });
+  });
+
+  testWidgets('the elevation shadow paints outside the panel only so the glass stays see-through', (tester) async {
+    await _pumpButtonHost(
+      tester,
+      menuBuilder: (context) => const AppMenu<String>(
+        entries: [AppMenuItem<String>(value: 'a', label: 'Alpha')],
+      ),
+    );
+    // The glass decoration carries no box shadow behind its translucent fill.
+    final shadowed = find.descendant(
+      of: _panel(),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is DecoratedBox &&
+            widget.decoration is BoxDecoration &&
+            ((widget.decoration as BoxDecoration).boxShadow?.isNotEmpty ?? false),
+      ),
+    );
+    expect(shadowed, findsNothing);
+    final shadowPaint = find.descendant(
+      of: _panel(),
+      matching: find.byWidgetPredicate((widget) => widget is CustomPaint && widget.painter != null),
+    );
+    expect(shadowPaint, findsOneWidget);
   });
 
   testWidgets('live preview shows one blur layer even when the panel sits over other glass', (tester) async {

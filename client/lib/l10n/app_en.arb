@@ -990,9 +990,9 @@
   "@workspacePermissionModeDefaultHint": {
     "description": "One-line description under the Default permission row: the Agent asks for approval before sensitive tools and commands"
   },
-  "workspacePermissionModeFullAccessHint": "No command approval prompts; MCP forms still ask",
+  "workspacePermissionModeFullAccessHint": "Runs commands without asking",
   "@workspacePermissionModeFullAccessHint": {
-    "description": "One-line description under the Full Access permission row: the Agent runs tools and commands without approval prompts, tools explicitly denied by the workspace policy stay refused, and MCP elicitation forms with fields still ask"
+    "description": "One-line description under the Full Access permission row: the Agent runs commands without approval prompts; tools explicitly denied by the workspace policy stay refused"
   },
   "thinkingModeUnavailableLabel": "Unavailable",
   "thinkingModeUnavailableTooltip": "Thinking mode selection is not available for this device.",

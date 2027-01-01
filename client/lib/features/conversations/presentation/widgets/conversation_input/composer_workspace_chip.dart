@@ -57,6 +57,9 @@ class ComposerWorkspaceChip extends StatelessWidget {
   /// Opens the caller's create-workspace flow for its active device.
   final VoidCallback onAddNewWorkspace;
 
+  /// Session, workspace and device the menu belongs to.
+  final Object? menuScope;
+
   const ComposerWorkspaceChip({
     super.key,
     required this.availableWorkspaces,
@@ -73,6 +76,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
     required this.onWorkspaceCleared,
     required this.onAddNewWorkspace,
     this.dismissComposerKeyboardOnOpen = false,
+    this.menuScope,
   });
 
   @override
@@ -89,6 +93,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
           ? AppLocalizations.of(context)!.workspaceLockedForSession
           : AppLocalizations.of(context)!.selectWorkspace,
       enabled: !isLocked && hasActiveAgent,
+      scope: menuScope,
       offset: const Offset(0, 32),
       onOpened: () {
         if (dismissComposerKeyboardOnOpen) dismissComposerKeyboardForOverlay(context);

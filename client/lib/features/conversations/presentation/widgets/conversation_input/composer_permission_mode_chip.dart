@@ -22,6 +22,12 @@ class ComposerPermissionModeChip extends StatelessWidget {
   final Future<bool> Function() onConfirmFullAccess;
   final String? workspacePath;
 
+  /// The target this menu acts on; it closes and the confirmation writes
+  /// nothing when any of them changes.
+  final String? deviceId;
+  final String? sessionId;
+  final String? workspaceId;
+
   /// Narrow rows show only the shield; the menu and wide rows keep the words.
   final bool iconOnly;
 
@@ -33,8 +39,13 @@ class ComposerPermissionModeChip extends StatelessWidget {
     required this.borderColor,
     required this.onConfirmFullAccess,
     this.workspacePath,
+    this.deviceId,
+    this.sessionId,
+    this.workspaceId,
     this.iconOnly = false,
   });
+
+  Object get _target => (deviceId, sessionId, workspaceId, workspacePath?.trim());
 
   @override
   Widget build(BuildContext context) {
@@ -60,7 +71,9 @@ class ComposerPermissionModeChip extends StatelessWidget {
       onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
       tooltip: tooltipText,
       enabled: !isLoadingPermissionMode,
+      scope: _target,
       openAboveAnchorKey: AppMenuAnchorScope.maybeOf(context)?.anchorKey,
+      openAboveAlign: AppMenuAlign.screenStart,
       menuBuilder: (context) {
         final l10n = AppLocalizations.of(context);
         final muted = AppGlass.mutedInk(context);
@@ -100,6 +113,7 @@ class ComposerPermissionModeChip extends StatelessWidget {
       },
       child: _buildChip(context, label, tooltipText),
       onSelected: (mode) async {
+        final target = _target;
         // The local copy of the mode can be stale (a session event may describe
         // an older authority than the Agent enforces), so a selection always
         // sends the command: the Agent applies it idempotently and answers with
@@ -110,6 +124,9 @@ class ComposerPermissionModeChip extends StatelessWidget {
           if (!context.mounted || !confirmed) return;
         }
         if (!context.mounted) return;
+        // The confirmation may have taken a while: only the session, workspace
+        // and device the menu was opened for may be written.
+        if ((context.widget as ComposerPermissionModeChip)._target != target) return;
         final failure = await context.read<ConversationInputCubit>().setWorkspacePermissionMode(mode);
         if (failure != null && context.mounted) {
           final l10n = AppLocalizations.of(context)!;

@@ -70,6 +70,12 @@ class ConversationContextChips extends StatelessWidget {
               borderColor: borderColor,
               dimTextColor: dimTextColor,
               dismissComposerKeyboardOnOpen: true,
+              menuScope: (
+                agentSlice.activeAgent?.id,
+                sessionId,
+                inputSlice.selectedWorkspace?.id,
+                inputSlice.selectedWorkspace?.path,
+              ),
               onRefreshWorkspaces: () => unawaited(context.read<ConversationInputCubit>().refreshWorkspaces()),
               onWorkspaceSelected: (workspace) => context.read<ConversationInputCubit>().selectWorkspace(workspace),
               onWorkspaceCleared: () => context.read<ConversationInputCubit>().clearWorkspace(),
@@ -168,6 +174,12 @@ class ConversationContextChips extends StatelessWidget {
       requestFocus: AppPlatform.isMobile ? false : null,
       onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
       tooltip: AppLocalizations.of(context)!.selectDevice,
+      scope: (
+        agentSlice.activeAgent?.id,
+        sessionId,
+        inputSlice.selectedWorkspace?.id,
+        inputSlice.selectedWorkspace?.path,
+      ),
       offset: const Offset(0, 32),
       menuBuilder: (context) {
         final l10n = AppLocalizations.of(context)!;
