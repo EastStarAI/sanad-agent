@@ -51,7 +51,7 @@ foreach ($line in Get-Content -Path $PinsPath -Encoding UTF8) {
   if ($line -match '^\s*#' -or [string]::IsNullOrWhiteSpace($line)) { continue }
   $parts = $line -split "`t"
   if ($parts.Count -lt 3) { continue }
-  if ($parts[0].Contains('..') -or $parts[0].StartsWith('/') -or $parts[0].Contains('\')) { throw "unsafe pin key: $($parts[0])" }
+  if ($parts[0] -notmatch '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$' -or ($parts[0] -split '/') -contains '.' -or ($parts[0] -split '/') -contains '..') { throw "unsafe pin key: $($parts[0])" }
   $Pins[$parts[0]] = @{ Sha256 = $parts[1]; Url = $parts[2] }
 }
 

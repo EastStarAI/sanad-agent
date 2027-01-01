@@ -34,8 +34,16 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$TARGET" ] || die "--target is required (macos-arm64, macos-x64, linux-x64, linux-arm64)"
 [ -f "$PINS" ] || die "missing pins.txt beside the build script"
+valid_pin_key() {
+  local key=$1 part IFS=/
+  [[ $key =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || return 1
+  for part in $key; do
+    [ "$part" != "." ] && [ "$part" != ".." ] || return 1
+  done
+}
 while IFS=$'\t' read -r pin_key _pin_sha _pin_url; do
-  case "$pin_key" in /*|*..*|*\\*) die "unsafe pin key: $pin_key" ;; esac
+  [ -n "$pin_key" ] || continue
+  valid_pin_key "$pin_key" || die "unsafe pin key: $pin_key"
 done < <(grep -v '^#' "$PINS")
 
 HOST_OS=$(uname -s)
