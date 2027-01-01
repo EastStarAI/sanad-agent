@@ -21,6 +21,7 @@ import 'package:sanad_client/features/mcp/presentation/screens/mcp_server_manage
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_tool_panel.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import '../../mocks/mock_socket_service.dart';
 
@@ -1443,6 +1444,21 @@ void main() {
       expect(
         find.byKey(const Key('connectors_detail_dialog_linear')),
         findsOneWidget,
+      );
+      // The detail window is the shared glass dialog surface: one blur over
+      // the page behind it, never the plain theme dialog with sharp text
+      // showing through.
+      final glass = find.descendant(
+        of: find.byKey(const Key('connectors_detail_dialog_linear')),
+        matching: find.byType(GlassDialogSurface),
+      );
+      expect(glass, findsOneWidget);
+      final blur = find.descendant(of: glass, matching: find.byType(BackdropFilter));
+      expect(blur, findsOneWidget);
+      expect(tester.widget<BackdropFilter>(blur).filter, AppGlass.dialogFilter);
+      expect(
+        tester.widget<Dialog>(find.byKey(const Key('connectors_detail_dialog_linear'))).backgroundColor,
+        Colors.transparent,
       );
       for (final section in [
         'connectors_detail_section_overview',

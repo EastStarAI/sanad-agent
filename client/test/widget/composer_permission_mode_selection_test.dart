@@ -472,7 +472,7 @@ void main() {
             find.byKey(const Key('permission_mode_selector_button')),
           )
           .openAboveAlign,
-      AppMenuAlign.screenStart,
+      AppMenuAlign.buttonStartInAnchor,
     );
   });
 

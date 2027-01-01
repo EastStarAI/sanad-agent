@@ -74,7 +74,7 @@ class ComposerPermissionModeChip extends StatelessWidget {
       enabled: !isLoadingPermissionMode,
       scope: _target,
       openAboveAnchorKey: AppMenuAnchorScope.maybeOf(context)?.anchorKey,
-      openAboveAlign: AppMenuAlign.screenStart,
+      openAboveAlign: AppMenuAlign.buttonStartInAnchor,
       menuBuilder: (context) {
         permissionTarget = context.read<ConversationInputCubit?>()?.messagesCubit.workspacePermissionTarget;
         final l10n = AppLocalizations.of(context);

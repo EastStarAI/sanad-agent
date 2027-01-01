@@ -662,6 +662,9 @@ void main() {
       WidgetTester tester, {
       required AppMenuAlign align,
       required bool rtl,
+      double? buttonLeft,
+      double anchorLeft = 0,
+      double anchorRightInset = 0,
     }) async {
       tester.view.physicalSize = const Size(440, 800);
       tester.view.devicePixelRatio = 1;
@@ -676,7 +679,7 @@ void main() {
                 children: [
                   Positioned(
                     top: 100,
-                    left: rtl ? 300 : 140,
+                    left: buttonLeft ?? (rtl ? 300 : 140),
                     child: AppMenuButton<String>(
                       key: _buttonKey,
                       icon: const Icon(Icons.more_vert),
@@ -689,8 +692,8 @@ void main() {
                     ),
                   ),
                   Positioned(
-                    left: 0,
-                    right: 0,
+                    left: anchorLeft,
+                    right: anchorRightInset,
                     bottom: 0,
                     height: 120,
                     child: SizedBox.expand(key: anchorKey),
@@ -706,14 +709,45 @@ void main() {
       return tester.getRect(_panel());
     }
 
-    testWidgets('the permission alignment is 16 from the start edge: right in Arabic, left in English', (tester) async {
-      final rtlPanel = await pumpAligned(tester, align: AppMenuAlign.screenStart, rtl: true);
-      expect(rtlPanel.right, closeTo(440 - 16, 0.01));
+    testWidgets('the permission alignment follows the button leading edge inside the anchor', (tester) async {
+      final rtlPanel = await pumpAligned(tester, align: AppMenuAlign.buttonStartInAnchor, rtl: true);
+      expect(rtlPanel.right, closeTo(tester.getRect(find.byKey(_buttonKey)).right, 0.01));
+      expect(rtlPanel.bottom, closeTo(800 - 120 - 8, 0.01), reason: 'the menu stays 8 above the anchor');
       await tester.tapAt(const Offset(2, 2));
       await tester.pumpAndSettle();
 
-      final ltrPanel = await pumpAligned(tester, align: AppMenuAlign.screenStart, rtl: false);
-      expect(ltrPanel.left, closeTo(16, 0.01));
+      final ltrPanel = await pumpAligned(tester, align: AppMenuAlign.buttonStartInAnchor, rtl: false);
+      expect(ltrPanel.left, closeTo(tester.getRect(find.byKey(_buttonKey)).left, 0.01));
+      expect(ltrPanel.bottom, closeTo(800 - 120 - 8, 0.01));
+    });
+
+    testWidgets('the permission alignment moves only as far as needed to stay 16 inside the anchor', (
+      tester,
+    ) async {
+      // RTL with a 140-wide sidebar on the right: the anchor (chat column)
+      // ends at 300, so a button-aligned menu ending at the button's right
+      // edge (288) moves to 16 inside the anchor's end edge (284).
+      final rtlPanel = await pumpAligned(
+        tester,
+        align: AppMenuAlign.buttonStartInAnchor,
+        rtl: true,
+        buttonLeft: 240,
+        anchorRightInset: 140,
+      );
+      expect(rtlPanel.right, closeTo(440 - 140 - 16, 0.01));
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+
+      // LTR mirror: a 140-wide panel on the left, the menu moves to 16
+      // inside the anchor's start edge.
+      final ltrPanel = await pumpAligned(
+        tester,
+        align: AppMenuAlign.buttonStartInAnchor,
+        rtl: false,
+        buttonLeft: 150,
+        anchorLeft: 140,
+      );
+      expect(ltrPanel.left, closeTo(140 + 16, 0.01));
     });
 
     testWidgets('button alignment follows the button leading edge in both directions', (tester) async {
