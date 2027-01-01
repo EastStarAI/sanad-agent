@@ -110,6 +110,11 @@ class CompactionToolPruner {
     var changed = false;
 
     if (forSummarizer) {
+      blocks = [
+        for (final block in blocks)
+          if (block is! ToolImageBlock || !block.clientOnly) block,
+      ];
+      changed = blocks.length != originalResult.blocks.length;
       final hasImageBlock = blocks.any((b) => b is ToolImageBlock);
       final mediaDesc = _mediaDescription(message);
       if (hasImageBlock) {
@@ -123,7 +128,7 @@ class CompactionToolPruner {
           }
           return block;
         }).toList();
-      } else if (mediaDesc != null) {
+      } else if (mediaDesc != null && !changed) {
         changed = true;
         blocks = [ToolTextBlock(text: mediaDesc)];
       }

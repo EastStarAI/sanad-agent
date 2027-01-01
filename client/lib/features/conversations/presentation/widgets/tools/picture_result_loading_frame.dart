@@ -6,7 +6,10 @@ const double generatedPictureRadius = 12;
 /// The waiting frame of one generated picture: a faint border with a moving
 /// light and the app's loading ring, so the picture lands without a jump.
 class GeneratedPictureLoadingFrame extends StatefulWidget {
-  const GeneratedPictureLoadingFrame({super.key});
+  const GeneratedPictureLoadingFrame({super.key, this.animated = true});
+
+  /// False for a shown picture: the same plain frame, without the sweep.
+  final bool animated;
 
   @override
   State<GeneratedPictureLoadingFrame> createState() =>
@@ -41,6 +44,7 @@ class _GeneratedPictureLoadingFrameState extends State<GeneratedPictureLoadingFr
           builder: (context, constraints) => Stack(
             fit: StackFit.expand,
             children: [
+              if (widget.animated)
               AnimatedBuilder(
                 animation: _sweep,
                 builder: (context, child) => Transform.translate(

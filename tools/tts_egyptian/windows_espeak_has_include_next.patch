@@ -1,0 +1,49 @@
+Sanad patch to the pinned espeak-ng fork source, GPL-3.0-only (this file
+lives beside the GPL-3.0-only helper source under tools/tts_egyptian/; the
+patched upstream headers are part of the GPL-3.0 espeak-ng fork source). It
+gives the compat shims a fallback for compilers without the
+__has_include_next directive (the MSVC of the windows-2025 runner rejects it
+with C7780/C1017): the macro evaluates to 0, so endian.h takes its _WIN32
+branch, getopt.h keeps the declarations src/compat/getopt.c implements, and
+unistd.h stays an empty shim. A compiler that has the directive is
+unaffected.
+
+--- a/src/include/compat/endian.h
++++ b/src/include/compat/endian.h
+@@ -20,6 +20,10 @@
+ #define ENDIAN_H_COMPAT_SHIM
+ #pragma once
+ 
++#ifndef __has_include_next
++#define __has_include_next(x) 0
++#endif
++
+ #if __has_include_next(<endian.h>)
+ #	pragma GCC system_header // Silence "warning: #include_next is a GCC extension"
+ #	include_next <endian.h>
+--- a/src/include/compat/getopt.h
++++ b/src/include/compat/getopt.h
+@@ -21,6 +21,10 @@
+ #ifndef GETOPT_H_COMPAT_SHIM
+ #define GETOPT_H_COMPAT_SHIM
+ 
++#ifndef __has_include_next
++#define __has_include_next(x) 0
++#endif
++
+ #if __has_include_next(<getopt.h>)
+ #pragma GCC system_header // Silence "warning: #include_next is a GCC extension"
+ #include_next <getopt.h>
+--- a/src/include/compat/unistd.h
++++ b/src/include/compat/unistd.h
+@@ -19,6 +19,10 @@
+ #ifndef UNISTD_H_COMPAT_SHIM
+ #define UNISTD_H_COMPAT_SHIM
+ 
++#ifndef __has_include_next
++#define __has_include_next(x) 0
++#endif
++
+ #if __has_include_next(<unistd.h>)
+ #pragma GCC system_header // Silence "warning: #include_next is a GCC extension"
+ #include_next <unistd.h>

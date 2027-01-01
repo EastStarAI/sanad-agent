@@ -51,6 +51,7 @@ foreach ($line in Get-Content -Path $PinsPath -Encoding UTF8) {
   if ($line -match '^\s*#' -or [string]::IsNullOrWhiteSpace($line)) { continue }
   $parts = $line -split "`t"
   if ($parts.Count -lt 3) { continue }
+  if ($parts[0] -notmatch '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$' -or ($parts[0] -split '/') -contains '.' -or ($parts[0] -split '/') -contains '..') { throw "unsafe pin key: $($parts[0])" }
   $Pins[$parts[0]] = @{ Sha256 = $parts[1]; Url = $parts[2] }
 }
 
@@ -66,7 +67,11 @@ function Invoke-Exe {
     & $Exe @Arguments
   }
   if ($LASTEXITCODE -ne 0) {
-    if ($LogFile -and (Test-Path $LogFile)) { Get-Content $LogFile -Tail 20 | Write-Host }
+    if ($LogFile -and (Test-Path $LogFile)) {
+      $errorLines = Select-String -Path $LogFile -Pattern 'error' -CaseSensitive:$false
+      if ($errorLines) { $errorLines | ForEach-Object { $_.Line } | Write-Host }
+      Get-Content $LogFile -Tail 20 | Write-Host
+    }
     throw "$Exe exited with $LASTEXITCODE"
   }
 }
@@ -165,11 +170,25 @@ try {
 } finally {
   Pop-Location
 }
+if (-not (Select-String -LiteralPath $phonemize -SimpleMatch -Quiet 'name = "espeak-ng.exe" if os.name == "nt"')) { throw 'windows_frontend.patch did not apply' }
 
-# 4. espeak-ng fork source, built for the Windows toolchain.
+# 4. espeak-ng fork source, built for the Windows toolchain. The compat
+# shims use __has_include_next, which this MSVC may not define
+# (windows_espeak_has_include_next.patch); the pinned archive bytes are the
+# ones verified by the download hash above.
 $Esrc = Join-Path $Work 'src\espeak-src'
 New-Item -ItemType Directory -Force -Path $Esrc | Out-Null
 Invoke-Exe 'tar' @('-xzf', (Join-Path $Dl 'hf\espeak-ng-arz.tar.gz'), '-C', $Esrc)
+Push-Location $Esrc
+try {
+  Invoke-Exe 'git' @('apply', (Join-Path $Here 'windows_espeak_has_include_next.patch'))
+} finally {
+  Pop-Location
+}
+foreach ($header in @('endian.h', 'getopt.h', 'unistd.h')) {
+  $path = Join-Path $Esrc "src\include\compat\$header"
+  if (-not (Select-String -LiteralPath $path -SimpleMatch -Quiet '#define __has_include_next(x) 0')) { throw "windows_espeak_has_include_next.patch did not apply to $header" }
+}
 $Ebuild = Join-Path $Work 'espeak-build'
 Invoke-Exe 'cmake' @('-S', $Esrc, '-B', $Ebuild, '-G', $Generator, '-A', 'x64',
   '-DCMAKE_BUILD_TYPE=Release', '-DUSE_LIBPCAUDIO=OFF', '-DUSE_LIBSONIC=OFF',
@@ -238,8 +257,21 @@ Invoke-Exe $Vp @('-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', (J
 $entry = Join-Path $Work 'dist\eghelper\eghelper.exe'
 if (-not (Test-Path $entry)) { throw 'eghelper.exe missing after PyInstaller' }
 
-# 8. Package and check.
+# 8. Package and check. The helper's own licence and notice go in the top
+# folder beside manifest.json, before the manifest (and its file count).
 $dist = Join-Path $Work 'dist\eghelper'
+foreach ($name in @('LICENSE', 'NOTICE')) {
+  $source = Join-Path $Here $name
+  if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "missing $name beside the build script" }
+  Copy-Item -Force -LiteralPath $source -Destination (Join-Path $dist $name)
+}
+$licences = Join-Path $dist 'licences'
+New-Item -ItemType Directory -Force -Path $licences | Out-Null
+foreach ($name in @('COPYING', 'COPYING.APACHE', 'COPYING.BSD2', 'COPYING.UCD')) {
+  $source = Join-Path $Esrc $name
+  if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "espeak source missing $name" }
+  Copy-Item -Force -LiteralPath $source -Destination (Join-Path $licences $name)
+}
 $checker = Join-Path $Here 'check_helper.py'
 Invoke-Exe $Vp @($checker, 'manifest', '--dir', $dist, '--target', $Target, '--version', $Version)
 $archive = Join-Path $Out "eghelper-$Version-$Target.tar.gz"

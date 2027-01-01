@@ -200,9 +200,14 @@ the package installer and the Client voice list are later cards.
   repository files at Hugging Face commit `608ae276…`) by SHA-256;
   `build_helper.sh` (macos-arm64, macos-x64, linux-x64, linux-arm64) and
   `build_helper.ps1` (windows-x64) build one target each and write
-  `eghelper-1.0.0-<target>.tar.gz` with `manifest.json` inside. Both apply
+  `eghelper-1.0.0-<target>.tar.gz` with `manifest.json`, `LICENSE` and
+  `NOTICE` in its top folder. Both apply
   `windows_frontend.patch` to the verified frontend to select `espeak-ng.exe`
   on Windows and use UTF-8 for espeak; the helper's JSON pipes also use UTF-8.
+  On Windows the CMake generator falls back from Visual Studio 17 2022 to
+  Visual Studio 18 2026 when only the newer compiler is installed, and
+  `windows_espeak_has_include_next.patch` gives the espeak compat shims a
+  `__has_include_next` fallback (0) for MSVC versions without the directive.
   `check_helper.py` writes that manifest and compares the archived copy with
   the verified folder (digests, sizes, executable bits, the lowest macOS
   version of each target Mach-O slice — 14.0 for arm64 from onnxruntime
@@ -444,14 +449,19 @@ each provider wire lives in its own part file (`gemini_tts_binding.dart`,
 `elevenlabs_tts_binding.dart`, `cartesia_tts_binding.dart`,
 `openrouter_tts_binding.dart`, `groq_tts_binding.dart`,
 `deepgram_tts_binding.dart`), so adding a provider does not reopen the
-others. A binding describes one provider only:
+others. Gemini's generation page does not state gender. The
+[Google Cloud Chirp 3: HD voice-options table](https://cloud.google.com/text-to-speech/docs/chirp3-hd#voice_options)
+identifies the same 30 named voices; both the Gemini binding and OpenRouter's
+Gemini entries use that table for gender only. It does not supply languages
+for these bindings, and no gender is inferred for other voices.
+
+A binding describes one provider only:
 its pinned HTTPS origin,
 one POST request per sentence or part (relative path, query, every header with the
 credential included, JSON body) and a decoder that turns the answer bytes into
 24 kHz mono 16-bit little-endian PCM, plus a default model and voice, the
 models it offers, its voices (id, name, provider-stated language/accent tokens
-in `languages`, and gender only when the official page states it — the Gemini
-prebuilt voice table states none), the largest text one request carries (2000
+in `languages`, and gender only when a source states it), the largest text one request carries (2000
 for the read-aloud sentence bound, 200 for Groq's official request limit), and
 `acceptsLanguage`, which refuses a text a voice cannot read before any request
 (Deepgram's Arabic refusal). Voices are asked with the asynchronous
@@ -537,9 +547,9 @@ so no Gateway change is needed.
 
 - **`read_aloud.options`** answers `read_aloud.options_result`: `local_models`
   (one row: `id: eghelper`, `name`, `installed`, `download_bytes` and its
-  `voices` with `id`, `name` and `gender`) and `providers`: every usable stored
+  `default_voice` and `voices` with `id`, `name` and `gender`) and `providers`: every usable stored
   connection whose template has a cloud voice binding, with `provider_id`,
-  `name`, `models` (`id`, `name`) and `voice_count` (distinct voice IDs across
+  `name`, `models` (`id`, `name`), `default_model`, `default_voice` and `voice_count` (distinct voice IDs across
   the fixed catalog's models, counted locally; for a provider whose voices are
   listed from the account the count is unknown, `null`, because options never
   asks the account). It reads disk and the provider runtime only, never the network.
@@ -614,6 +624,53 @@ press for the same sample only reads the cache: if the first press leaves no
 complete cache entry, the overlapping press ends with `sample_not_cached`
 without a second paid request. The local voice is never cached; it costs
 nothing to ask again.
+
+## Choosing the voice on the Models page (card 861)
+
+The Models and Providers page row for `read_aloud` is driven by the Agent's
+page task row (`voice`, `voice_name`, `model`, `model_name`,
+`provider_name`): a newer Agent is executable and the row reads
+`{voice} · {model}` from `{provider}`, or the localized Egyptian voice for
+the local choice. An older Agent without those fields keeps the row as it
+was (coming soon, no action). Change opens two sheets built on the shared
+Change-sheet shell (`models_read_aloud_change_sheet.dart`):
+
+- Sheet 1 asks `read_aloud.options` once: the local Egyptian row under
+  "On this device" (installed shows its packed size and, only when the
+  wire voices state both genders, the man-and-woman line; not installed
+  shows only the coming-soon state — download, progress and delete are
+  not built here), then every connected provider with its model count and
+  `voice_count`, or the account-voices line when the count is null, then
+  the existing Add provider flow.
+- Sheet 2 asks `read_aloud.voices` for the preselected model (the stored
+  choice's model, else the Agent's `default_model` and `default_voice`; older
+  Agents may omit defaults, in which case only the first model is opened
+  and no default voice is marked; the local
+  provider has one model and shows no model buttons). Gender is shown
+  only when the wire voice states it. Tapping a voice runs
+  `read_aloud.select` and the check mark moves only after its
+  confirmation; a refusal shows the localized code text and keeps the
+  stored mark.
+- A sample press runs one `read_aloud.sample` in the interface language
+  (`ar`/`en`) through the one app-scoped `ReadAloudCubit` and its one
+  `ReadAloudPlayer` — the conversation scope resolves that same cubit
+  from `AppProviders` instead of owning a second one. The sample rides
+  the reading machinery as a one-sentence reading: while a reply reading
+  is loading, playing, paused, or its sound is still buffered in the
+  player, `startSample` refuses locally with `reading_active` and the
+  button is disabled with that reason; the Agent's own `reading_active`
+  answer is the backstop. The sounding voice's button becomes stop;
+  another sample, leaving the sheet, or a phone interruption stops it.
+  Every refusal code (`missing_key`, `sign_in_invalid`, `limit`,
+  `sample_not_cached`, `provider_changed`, `reading_active`,
+  `not_installed`, `unsupported_language`, else the general failure)
+  renders short localized text, never the raw code or the Agent's
+  message. The cloud sample note names no price, because providers
+  differ; the local voice shows no cost note.
+
+Loading, offline (the client route is not live), and failed lists show
+the shared retry card. Options and voices are disk/account reads on the
+Agent; no network beyond the account voice list the Agent already makes.
 
 ## Voice package commands (task 1397)
 

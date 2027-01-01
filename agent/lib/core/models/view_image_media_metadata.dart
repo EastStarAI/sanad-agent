@@ -1,5 +1,7 @@
 import 'dart:convert';
+
 import 'package:crypto/crypto.dart';
+
 import 'persisted_tool_media.dart';
 import 'tool_execution_result.dart';
 
@@ -88,6 +90,7 @@ class ViewImageMediaMetadata {
   /// and relay path).
   static const Set<String> mediaToolNames = {
     'view_image',
+    'show_image',
     'system_screenshot',
     'generate_image',
   };

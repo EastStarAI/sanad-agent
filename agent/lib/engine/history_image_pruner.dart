@@ -152,6 +152,7 @@ class HistoryImagePruner {
     int recentCompletedTurns = retainedCompletedImageTurns,
     int maxRetainedBytes = maxRetainedHistoryImageBytes,
   }) {
+    // Display-only blocks are removed, not replaced with a model-facing note.
     final plan = _plan(history, recentCompletedTurns, maxRetainedBytes);
     if (plan.targets.isEmpty) return history;
     final byMessage = <int, Set<int>>{};
@@ -175,16 +176,17 @@ class HistoryImagePruner {
     final result = message.toolResult!;
     final blocks = <ToolResultBlock>[
       for (var index = 0; index < result.blocks.length; index++)
-        if (blockIndexes.contains(index))
-          ToolTextBlock(text: prunedHistoryImageMarker)
-        else
-          result.blocks[index],
+        if (!blockIndexes.contains(index))
+          result.blocks[index]
+        else if (result.blocks[index] case ToolImageBlock(clientOnly: false))
+          ToolTextBlock(text: prunedHistoryImageMarker),
     ];
     final replacement = ToolExecutionResult(
       schemaVersion: result.schemaVersion,
       blocks: blocks,
       isError: result.isError,
       errorCode: result.errorCode,
+      displayError: result.displayError,
     );
     return message.copyWith(toolResult: replacement, metadata: metadata);
   }
@@ -195,7 +197,9 @@ class HistoryImagePruner {
     int maxRetainedBytes,
   ) {
     if (recentCompletedTurns < 0 || maxRetainedBytes < 0) {
-      throw ArgumentError('History image retention limits must be non-negative');
+      throw ArgumentError(
+        'History image retention limits must be non-negative',
+      );
     }
 
     final completedTurnByMessage = List<int?>.filled(history.length, null);
@@ -225,7 +229,7 @@ class HistoryImagePruner {
       ) {
         final block = result.blocks[blockIndex];
         if (block is! ToolImageBlock) continue;
-        if (turn != null && turn < oldestPreservedTurn) {
+        if (block.clientOnly || (turn != null && turn < oldestPreservedTurn)) {
           targets.add((messageIndex: messageIndex, blockIndex: blockIndex));
         } else {
           retained.add((

@@ -263,6 +263,9 @@ class _ToolGroupTileState extends State<ToolGroupTile> with SingleTickerProvider
       'web search' => l10n.toolGroupWebSearchLabel(count),
       'web fetch' => l10n.toolGroupWebFetchLabel(count),
       'skill-load' => l10n.toolGroupSkillLoadLabel(count),
+      'view image' => l10n.toolGroupViewImageLabel(count),
+      'memory' => l10n.toolGroupMemoryLabel(count),
+      'capability search' => l10n.toolGroupCapabilitySearchLabel(count),
       _ => metric.value == 1 ? metric.singularLabel : metric.pluralLabel,
     };
   }
