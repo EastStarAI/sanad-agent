@@ -117,6 +117,75 @@ void main() {
     },
   );
 
+  test(
+    'a source picture posts the documented input_references body',
+    () async {
+      late http.Request sent;
+      final client = MockClient((request) async {
+        sent = request;
+        return http.Response(
+          openRouterReply(
+            first: {
+              'b64_json': fakeGeneratedPngBase64,
+              'media_type': 'image/png',
+            },
+          ),
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
+      });
+      final image = binding(client);
+      expect(image.acceptsSourcePicture, isTrue);
+      expect(image.sourcePictureLimits!.mimeTypes, {
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+      });
+      // Shared local 20 MiB ceiling, as the model catalog advertises no
+      // per-reference size limit for this model.
+      expect(image.sourcePictureLimits!.maxEncodedDataUrlChars, 27962051);
+      final outcome = await image.generateImage(
+        ImageGenerationRequest(
+          prompt: 'Make the background lighter',
+          quality: ImageGenerationQuality.low,
+          size: ImageGenerationSize.square,
+          sourcePicture: ImageGenerationSourcePicture(
+            dataUri: 'data:image/png;base64,$fakeGeneratedPngBase64',
+          ),
+        ),
+      );
+      expect(outcome, isA<ImageGenerationSuccess>());
+      expect(sent.url.toString(), openRouterImageEndpoint);
+      expect(sent.body, isNot(contains(apiKey)));
+      final body = jsonDecode(sent.body) as Map<String, dynamic>;
+      expect(body, {
+        'model': 'openai/gpt-image-2',
+        'prompt': 'Make the background lighter',
+        'n': 1,
+        'quality': 'low',
+        'aspect_ratio': '1:1',
+        'response_format': 'b64_json',
+        'input_references': [
+          {
+            'type': 'image_url',
+            'image_url': {
+              'url': 'data:image/png;base64,$fakeGeneratedPngBase64',
+            },
+          },
+        ],
+      });
+      final sentUrl =
+          (((body['input_references'] as List).single
+                  as Map<String, dynamic>)['image_url']
+              as Map<String, dynamic>)['url']
+          as String;
+      expect(
+        base64.decode(sentUrl.split(',').last),
+        base64.decode(fakeGeneratedPngBase64),
+      );
+    },
+  );
+
   test('maps the three logical sizes to OpenRouter aspect ratios', () async {
     final ratios = <String>[];
     final client = MockClient((request) async {
