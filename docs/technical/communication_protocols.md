@@ -2079,7 +2079,7 @@ taxonomy. The taxonomy has exactly six kinds in Settings order:
 |---|---|---|
 | `permission_request` | The run is blocked on an execution decision. | On, `high` |
 | `user_question` | The run is blocked on an answer or a requested secret/form. | On, `high` |
-| `completed` | A turn reached its final reply and no queued, running, or pending work continues. | On, `high` |
+| `completed` | A turn reached its final reply, no queued, running, or pending work continues, and no question, permission, or secret request of the conversation is open. | On, `high` |
 | `failed` | The run ended in a terminal error or exhausted provider limit. | On, `high` |
 | `scheduled_result` | A scheduled run ended normally. | On, `high` |
 | `background_task_done` | One background task settled while other work continues. | **Off**, `high` when enabled |
@@ -2098,8 +2098,11 @@ kinds are removed from the taxonomy, Settings, and copy.
 turn, and a sub-agent delegated inside a turn never notify. A scheduled turn
 notifies only through its own run decision (below), never as ordinary
 `completed`. `completed` is emitted only when no queued
-work, active turn, running background task, or pending background delivery
-remains; a `background_task_done` is emitted only while work continues and is
+work, active turn, running background task, pending background delivery, or open
+question, permission, or secret request of the same conversation (including one
+moved to the background and waiting for the user) remains; the open request's
+own ask notification is enough, the next turn after the answer notifies as
+usual, and a failed turn still notifies. A `background_task_done` is emitted only while work continues and is
 not emitted when the user stopped the task. A command started in the
 background or moved there still counts as running background work for
 `completed` even though it holds no queue, so while a never-ending command (a

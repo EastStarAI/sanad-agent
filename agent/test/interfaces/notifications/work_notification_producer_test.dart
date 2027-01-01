@@ -72,6 +72,7 @@ final class _Harness {
       isSessionBusy: (_) => busy,
       hasRunningBackgroundTasks: (_) => runningBackgroundTasks,
       hasPendingBackgroundDelivery: (_) => pendingDelivery,
+      hasOpenUserRequest: (sessionId) => openUserRequests.contains(sessionId),
       sessionOrigin: (_) => originForBackground ? origin : null,
       hasOpenRunWork: (sessionId, runId) => openRuns.contains(runId),
       onScheduledRunTerminal:
@@ -102,6 +103,7 @@ final class _Harness {
   bool runningBackgroundTasks = false;
   bool pendingDelivery = false;
   bool originForBackground = true;
+  final Set<String> openUserRequests = {};
 
   static const origin = OriginContext(
     platformFamily: PlatformFamily.sanadClient,
@@ -218,6 +220,56 @@ void main() {
 
         expect(harness.dispatches, isEmpty);
       }
+    });
+
+    test('completed is withheld while an ask of the same conversation is open and returns after the answer', () {
+      final harness = _Harness();
+      harness.openUserRequests.add('session-1');
+
+      harness.producer.onTurnEnded(
+        sessionId: 'session-1',
+        requestId: 'turn-1',
+        outcome: WorkNotificationOutcome.completed,
+        origin: _Harness.origin,
+      );
+      expect(harness.dispatches, isEmpty);
+
+      harness.openUserRequests.remove('session-1');
+      harness.producer.onTurnEnded(
+        sessionId: 'session-1',
+        requestId: 'turn-2',
+        outcome: WorkNotificationOutcome.completed,
+        origin: _Harness.origin,
+      );
+      expect(harness.dispatchedKinds, <String>['completed']);
+    });
+
+    test('an open ask in another conversation does not withhold completed', () {
+      final harness = _Harness();
+      harness.openUserRequests.add('session-2');
+
+      harness.producer.onTurnEnded(
+        sessionId: 'session-1',
+        requestId: 'turn-1',
+        outcome: WorkNotificationOutcome.completed,
+        origin: _Harness.origin,
+      );
+
+      expect(harness.dispatchedKinds, <String>['completed']);
+    });
+
+    test('failed still notifies while an ask of the same conversation is open', () {
+      final harness = _Harness();
+      harness.openUserRequests.add('session-1');
+
+      harness.producer.onTurnEnded(
+        sessionId: 'session-1',
+        requestId: 'turn-1',
+        outcome: WorkNotificationOutcome.failed,
+        origin: _Harness.origin,
+      );
+
+      expect(harness.dispatchedKinds, <String>['failed']);
     });
 
     test('failed notifies after a terminal error or exhausted provider limit', () {
