@@ -185,11 +185,10 @@ only produces sentences; `ReadAloudCubit` hands them to the voice one by one.
 The Agent can turn a sentence into sound with the Egyptian voice (two voices,
 Egyptian Arabic with English words mixed in). The voice lives in a separate
 GPL-3.0 helper program; the Agent starts it as a child process and talks to it
-over stdin/stdout JSON lines. Read Aloud is released only for Clients connected
-directly to the local Agent, using the `read_aloud.*` commands. The package
-catalog and its installer exist in the Agent
-(`tts_voice_catalog.dart`, `tts_voice_store.dart`); the wire commands that drive
-the package installer and the Client voice list are later cards.
+over stdin/stdout JSON lines. The Agent owns the package catalog and installer.
+The `read_aloud.package` command works on both transports and only an explicit
+`install` action starts a download. The Client still shows “Coming soon” for
+an uninstalled Egyptian voice; its install controls are a separate change.
 
 ### Layout
 
@@ -247,9 +246,17 @@ the package installer and the Client voice list are later cards.
   `macos-x64`, `windows-x64`, `linux-x64`, `linux-arm64`; Windows arm64 has no
   row because the Agent ships no build for it) carrying the package version,
   address, SHA-256, packed and unpacked size, and the members that must keep
-  the executable bit. Address and digest are empty until the package is hosted:
-  that is the `not_hosted` state, and `currentTtsVoicePackage()` answers null on
-  a target with no row (`unsupported_platform`).
+  the executable bit. Version 1.0.0 is published in the
+  `SanadAgent/sanad-egyptian-voice` repository's GitHub release `v1.0.0` at
+  `https://github.com/SanadAgent/sanad-egyptian-voice/releases/download/v1.0.0/eghelper-1.0.0-<target>.tar.gz`,
+  and all five rows carry that address, the archive's SHA-256, its packed
+  length and its unpacked length (sum of regular file sizes). A row without
+  an address or digest would be the `not_hosted` state, and
+  `currentTtsVoicePackage()` answers null on a target with no row
+  (`unsupported_platform`). A new version needs a new release in that
+  repository publishing all five target archives, then the five catalog rows
+  updated together: version, release URL, SHA-256, packed bytes and unpacked
+  bytes for every target.
 - `agent/lib/infrastructure/tts/tts_voice_store.dart` — `TtsVoiceStore` installs
   and deletes the package under `<sanadHome>/models/tts/eghelper/`: the archive
   downloads to `.partial/eghelper-<version>-<target>.tar.gz` through the shared
@@ -273,12 +280,12 @@ the package installer and the Client voice list are later cards.
   private `.staging/<target>` folder. The release archive wraps its members in
   one `eghelper/` folder (`tar -czf … -C dist eghelper`). The store unwraps it
   only when it is a real directory and the sole top-level entry; otherwise it
-  checks the entire unpack folder as a flat package. The result is checked: only files
-  and folders, a link must stay inside the folder (the macOS build carries one
-  internal link), the unpacked total may not exceed the declared unpacked size
-  plus 5 %, and every declared executable must exist (and keep its +x bit on
-  POSIX). A failure removes the staging folder (`extract_failed`); no listing
-  pass or tar parser of its own runs, because the digest already pins the
+  checks the entire unpack folder as a flat package. It allows regular files,
+  directories and links that stay inside the package (each macOS and Linux
+  archive carries one internal symlink). The unpacked total may not exceed the
+  declared unpacked size plus 5 %, and every declared executable must exist
+  (and keep its +x bit on POSIX). A failure removes the staging folder
+  (`extract_failed`); no listing pass or tar parser runs, because the digest pins the
   content. One change runs at a time per store: a second install of the same
   target joins the running one, any other install or a delete is refused with
   `busy`. The partial, the staging folder and the rollback folder are per
@@ -679,7 +686,9 @@ Agent; no network beyond the account voice list the Agent already makes.
 device through `TtsVoiceStore`, driven by the same `SttInstallControl`
 dictation uses: coalesced progress, a repeated install joins the running one,
 and only an explicit `cancel` stops it. The handler is the daemon-scoped
-owner on both transports; there is no Gateway change.
+owner on both transports; there is no Gateway change. Clients targeting the
+same Agent observe the same install, and either can explicitly cancel it.
+An Agent on a different device needs its own install.
 
 - **Progress**: `read_aloud.package_progress` `{package_id, received_bytes,
   total_bytes, phase, bytes_per_second}` with `phase` one of `downloading`,
@@ -689,7 +698,7 @@ owner on both transports; there is no Gateway change.
   follows the ticks.
 - **Exactly one ending per command**: a refused command (unknown action,
   `unsupported_platform` — no catalog row for this device or no store wired,
-  `not_hosted` — the row's address and digest are still empty, `busy` — a
+  `not_hosted` — the row has no pinned address or digest, `busy` — a
   delete during an install or an install during a delete) answers one `error`
   and nothing else. A failed install or delete likewise ends with one `error`.
   A successful or cancelled install ends with one
