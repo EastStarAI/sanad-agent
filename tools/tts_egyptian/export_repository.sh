@@ -162,7 +162,7 @@ curl -fsSL --retry 3 --retry-delay 2 -o "$CHECK_DIR/python.tar.gz" "${PY_LINE#*$
 tar -xzf "$CHECK_DIR/python.tar.gz" -C "$CHECK_DIR"
 mkdir -p "$CHECK_DIR/espeak" "$CHECK_DIR/cache"
 tar -xzf "$OUT/upstream/espeak-ng-arz.tar.gz" -C "$CHECK_DIR/espeak"
-XDG_CACHE_HOME="$CHECK_DIR/cache" "$CHECK_DIR/python/bin/python3" -c \
+PYTHONDONTWRITEBYTECODE=1 XDG_CACHE_HOME="$CHECK_DIR/cache" "$CHECK_DIR/python/bin/python3" -c \
   'import sys; sys.path.insert(0, sys.argv[1]); from arz_frontend import lexicon; lexicon.Lexicon(sys.argv[2])._load_dump()' \
   "$OUT/upstream/code" "$CHECK_DIR/espeak/tools-arz"
 set -- "$CHECK_DIR"/cache/arz_frontend/tags-9-*.tsv.gz
