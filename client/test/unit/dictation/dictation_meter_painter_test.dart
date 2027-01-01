@@ -67,10 +67,11 @@ void main() {
 
     test('bars are born small, grow with the voice, and shrink before vanishing', () {
       final history = _history(1);
+      // A slot boundary (fraction 0), so the first bar sits exactly at x = 0.
       final bars = computeMeterBars(
         width: 250,
         height: 30,
-        time: 5,
+        time: 54 / kMeterSlotsPerSecond,
         progress: 1,
         level: 1,
         history: history,
@@ -93,7 +94,42 @@ void main() {
       expect(bars.last.x, lessThanOrEqualTo(250));
     });
 
-    test('bars travel from the leading edge at eleven slots per second', () {
+    test('a newborn loud bar reaches full height within 0.15 s', () {
+      final history = _history(1);
+      // Born exactly on the leading edge at a slot boundary, loud from birth.
+      const birthTime = 54 / kMeterSlotsPerSecond;
+      final born = computeMeterBars(
+        width: 250, height: 30, time: birthTime, progress: 1, level: 1, history: history,
+      );
+      expect(born.first.x, closeTo(0, 0.01));
+      expect(born.first.height, closeTo(kMeterBaseHeight, 0.05));
+      // 0.15 s later that same bar has travelled one birth-envelope span
+      // (5% of 250 px at 6.2 px * 13.5 slots/s) and stands at full height.
+      final grown = computeMeterBars(
+        width: 250, height: 30, time: birthTime + 0.15, progress: 1, level: 1, history: history,
+      );
+      final travelled = 0.15 * kMeterSlot * kMeterSlotsPerSecond;
+      // The bar born at x = 0 travelled [travelled] px in 0.15 s.
+      final bar = grown.singleWhere((b) => (b.x - travelled).abs() < 0.01);
+      expect(bar.height, closeTo(30, 0.01));
+    });
+
+    test('the leaving side keeps its long envelope at the new speed', () {
+      final history = _history(1);
+      final bars = computeMeterBars(
+        width: 250, height: 30, time: 54 / kMeterSlotsPerSecond, progress: 1, level: 1, history: history,
+      );
+      // About 20 px (~half the 16% leaving span) from the trailing edge the
+      // loud bar is near half height, not full: the short birth envelope
+      // must not leak into the leaving side.
+      final leaving = bars.singleWhere((b) => b.x > 228 && b.x < 232);
+      expect(leaving.height, inInclusiveRange(15, 19));
+      final middle = bars.singleWhere((b) => b.x > 120 && b.x < 130);
+      expect(middle.height, greaterThan(29.5));
+    });
+
+    test('bars travel from the leading edge at 13.5 slots per second', () {
+      expect(kMeterSlotsPerSecond, 13.5);
       final history = _history(0.8);
       const dt = 1 / 60;
       final first = computeMeterBars(
@@ -103,12 +139,13 @@ void main() {
         width: 250, height: 30, time: 5.0 + dt, progress: 1, level: 0.8, history: history,
       );
       // Every bar present in both frames shifted right by speed * dt.
+      // Tolerance, not rounded equality: at 13.5 slots/s the shifted
+      // positions land exactly on a two-decimal rounding boundary.
       final shift = kMeterSlot * kMeterSlotsPerSecond * dt;
-      final secondPositions = {for (final b in second) double.parse(b.x.toStringAsFixed(2))};
       var matched = 0;
       for (final bar in first) {
-        final moved = double.parse((bar.x + shift).toStringAsFixed(2));
-        if (secondPositions.contains(moved)) matched++;
+        final moved = bar.x + shift;
+        if (second.any((b) => (b.x - moved).abs() < 0.01)) matched++;
       }
       expect(matched, greaterThan(first.length - 3));
     });
@@ -165,6 +202,9 @@ void main() {
         louder.map((b) => b.height).reduce((a, b) => a > b ? a : b),
         greaterThan(first.map((b) => b.height).reduce((a, b) => a > b ? a : b)),
       );
+      // Reduced motion keeps the long envelope on both ends: the leading bar
+      // stays a near tick instead of taking the short birth envelope.
+      expect(louder.first.height, lessThan(4));
     });
 
     test('mode progress scales heights and opacity and snaps under reduced motion', () {

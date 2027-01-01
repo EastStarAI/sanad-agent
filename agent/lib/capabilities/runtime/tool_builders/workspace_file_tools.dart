@@ -379,6 +379,7 @@ Future<String?> authorizeExternalWorkspacePath({
   required AgentTurnRequest request,
   required String workspacePath,
   bool allowMissing = false,
+  String? permissionNote,
 }) async {
   final inputPath = arguments['path']?.toString().trim();
   final effectivePath = inputPath == null || inputPath.isEmpty
@@ -403,6 +404,7 @@ Future<String?> authorizeExternalWorkspacePath({
   final toolContext = ToolContext(
     sessionId: context?.sessionId ?? request.sessionId,
     toolCallId: context?.toolCallId,
+    cancellationScope: context?.cancellationScope,
     metadata: {
       ...request.toMetadata(),
       ...?context?.metadata,
@@ -423,6 +425,7 @@ Future<String?> authorizeExternalWorkspacePath({
     permissionDisplayArguments: {
       'action': toolName,
       'path': resolution.resolvedPath,
+      'note': ?permissionNote,
     },
   );
   return resolution.resolvedPath;

@@ -569,9 +569,25 @@ one sticky provider header, one group box and one row:
   90%, with tap-to-reveal details.
 
 Use these parts for any new picker window; do not build a private frame,
-header or row for one surface. The chat model window is switched over (task
-1429); the remaining windows keep their existing code paths until their own
-tasks switch them over.
+header or row for one surface. The image generation and web search windows
+(`models_image_generation_change_sheet.dart`,
+`models_search_change_sheet.dart`) are built on these parts: one group per
+image provider (brand header with its usage ring only when the provider
+reports usage, error sign when not ready, then the model row with its
+paid-or-free line — subscription, your key, or the unavailable reason; a
+provider with no model is one plain row with its icon), and one plain row
+per search provider (DuckDuckGo free without a key, Serper with its
+key-saved or needs-key line, the inline Serper key editor under its row,
+and the managed-externally state disabling entry). Both windows open at
+once on the last answer read for that device in this run — held by
+`DeviceSettingsClient`/`ProviderPageClient` per device, never by the
+widget, and dropped when its device leaves the inventory or the account
+signs out — and re-read quietly behind the 2 px progress line
+(`PickerWindow.isUpdating`), keeping rows, scroll and any typed search;
+a failed quiet read keeps the list, and a spinner or retry card appears
+only when nothing was ever read for that device. The gear of both
+windows leads to the Models and Providers page of this device, and opened
+from that page itself it only closes the window.
 
 ### The chat model window
 
