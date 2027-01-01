@@ -548,16 +548,31 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
   Widget _modelButtons(BuildContext context) {
     final colors = ModelsChangeColors.of(context);
     final models = widget.models;
+    // Measure with the ambient font the button text renders in.
+    final textStyle = DefaultTextStyle.of(context).style.copyWith(fontSize: 13.5, fontWeight: FontWeight.w500);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = models.length == 1 ? constraints.maxWidth : (constraints.maxWidth - 8) / 2;
+        final halfWidth = models.length == 1 ? constraints.maxWidth : (constraints.maxWidth - 8) / 2;
+        // A name is never cut: at half width it may take two lines, and
+        // past that it stands on its own full-width row.
+        bool fitsHalf(String name) {
+          if (models.length == 1) return true;
+          final painter = TextPainter(
+            text: TextSpan(text: name, style: textStyle),
+            textDirection: Directionality.of(context),
+          )..layout(maxWidth: halfWidth - 16);
+          final fits = painter.computeLineMetrics().length <= 2;
+          painter.dispose();
+          return fits;
+        }
+
         return Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
             for (final model in models)
               SizedBox(
-                width: width,
+                width: fitsHalf(model.name) ? halfWidth : constraints.maxWidth,
                 child: Material(
                   color: Colors.transparent,
                   child: InkWell(
@@ -565,9 +580,9 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
                     borderRadius: BorderRadius.circular(10),
                     onTap: _selectingVoice == null ? () => _selectModel(model.id) : null,
                     child: Container(
-                      height: 40,
+                      constraints: const BoxConstraints(minHeight: 40),
                       alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                       decoration: BoxDecoration(
                         color: model.id == _model ? colors.text : Colors.transparent,
                         borderRadius: BorderRadius.circular(10),
@@ -575,12 +590,9 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
                       ),
                       child: Text(
                         model.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        textAlign: TextAlign.center,
+                        style: textStyle.copyWith(
                           color: model.id == _model ? colors.surface : colors.text,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ),

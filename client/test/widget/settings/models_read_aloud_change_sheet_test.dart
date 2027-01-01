@@ -452,6 +452,57 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.readAloudVoice('Kore')), findsNothing);
     });
 
+    testWidgets('long model names wrap to two lines or take a full row, never cut', (
+      tester,
+    ) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      final payload = _optionsPayload(installed: true);
+      final gemini = Map<String, dynamic>.from(
+        (payload['providers'] as List).first as Map,
+      );
+      gemini['models'] = [
+        {'id': 'alpha', 'name': 'Alpha'},
+        {'id': 'mai', 'name': 'Microsoft Voice'},
+        {
+          'id': 'mai-long',
+          'name': 'Microsoft AI: MAI-Voice-2.1 - Extremely Long Edition',
+        },
+        {'id': 'beta', 'name': 'Beta'},
+      ];
+      gemini['default_model'] = 'alpha';
+      payload['providers'] = [gemini];
+      client.optionsPayload = payload;
+      await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      await _openGemini(tester);
+
+      final key = ModelsChangeKeys.readAloudModel;
+      final alpha = find.byKey(key('alpha'));
+      final mai = find.byKey(key('mai'));
+      final long = find.byKey(key('mai-long'));
+      final beta = find.byKey(key('beta'));
+      // Short names keep the half-width pair on one row.
+      expect(tester.getSize(alpha).width, tester.getSize(mai).width);
+      expect(tester.getTopLeft(mai).dy, tester.getTopLeft(alpha).dy);
+      // A name too long for two half-width lines takes its own full row.
+      expect(tester.getSize(long).width, greaterThan(tester.getSize(alpha).width * 1.8));
+      expect(tester.getTopLeft(long).dy, greaterThan(tester.getTopLeft(mai).dy));
+      expect(tester.getTopLeft(beta).dy, greaterThan(tester.getTopLeft(long).dy));
+      // Nothing is ellipsized; both long names render on two lines.
+      for (final name in const [
+        'Microsoft Voice',
+        'Microsoft AI: MAI-Voice-2.1 - Extremely Long Edition',
+      ]) {
+        final text = tester.widget<Text>(find.text(name));
+        expect(text.overflow, isNot(TextOverflow.ellipsis), reason: name);
+        expect(text.maxLines, isNot(1), reason: name);
+        expect(tester.getSize(find.text(name)).height, greaterThan(30), reason: name);
+      }
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a voice tap stores only after the Agent confirms', (
       tester,
     ) async {

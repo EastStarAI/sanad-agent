@@ -2863,6 +2863,12 @@
       }
     }
   },
+  "toolGroupViewImageLabel": "{count, plural, one{view image} other{view images}}",
+  "@toolGroupViewImageLabel": {"placeholders": {"count": {"type": "int"}}},
+  "toolGroupMemoryLabel": "{count, plural, one{memory} other{memories}}",
+  "@toolGroupMemoryLabel": {"placeholders": {"count": {"type": "int"}}},
+  "toolGroupCapabilitySearchLabel": "{count, plural, one{capability search} other{capability searches}}",
+  "@toolGroupCapabilitySearchLabel": {"placeholders": {"count": {"type": "int"}}},
   "loadingSkill": "Loading skill...",
   "failedToLoadSkill": "Failed to load skill.",
   "pageNotFound": "Page Not Found",
