@@ -53,9 +53,6 @@ class PickerWindow extends StatefulWidget {
   /// Phone presentation: shows the grab handle above the title row.
   final bool isSheet;
 
-  /// Let short content size the body instead of filling the height cap.
-  final bool fitContent;
-
   /// Refresh button next to the title; null hides it.
   final VoidCallback? onRefresh;
   final bool isRefreshing;
@@ -95,6 +92,11 @@ class PickerWindow extends StatefulWidget {
   /// button stays in place (disabled, no spinner): only the line shows
   /// that work runs.
   final bool isUpdating;
+
+  /// When true the surface takes only the height its content needs, up to
+  /// the presentation's height cap, instead of filling the cap. Long content
+  /// still scrolls inside the cap.
+  final bool fitContent;
 
   @override
   State<PickerWindow> createState() => _PickerWindowState();
@@ -143,7 +145,7 @@ class _PickerWindowState extends State<PickerWindow> {
     final close = widget.onClose ?? () => Navigator.of(context).pop();
     final horizontal = widget.isSheet ? 16.0 : 18.0;
     return Column(
-      mainAxisSize: MainAxisSize.min,
+      mainAxisSize: widget.fitContent ? MainAxisSize.min : MainAxisSize.max,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.isSheet)

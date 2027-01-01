@@ -45,7 +45,13 @@ extension DictationSourceSelection on DictationCubit {
     if (effective == 'source_changed') {
       final changed = DictationTranscriptionSource.fromJson(event['source']);
       if (changed != null) {
-        _emitState(state.copyWith(model: state.model.copyWith(source: changed)));
+        final deviceId = _transportDeviceId ?? _lastCommandDevice?.id;
+        _emitState(
+          state.copyWith(
+            model: _storeModel(deviceId, state.model.copyWith(source: changed)),
+            modelDeviceId: deviceId ?? state.modelDeviceId,
+          ),
+        );
       }
       _fail(effective);
       return true;

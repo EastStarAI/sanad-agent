@@ -153,7 +153,7 @@ Future<void> captureModelsChangeSurface(
       );
       dictation.transport.controller.add(_captureSttStatus());
       await _pumpFixed(tester);
-      expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
   }
 
   final boundary = tester.renderObject<RenderRepaintBoundary>(

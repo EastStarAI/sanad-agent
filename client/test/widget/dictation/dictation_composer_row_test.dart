@@ -509,7 +509,10 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
-  testWidgets('mobile dictation model sheet keeps composer focus and the text input connection open', (tester) async {
+  testWidgets('phone dictation picker keeps composer focus and the text input connection open', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(402, 900);
+    addTearDown(tester.view.reset);
     AppPlatform.overrideIsDesktop = false;
     AppPlatform.overrideIsMobile = true;
     addTearDown(() {
@@ -530,12 +533,12 @@ void main() {
     expect(focusNode.hasFocus, isTrue, reason: 'the mobile dictation model sheet does not take route focus');
     expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'the composer input connection stays live while open');
 
-    await tester.tap(find.byKey(const Key('dictation_sheet_close')));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('dictation_model_sheet')), findsNothing);
     expect(focusNode.hasFocus, isTrue);
     expect(tester.testTextInput.hasAnyClients, isTrue);
-    // Let the sheet's bounded status refresh timeout finish before teardown.
+    // Let the picker's bounded status refresh timeout finish before teardown.
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
   });

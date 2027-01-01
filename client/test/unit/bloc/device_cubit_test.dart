@@ -8,6 +8,8 @@ import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
 import 'package:sanad_client/features/read_aloud/domain/read_aloud_catalogue.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_model_cache.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/devices/domain/device_client_registry.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
@@ -646,9 +648,11 @@ void main() {
     final voices = ReadAloudClient(
       DeviceConnectionCoordinator(cloudSocketService: socket, localSocketService: socket, currentDeviceId: 'client'),
     );
+    final models = DictationModelCache();
     getIt.registerSingleton<ReadAloudClient>(voices);
     getIt.registerSingleton<DeviceSettingsClient>(settings);
     getIt.registerSingleton<ProviderPageClient>(page);
+    getIt.registerSingleton<DictationModelCache>(models);
     addTearDown(getIt.reset);
 
     final otherDevice = DeviceConfig(id: 'cloud-device-2', name: 'Other', isOnline: true);
@@ -660,6 +664,10 @@ void main() {
     for (final device in [cloudDevice, otherDevice]) {
       voices.rememberCatalogue(device.id, const ReadAloudCatalogue());
       voices.rememberVoices(device.id, 'p', 'm', const []);
+      models.remember(
+        device.id,
+        const DictationModelStatus(selectedModelId: 'm'),
+      );
     }
 
     final cubit = buildCubit();
@@ -672,12 +680,19 @@ void main() {
     expect(page.cachedSnapshotFor(cloudDevice), isNull);
     expect(voices.catalogueFor(cloudDevice.id), isNull);
     expect(voices.voicesFor(cloudDevice.id, 'p', 'm'), isNull);
+    expect(models.modelFor(cloudDevice.id), isNull);
     expect(settings.cachedSnapshotFor(otherDevice), isNotNull);
     expect(page.cachedSnapshotFor(otherDevice), isNotNull);
     expect(voices.catalogueFor(otherDevice.id), isNotNull);
     expect(voices.voicesFor(otherDevice.id, 'p', 'm'), isEmpty);
+    expect(models.modelFor(otherDevice.id), isNotNull);
     voices.rememberCatalogue(cloudDevice.id, const ReadAloudCatalogue());
+    models.remember(
+      cloudDevice.id,
+      const DictationModelStatus(selectedModelId: 'late'),
+    );
     expect(voices.catalogueFor(cloudDevice.id), isNull, reason: 'a departed device cannot be recached by a late reply');
+    expect(models.modelFor(cloudDevice.id), isNull);
 
     await settings.load(cloudDevice);
     await page.load(cloudDevice);
@@ -690,6 +705,7 @@ void main() {
     expect(page.cachedSnapshotFor(otherDevice), isNull);
     expect(voices.catalogueFor(otherDevice.id), isNull);
     expect(voices.voicesFor(otherDevice.id, 'p', 'm'), isNull);
+    expect(models.modelFor(otherDevice.id), isNull);
     await cubit.close();
   });
 

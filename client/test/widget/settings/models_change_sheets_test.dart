@@ -318,7 +318,7 @@ void main() {
         expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
         expect(note, findsNothing);
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byKey(const Key('models_change_close')));
+        await tester.tap(find.byKey(const Key('picker_window_close_btn')));
         await _frames(tester);
 
         await _openSearch(tester);
@@ -639,10 +639,19 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-ar')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-en')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-small')), findsOneWidget);
-      expect(find.byType(ModelsChangeBox), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionSheet),
+          matching: find.text(_l10n(tester).modelsProviderSanad),
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('dictation_download_whisper-en')), findsNothing);
       expect(find.byKey(const Key('dictation_download_whisper-small')), findsOneWidget);
-      expect(find.text(_l10n(tester).modelsChangeAudioNeverLeaves), findsOneWidget);
+      final l10n = _l10n(tester);
+      expect(find.text(l10n.modelsSanadNote), findsOneWidget);
+      expect(find.text(l10n.modelsChangeAudioNeverLeaves), findsNothing);
+      expect(find.text(l10n.dictationSheetIntro), findsNothing);
       expect(find.textContaining('with your key'), findsNothing);
     });
 
@@ -817,7 +826,7 @@ void main() {
           of: find.byKey(ModelsChangeKeys.transcriptionSheet),
           matching: find.text('Groq'),
         ),
-        findsOneWidget,
+        findsNWidgets(2),
       );
       expect(
         find.descendant(
@@ -826,16 +835,13 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        find.descendant(
-          of: find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')),
-          matching: find.text(l10n.modelsChangeTranscriptionConnected),
-        ),
-        findsOneWidget,
-      );
       expect(find.text(l10n.modelsChangeTranscriptionCloudNote), findsOneWidget);
-      // The local model is the one in use: exactly one check mark.
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      // Exactly the chosen provider heading and the chosen model row carry checks.
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      expect(
+        tester.widget<PickerRow>(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1'))).selected,
+        isFalse,
+      );
     });
 
     testWidgets('with-your-key section at 402 in Arabic: Groq in use', (tester) async {
@@ -852,7 +858,11 @@ void main() {
       await _frames(tester);
 
       final l10n = _l10n(tester);
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      expect(
+        tester.widget<PickerRow>(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1'))).selected,
+        isTrue,
+      );
       expect(find.textContaining(l10n.modelsChangeUsedNow), findsWidgets);
       expect(
         find.descendant(
@@ -1057,7 +1067,7 @@ void main() {
           of: find.byKey(ModelsChangeKeys.transcriptionSheet),
           matching: find.text('Groq'),
         ),
-        findsOneWidget,
+        findsNWidgets(2),
       );
     });
 
@@ -1404,28 +1414,50 @@ void main() {
 
     testWidgets('switching the inspected device closes the pending sheet', (tester) async {
       final dictation = modelsDictation();
-      await pumpModelsPage(
-        tester,
-        size: const Size(402, 900),
-        payload: modelsPayload(page: _pageWithGroq()),
-        dictation: dictation.cubit,
+      tester.view.physicalSize = const Size(402, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final commands = FakeModelsCommands(
+        response: modelsPayload(page: _pageWithGroq()),
       );
+      final pageClient = ProviderPageClient(commands);
+      final settingsClient = FakeModelsSettings();
+      final other = DeviceConfig(id: 'dev-2', name: 'Other', isOnline: true);
+      var inspected = modelsPageDevice;
+      late StateSetter changeDevice;
+      await pumpTestApp(
+        tester,
+        dictationCubit: dictation.cubit,
+        child: StatefulBuilder(
+          builder: (context, setState) {
+            changeDevice = setState;
+            return ProvidersPage(
+              key: const ValueKey('providers-page-switch'),
+              device: inspected,
+              pageClient: pageClient,
+              settingsClient: settingsClient,
+              providerSetupClient: FakeProviderSetup(
+                instances: instanceJsons(),
+                templates: providerTemplates(),
+              ),
+            );
+          },
+        ),
+      );
+      await _frames(tester);
       await _openTranscription(tester, width: 402);
       dictation.transport.controller.add(_statusWithSource(_internalSource));
       await _frames(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
       await tester.pump();
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+      final selectsBefore = dictation.transport.commands
+          .where((c) => c == 'selectTranscriptionSource')
+          .length;
 
-      // The inspected device switches to B while A's save is outstanding;
-      // B answers its own status ask. A's sheet must already be closed and
-      // must not take B's (or a late A) answer.
-      final other = DeviceConfig(id: 'dev-2', name: 'Other', isOnline: true);
-      final switched = dictation.cubit.refreshStatus(other);
-      await tester.pump();
-      dictation.transport.controller.add(_statusWithSource(_internalSource));
-      await tester.pump();
-      await switched;
+      // The inspected device switches to B while A's save is outstanding.
+      // The window and its pending save belong to A, so it closes at once.
+      changeDevice(() => inspected = other);
       await _frames(tester);
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
 
@@ -1436,6 +1468,13 @@ void main() {
       });
       await _frames(tester);
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+      expect(
+        dictation.transport.commands
+            .where((c) => c == 'selectTranscriptionSource')
+            .length,
+        selectsBefore,
+        reason: 'no further command leaves the closed window',
+      );
     });
 
     testWidgets('losing the transport while pending shows the usual error', (tester) async {
@@ -2101,7 +2140,6 @@ void main() {
           await _frames(tester);
 
           await _openTranscription(tester, width: width);
-          expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
           dictation.transport.controller.add(
             _sttStatus(
               selected: 'whisper-ar',
@@ -2121,8 +2159,9 @@ void main() {
             ),
           );
           await _frames(tester);
+          expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
           expect(tester.takeException(), isNull);
-          await tester.tap(find.byKey(const Key('models_change_close')));
+          await tester.tap(find.byKey(const Key('picker_window_close_btn')));
           await _frames(tester);
 
           await _openSearch(tester, width: width);
@@ -2136,7 +2175,7 @@ void main() {
           await tester.pump();
           await tester.tap(sanad);
           await _frames(tester);
-          expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+          expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
           dictation.transport.controller.add(
             _sttStatus(
               selected: 'whisper-ar',
@@ -2163,7 +2202,7 @@ void main() {
           );
           await _frames(tester);
           expect(tester.takeException(), isNull);
-          await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+          await tester.tap(find.byKey(const Key('picker_window_close_btn')));
           await _frames(tester);
         });
       }

@@ -10,13 +10,15 @@ import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.da
 /// [inset] indents the row
 /// (a voice nested under its model); [progress] draws a determinate bar
 /// under the row (a download) and [busy] a spinner in the trailing slot
-/// area; [expanded] adds the expand/collapse arrow.
+/// area; [expanded] adds the expand/collapse arrow. [details] puts caller
+/// content under the subtitle (badges, size, progress) inside the row.
 class PickerRow extends StatelessWidget {
   const PickerRow({
     super.key,
     required this.title,
     this.titleKey,
     this.subtitle,
+    this.details,
     this.centerSingleLine = false,
     this.leading,
     this.trailing,
@@ -33,8 +35,13 @@ class PickerRow extends StatelessWidget {
   });
 
   final String title;
+
+  /// Key on the title text, for consumers whose tests address it by id.
   final Key? titleKey;
   final String? subtitle;
+
+  /// Optional block under the subtitle (badges, size, progress, ...).
+  final Widget? details;
 
   /// Centre title-only content in the minimum row height.
   final bool centerSingleLine;
@@ -86,7 +93,7 @@ class PickerRow extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 44),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: centerSingleLine && subtitle == null && progress == null
+          mainAxisAlignment: centerSingleLine && subtitle == null && details == null && progress == null
               ? MainAxisAlignment.center
               : MainAxisAlignment.start,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -119,6 +126,11 @@ class PickerRow extends StatelessWidget {
                             fontSize: 12,
                             height: 1.5,
                           ),
+                        ),
+                      if (details != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: details!,
                         ),
                     ],
                   ),

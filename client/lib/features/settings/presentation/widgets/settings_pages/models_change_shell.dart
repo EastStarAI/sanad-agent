@@ -145,7 +145,6 @@ class ModelsChangeKeys {
   static const Key chatSheet = Key('models_change_sheet_chat');
   static const Key transcriptionSheet = Key('models_change_sheet_transcription');
   static const Key searchSheet = Key('models_change_sheet_search');
-  static const Key sanadModelsPage = Key('models_sanad_page');
   static const Key searchField = Key('models_change_search_field');
   static const Key error = Key('models_change_error');
   static const Key retry = Key('models_change_retry');
@@ -157,7 +156,6 @@ class ModelsChangeKeys {
   static const Key serperKeyField = Key('models_change_serper_key_field');
   static const Key serperKeyEye = Key('models_change_serper_key_eye');
   static const Key serperKeySave = Key('models_change_serper_key_save');
-  static const Key sanadBack = Key('models_sanad_back');
   static const Key sanadConfirmDelete = Key('models_sanad_confirm_delete');
 
   static Key sheet(String kind) => Key('models_change_sheet_$kind');
@@ -498,14 +496,9 @@ class ModelsChangePlaceChip extends StatelessWidget {
 }
 
 class ModelsChangeBox extends StatelessWidget {
-  const ModelsChangeBox({super.key, required this.children, this.pageCard = false});
+  const ModelsChangeBox({super.key, required this.children});
 
   final List<Widget> children;
-
-  /// On the full Sanad models page the box is a page card (its own blur);
-  /// inside a Change window it is only the faint inner layer over the
-  /// window's one blur.
-  final bool pageCard;
 
   @override
   Widget build(BuildContext context) {
@@ -523,28 +516,17 @@ class ModelsChangeBox extends StatelessWidget {
       }
       items.add(children[i]);
     }
-    final box = Container(
+    return Container(
       decoration: BoxDecoration(
-        color: pageCard ? AppGlass.cardColor(context, opaqueColor: colors.box) : AppGlass.innerSurface(context),
+        color: AppGlass.innerSurface(context),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: pageCard
-              ? (AppGlass.usesCustomBackground(context)
-                    ? AppGlass.cardBorder(context, opaqueAlpha: 0.53)
-                    : colors.fieldBorder)
-              : AppGlass.innerBorder(context),
-        ),
+        border: Border.all(color: AppGlass.innerBorder(context)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: items,
       ),
-    );
-    if (!pageCard) return box;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: GlassBackdropFilter(filter: AppGlass.cardFilter, child: box),
     );
   }
 }

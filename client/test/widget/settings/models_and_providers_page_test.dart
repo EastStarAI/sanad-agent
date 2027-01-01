@@ -1,7 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
@@ -222,13 +225,14 @@ void main() {
     await tester.tap(find.byKey(ModelsPageKeys.providerAction('sanad')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
     dictation.transport.controller.add(_sttStatus());
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('decisions row appears only when used and never has an action', (
@@ -504,7 +508,32 @@ void main() {
     tester,
   ) async {
     final dictation = modelsDictation();
-    await pumpModelsPage(tester, dictation: dictation.cubit);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1400, 2200);
+    addTearDown(tester.view.reset);
+    final router = GoRouter(routes: [
+      GoRoute(
+        path: '/',
+        builder: (context, state) => Scaffold(
+          body: ProvidersPage(
+            device: modelsPageDevice,
+            pageClient: ProviderPageClient(FakeModelsCommands(response: modelsPayload(page: pageJson()))),
+            settingsClient: FakeModelsSettings(),
+          ),
+        ),
+      ),
+      GoRoute(path: AppRoutes.settings, builder: (context, state) => const Text('Unexpected settings route')),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(BlocProvider.value(
+      value: dictation.cubit,
+      child: MaterialApp.router(
+        routerConfig: router,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+      ),
+    ));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(ModelsPageKeys.taskAction('transcription')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -512,20 +541,23 @@ void main() {
     dictation.transport.controller.add(_sttStatus());
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byKey(const Key('models_change_close')));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump();
+    await tester.tap(find.byKey(const Key('picker_window_settings_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+    expect(find.byType(ProvidersPage), findsOneWidget);
+    expect(find.text('Unexpected settings route'), findsNothing);
 
     await tester.tap(find.byKey(ModelsPageKeys.providerAction('sanad')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
     dictation.transport.controller.add(_sttStatus());
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('chat Change opens the chat sheet; Add opens the add-provider picker; Manage opens the manage page', (

@@ -15,10 +15,23 @@ extension DictationTranscriptionSourceSelection on DictationCubit {
     required DeviceConfig device,
     required String providerId,
     String? mode,
+    bool Function()? stillCurrent,
   }) async {
+    final generation = _generationFor(device.id);
+    if (!_commandStillCurrent(device.id, generation, stillCurrent)) return false;
     final transport = await _ensureTransport(device);
     if (transport == null) return false;
+    if (!_commandStillCurrent(device.id, generation, stillCurrent)) return false;
     final done = Completer<bool>();
+    // A generation bump (account reset, removal, re-adding) drops this wait
+    // calmly: the gated transport events of the older generation never
+    // reach the lifecycle stream to complete it.
+    void settleOnBoundaryChange() {
+      if (_commandStillCurrent(device.id, generation, stillCurrent)) return;
+      if (!done.isCompleted) done.complete(false);
+    }
+
+    _modelCache.addListener(settleOnBoundaryChange);
     late final StreamSubscription<Map<String, dynamic>> subscription;
     subscription = lifecycleEvents.listen((event) {
       if (done.isCompleted) return;
@@ -42,6 +55,7 @@ extension DictationTranscriptionSourceSelection on DictationCubit {
       DictationCubit._logger.info('transcription source selection timed out');
       return false;
     } finally {
+      _modelCache.removeListener(settleOnBoundaryChange);
       await subscription.cancel();
     }
   }
