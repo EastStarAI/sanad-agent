@@ -509,7 +509,10 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
-  testWidgets('mobile dictation model sheet keeps composer focus and the text input connection open', (tester) async {
+  testWidgets('phone dictation picker keeps composer focus and the text input connection open', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(402, 900);
+    addTearDown(tester.view.reset);
     AppPlatform.overrideIsDesktop = false;
     AppPlatform.overrideIsMobile = true;
     addTearDown(() {

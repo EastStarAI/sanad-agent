@@ -249,6 +249,7 @@ Future<T?> showPickerWindow<T>(
   if (compact) {
     return showModalBottomSheet<T>(
       context: context,
+      requestFocus: !AppPlatform.isMobile,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       elevation: 0,
