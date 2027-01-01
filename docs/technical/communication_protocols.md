@@ -2169,13 +2169,16 @@ kinds and action labels only.
   reply as plain text, carrying the same redaction and length bound; when no
   readable sentence exists (for example a code-only reply) the kind's authored
   fixed body is used.
-- One instruction carries one locale, chosen from the origin instance and
-  reused by every step of that ask. Per-device locale selection belongs to the
-  Client surface work.
-- The facts are held per connection. A closing socket releases only its own
-  claim; the registration survives while another live connection still holds
-  the same instance id, because a reconnect or a second window is the same
-  Client.
+- One instruction carries one locale: the origin step uses the origin instance's
+  locale, and each named step (escalation or explicit opt-in) uses the locale of the
+  device it names.
+- The facts are held in a bounded in-memory registry. A closing socket releases only
+  its own connection claim and keeps the remembered facts (locale, preferences,
+  platform family), because a reconnecting Client, a second window, and the later
+  90-second step all name the same instance; a later hello replaces them. Platform
+  family comes from the local `client.hello` display metadata (`platform_family` or
+  `client_kind`) or from the authenticated origin of a policy report, and is
+  remembered for every device the Agent has met.
 
 **Cloud route limitation.** A cloud Client cannot register either fact today.
 The cloud envelope carries a Gateway-authored `origin_client` block with no
@@ -2220,17 +2223,22 @@ Client reports it reads, and §9 of that policy owns the timing constants.
    profile is not known yet, have none known, so every device is notified at
    once. Only an origin whose registered profile is known to lack
    `notification_policy_v1` keeps origin-first delivery.
-3. **Escalation.** After 90 seconds the timer sends one dispatch per other
-   known device: `step: "escalation"` and
+3. **Escalation.** After 90 seconds the timer sends the step once, chosen by the
+   first device's platform (from its hello metadata or authenticated origin facts).
+   A desktop first device gets one dispatch with `step: "escalation"` and
+   `target: { scope: "account" }`: a desktop gets no system push and a running
+   Client drops an event id it already showed, so it is not rung twice, and this
+   is the only step that reaches a phone the registry never met. A phone or web
+   first device gets one dispatch per other known device with
+   `step: "escalation"` and
    `target: { scope: "client_instance", client_instance_id: "<device>" }`, each
-   with that device's own locale, preference filter, and urgency ceiling, as
-   the explicit opt-in path does. A device already alerted for the item (the
-   first device) is never named again, and there is no account-wide escalation.
-   The title is read again, and a second escalation for the same identity never
-   happens. Only instances registered in the Agent's in-memory profile registry
-   can be named: an instance that never announced a connection or policy report,
-   or whose registration was dropped when its last connection closed or the
-   Agent restarted, is unknown and not reached by this step.
+   with that device's own locale, preference filter, and urgency ceiling, as the
+   explicit opt-in path does; the already alerted first device is never named
+   again. An unknown first platform is treated as a phone when another device is
+   known, and otherwise uses the account-wide step. The title is read again, and
+   a second escalation for the same identity never happens. Device facts live in
+   the Agent's in-memory profile registry, survive a device's last disconnect, and
+   are replaced by a later hello; an Agent restart forgets them.
 4. **Seen reports.** A `seen: true` report (§7.14) marks one item seen on the
    reporting device. A finished-work result ends immediately: the Agent removes
    it from pending, cancels its timers, and sends `notification.withdraw` once

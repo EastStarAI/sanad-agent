@@ -189,6 +189,36 @@ class NotificationDispatcher {
     return profile != null && !profile.notificationPolicy;
   }
 
+  /// The device platform of [clientInstanceId], remembered from its hello or
+  /// authenticated report origin; unknown when never learned.
+  ClientDevicePlatform platformFor(String? clientInstanceId) =>
+      _profiles.platformFor(clientInstanceId);
+
+  /// Remembers the platform facts of a device that just sent a policy report.
+  ///
+  /// A report proves the device speaks the policy reports, and the payload's
+  /// authenticated origin facts are the only trusted source of its platform.
+  /// Returns false for a malformed id, an absent fact, or an unknown instance.
+  bool rememberDevicePlatform(
+    String? clientInstanceId, {
+    Object? clientKind,
+    Object? platformFamily,
+  }) {
+    final parsed = ClientDevicePlatform.tryResolve(
+      clientKind: clientKind,
+      platformFamily: platformFamily,
+    );
+    if (parsed == null) return false;
+    final normalized = clientInstanceId?.trim().toLowerCase() ?? '';
+    if (!isValidClientInstanceId(normalized)) return false;
+    _profiles.markNotificationPolicyCapable(normalized);
+    return _profiles.rememberPlatform(
+      normalized,
+      clientKind: clientKind,
+      platformFamily: platformFamily,
+    );
+  }
+
   /// Applies one Client's silent answer to the pre-alert visibility question.
   ///
   /// The first `seen: true` stops the alert before anything is dispatched.
@@ -698,6 +728,10 @@ class NotificationDispatcher {
     if (pending.seen) return;
     pending.firstStepSent = true;
     pending.plan = plan;
+    final firstId = plan.target.clientInstanceId;
+    pending.firstDevicePlatform = firstId == null
+        ? null
+        : platformFor(firstId);
     if (pending.ask.kind.requiresExplicitDeviceOptIn) {
       _dispatchExplicitOptInOrFirst(pending, key, plan);
       return;
@@ -777,12 +811,30 @@ class NotificationDispatcher {
       _publishExplicitOptIn(pending, NotificationDispatchStep.escalation);
       return;
     }
-    // The relay knows only the account and a named instance, and an account
-    // step would reach the already alerted first device again, so the step
-    // names each other known device by its own client_instance. A device the
-    // in-memory registry does not know cannot be named and is not reached.
-    for (final instanceId in _profiles.registeredInstanceIds) {
-      if (pending.alertedDevices.contains(instanceId)) continue;
+    // The relay knows only the account and a named instance. A desktop first
+    // device gets no system push and a running Client drops an event id it
+    // already showed, so the account-wide step cannot ring it twice and stays
+    // the only step that reaches a phone the in-memory registry never met. A
+    // phone or web first device can get a system push, so the step names each
+    // other known device by its own client_instance and never rings it again.
+    final others = [
+      for (final instanceId in _profiles.registeredInstanceIds)
+        if (!pending.alertedDevices.contains(instanceId)) instanceId,
+    ];
+    final firstPlatform =
+        pending.firstDevicePlatform ?? ClientDevicePlatform.unknown;
+    final accountWide =
+        firstPlatform == ClientDevicePlatform.desktop ||
+        (firstPlatform == ClientDevicePlatform.unknown && others.isEmpty);
+    if (accountWide) {
+      _publishDispatch(
+        pending,
+        NotificationDispatchStep.escalation,
+        NotificationTarget.account,
+      );
+      return;
+    }
+    for (final instanceId in others) {
       _publishDispatch(
         pending,
         NotificationDispatchStep.escalation,
@@ -902,6 +954,9 @@ final class _PendingAsk {
   bool withdrawnForSeen = false;
   bool firstStepSent = false;
   String? firstDeviceId;
+
+  /// The platform of the first alerted device, when one was named.
+  ClientDevicePlatform? firstDevicePlatform;
   NotificationDeliveryPlan? plan;
 
   NotificationTimer? timer;

@@ -17,9 +17,10 @@ Sanad asks: **is the user present and seeing it right now?**
 
 - **Yes:** no notification on any device.
 - **No:** notify the *first device* at once. If the user has not reacted after 90 seconds,
-  notify the other known devices. A device already alerted for the item is never alerted
-  again for it, and the Agent names only the devices it knows (its device profiles live
-  in memory).
+  the other devices follow. When the first device is a desktop, that step is account-wide
+  (a desktop gets no system push and drops an item it already showed, so it does not
+  ring twice); when it is a phone or the web, each other known device is notified
+  individually and the first device is never repeated.
 
 Replies, questions, and permission requests follow this one path. They differ only in what
 ends it (section 4).
@@ -125,10 +126,11 @@ disconnects, the user counts as having left.
 - Sitting down at another device without using Sanad there is invisible to Sanad.
 - An Agent restart between the first alert and the 90-second step loses that pending step;
   the other devices are not reminded until a new item is raised.
-- A device the Agent does not know is not reached by the 90-second step: device profiles
-  live in the Agent's memory and are dropped when the device's last connection closes or
-  the Agent restarts. The step names each other known device and never falls back to an
-  account-wide alert that would ring the first device again.
+- Device facts (locale, preferences, platform family) live in the Agent's memory and
+  survive a disconnect, so a later 90-second step can still name a closed phone; an
+  Agent restart or the bounded registry capacity forgets them. After a restart with a
+  phone first and another phone never seen, that other phone is not reached by the
+  90-second step.
 
 ## 9. Constants
 

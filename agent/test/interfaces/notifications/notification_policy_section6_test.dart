@@ -105,10 +105,11 @@ final class _FlowHarness {
       notificationsEnabled: (_) => true,
     );
     for (final device in devices) {
-      profiles.register(
-        clientInstanceId: device.id,
-        capabilities: device.canNotify ? const ['notification_policy_v1'] : const [],
-      );
+      profiles.registerFromHello({
+        'client_instance_id': device.id,
+        'capabilities': device.canNotify ? const ['notification_policy_v1'] : const [],
+        'metadata': {'platform_family': device.phone ? 'ios' : 'macos'},
+      });
     }
   }
 
@@ -219,7 +220,7 @@ void main() {
           );
         },
         steps: const ['origin', 'escalation'],
-        targets: const ['client_instance', 'client_instance'],
+        targets: const ['client_instance', 'account'],
         withdrawals: 0,
       ),
       (
@@ -233,7 +234,7 @@ void main() {
           );
         },
         steps: const ['origin', 'escalation'],
-        targets: const ['client_instance', 'client_instance'],
+        targets: const ['client_instance', 'account'],
         withdrawals: 0,
       ),
       (
@@ -281,7 +282,7 @@ void main() {
           );
         },
         steps: const ['origin', 'escalation'],
-        targets: const ['client_instance', 'client_instance'],
+        targets: const ['client_instance', 'account'],
         withdrawals: 0,
       ),
       (
@@ -330,7 +331,7 @@ void main() {
           );
         },
         steps: const ['origin', 'escalation'],
-        targets: const ['client_instance', 'client_instance'],
+        targets: const ['client_instance', 'account'],
         withdrawals: 0,
       ),
     ];

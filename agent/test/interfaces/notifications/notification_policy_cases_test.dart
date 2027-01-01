@@ -76,6 +76,7 @@ const _phoneOrigin = OriginContext(
 final class _Harness {
   _Harness({
     Set<String> attached = const {_desktop, _phone},
+    Set<String>? registered,
     bool titlePendingValue = false,
     Map<String, String?>? titles,
   }) : titles = titles ?? {'session-1': 'Fix the build'} {
@@ -103,14 +104,13 @@ final class _Harness {
       now: () => DateTime.utc(2026, 12, 30, 10),
       notificationsEnabled: (_) => true,
     );
-    profiles.register(
-      clientInstanceId: _desktop,
-      capabilities: const ['notification_policy_v1'],
-    );
-    profiles.register(
-      clientInstanceId: _phone,
-      capabilities: const ['notification_policy_v1'],
-    );
+    for (final id in registered ?? {_desktop, _phone}) {
+      profiles.registerFromHello({
+        'client_instance_id': id,
+        'capabilities': const ['notification_policy_v1'],
+        'metadata': {'platform_family': id == _desktop ? 'macos' : 'ios'},
+      });
+    }
   }
 
   final List<NotificationInstructionMessage> instructions = [];
@@ -190,7 +190,7 @@ void main() {
           }
         },
         steps: ['origin', 'escalation'],
-        targets: ['client_instance', 'client_instance'],
+        targets: ['client_instance', 'account'],
         withdrawals: 0,
       ),
       (
@@ -203,7 +203,7 @@ void main() {
           }
         },
         steps: ['origin', 'escalation'],
-        targets: ['client_instance', 'client_instance'],
+        targets: ['client_instance', 'account'],
         withdrawals: 0,
       ),
       (
@@ -251,7 +251,7 @@ void main() {
           }
         },
         steps: ['origin', 'escalation'],
-        targets: ['client_instance', 'client_instance'],
+        targets: ['client_instance', 'account'],
         withdrawals: 0,
       ),
       (
@@ -307,7 +307,7 @@ void main() {
           expect(h.timers.started.last.delay, NotificationPolicyConstants.escalationStep);
         },
         steps: ['origin', 'origin', 'escalation'],
-        targets: ['client_instance', 'client_instance', 'client_instance'],
+        targets: ['client_instance', 'client_instance', 'account'],
         withdrawals: 1,
       ),
     ];
@@ -581,8 +581,7 @@ void main() {
     });
 
     test('only one device known: the 90 s step names nobody and no account step follows', () {
-      final h = _Harness();
-      h.profiles.forget(_desktop);
+      final h = _Harness(registered: {_phone});
       h.dispatcher.onDeviceUsed(_phone);
       h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
 
@@ -594,6 +593,130 @@ void main() {
       expect(h.dispatches, hasLength(1));
       expect(h.targets, ['client_instance']);
       expect(targetIdOf(h, 0), _phone);
+    });
+
+    test('desktop first, phone offline: the 90 s step reaches the phone account-wide', () {
+      final h = _Harness(attached: {_desktop});
+      h.dispatcher.onDeviceUsed(_desktop);
+      h.dispatcher.onResultCreated(result: _result(), origin: _desktopOrigin);
+      expect(targetIdOf(h, 0), _desktop);
+
+      h.timers.fire(
+        h.timers.of(NotificationPolicyConstants.escalationStep).single,
+      );
+
+      expect(h.steps, ['origin', 'escalation']);
+      expect(h.targets, ['client_instance', 'account']);
+    });
+
+    test('phone first, desktop connected and tablet offline: both named at 90 s, the phone not', () {
+      const tablet = '44444444-4444-4444-8444-444444444444';
+      final h = _Harness(attached: {_desktop, _phone});
+      h.profiles.registerFromHello({
+        'client_instance_id': tablet,
+        'capabilities': const ['notification_policy_v1'],
+        'metadata': const {'platform_family': 'android'},
+      });
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      h.timers.fire(
+        h.timers.of(NotificationPolicyConstants.escalationStep).single,
+      );
+
+      expect(h.steps, ['origin', 'escalation', 'escalation']);
+      expect(h.targets, ['client_instance', 'client_instance', 'client_instance']);
+      expect([for (var i = 0; i < 3; i++) targetIdOf(h, i)], [
+        _phone,
+        _desktop,
+        tablet,
+      ]);
+    });
+
+    test('unknown first platform with another known device is treated as a phone', () {
+      final h = _Harness(registered: {_desktop});
+      h.profiles.register(
+        clientInstanceId: _phone,
+        capabilities: const ['notification_policy_v1'],
+      );
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      h.timers.fire(
+        h.timers.of(NotificationPolicyConstants.escalationStep).single,
+      );
+
+      expect(h.steps, ['origin', 'escalation']);
+      expect(h.targets, ['client_instance', 'client_instance']);
+      expect(targetIdOf(h, 1), _desktop);
+    });
+
+    test('unknown first platform with no other known device falls to account-wide', () {
+      final h = _Harness(registered: {});
+      h.profiles.register(
+        clientInstanceId: _phone,
+        capabilities: const ['notification_policy_v1'],
+      );
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      h.timers.fire(
+        h.timers.of(NotificationPolicyConstants.escalationStep).single,
+      );
+
+      expect(h.steps, ['origin', 'escalation']);
+      expect(h.targets, ['client_instance', 'account']);
+    });
+
+    test('a disconnected policy peer gets no visibility question', () {
+      final profiles = ClientInstanceProfiles();
+      profiles.registerFromHello({
+        'client_instance_id': _desktop,
+        'capabilities': const ['notification_policy_v1'],
+        'metadata': const {'platform_family': 'macos'},
+      });
+      profiles.registerFromHello({
+        'client_instance_id': _phone,
+        'capabilities': const ['notification_policy_v1'],
+        'metadata': const {'platform_family': 'ios'},
+      });
+      final presence = _Presence({_desktop});
+      final timers = _Timers();
+      final instructions = <NotificationInstructionMessage>[];
+      final dispatcher = NotificationDispatcher(
+        sink: instructions.add,
+        presence: presence,
+        profiles: profiles,
+        sessionTitle: (_) => 'Fix the build',
+        timerFactory: timers.create,
+      );
+      dispatcher.onDeviceUsed(_desktop);
+      dispatcher.onResultCreated(result: _result(), origin: _desktopOrigin);
+
+      final check = instructions
+          .where(
+            (item) =>
+                item.eventType ==
+                CanonicalEventTypes.notificationVisibilityCheck,
+          )
+          .single;
+      dispatcher.onVisibilityAnswer(
+        queryId: check.payload['query_id']!.toString(),
+        clientInstanceId: _desktop,
+        seen: false,
+      );
+
+      expect(
+        instructions.where(
+          (item) => item.eventType == CanonicalEventTypes.notificationDispatch,
+        ),
+        hasLength(1),
+        reason: 'the disconnected phone is not awaited',
+      );
+      expect(
+        timers.of(NotificationPolicyConstants.visibilityWait).single.cancelled,
+        isTrue,
+      );
     });
 
     test('reconnect and detach twice neither re-alerts the phone nor wakes the desktop early', () {
