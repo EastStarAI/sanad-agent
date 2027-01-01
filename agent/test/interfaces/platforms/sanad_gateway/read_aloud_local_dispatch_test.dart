@@ -72,6 +72,7 @@ void main() {
         sessions: ReadAloudSessionOwner(engine: () => engine),
         available: () => true,
         source: source,
+        localEngine: () => engine,
       ),
     );
   }
@@ -86,9 +87,44 @@ void main() {
     expect(result['delivery'], {'scope': 'origin', 'request_id': 'state-1'});
 
     asking.send('read_aloud.state', {'request_id': 'state-2'});
-    expect((await asking.next())['payload'], {'request_id': 'state-2', 'available': true});
+    expect((await asking.next())['payload'], {
+      'request_id': 'state-2',
+      'available': true,
+    });
     await asking.close();
   });
+
+  test(
+    'read_aloud.sample speaks the fixed sentence over the local socket',
+    () async {
+      useFakeEngine();
+      final asking = await _Client.connect(port);
+      asking.send('read_aloud.sample', {
+        'request_id': 'sample-1',
+        'provider_id': 'local',
+        'model': 'eghelper',
+        'voice': 'female',
+        'language': 'en',
+        'reading_id': 'r',
+        'seq': 1,
+      });
+      await engine.waitForSpoken(1);
+      expect(
+        engine.spoken.single.text,
+        'Hello, this is a short sample of the reading voice.',
+      );
+      expect(engine.spoken.single.voice, TtsVoice.female);
+      engine.spoken.single.sound.add(Uint8List.fromList([1, 2]));
+      await engine.spoken.single.sound.close();
+      final audio = await asking.next();
+      expect(audio['event'], 'read_aloud.audio');
+      expect(audio['request_id'], 'sample-1');
+      final done = await asking.next();
+      expect(done['event'], 'read_aloud.done');
+      expect((done['payload'] as Map)['cancelled'], isFalse);
+      await asking.close();
+    },
+  );
 
   test('an Agent without the helper answers not_installed', () async {
     final client = await _Client.connect(port);
@@ -99,58 +135,63 @@ void main() {
     await client.close();
   });
 
-  test('only the asking client is answered, and nothing of the text is logged', () async {
-    useFakeEngine();
-    final previousLevel = Logger.root.level;
-    Logger.root.level = Level.ALL;
-    final records = <LogRecord>[];
-    final logs = Logger.root.onRecord.listen(records.add);
-    addTearDown(() async {
-      Logger.root.level = previousLevel;
-      await logs.cancel();
-    });
-    final asking = await _Client.connect(port);
-    final other = await _Client.connect(port);
-    asking.speak('one', text: 'private words');
-    // Neither a cancel by another client nor its own request id clash counts.
-    other.send('read_aloud.cancel', {'request_id': 'one'});
-    other.speak('one', text: 'of the other');
-    await engine.waitForSpoken(1);
-    engine.spoken[0].sound.add(Uint8List.fromList([1, 2]));
-    await engine.spoken[0].sound.close();
+  test(
+    'only the asking client is answered, and nothing of the text is logged',
+    () async {
+      useFakeEngine();
+      final previousLevel = Logger.root.level;
+      Logger.root.level = Level.ALL;
+      final records = <LogRecord>[];
+      final logs = Logger.root.onRecord.listen(records.add);
+      addTearDown(() async {
+        Logger.root.level = previousLevel;
+        await logs.cancel();
+      });
+      final asking = await _Client.connect(port);
+      final other = await _Client.connect(port);
+      asking.speak('one', text: 'private words');
+      // Neither a cancel by another client nor its own request id clash counts.
+      other.send('read_aloud.cancel', {'request_id': 'one'});
+      other.speak('one', text: 'of the other');
+      await engine.waitForSpoken(1);
+      engine.spoken[0].sound.add(Uint8List.fromList([1, 2]));
+      await engine.spoken[0].sound.close();
 
-    final audio = await asking.next();
-    expect(audio['event'], 'read_aloud.audio');
-    expect(audio['type'], 'device_event');
-    expect(audio['request_id'], 'one');
-    expect(audio['delivery'], {'scope': 'origin', 'request_id': 'one'});
-    expect(audio.containsKey('session_id'), isFalse);
-    expect((audio['payload'] as Map)['pcm'], base64Encode([1, 2]));
-    final done = await asking.next();
-    expect(done['event'], 'read_aloud.done');
-    expect(done['payload'], {'request_id': 'one', 'cancelled': false});
+      final audio = await asking.next();
+      expect(audio['event'], 'read_aloud.audio');
+      expect(audio['type'], 'device_event');
+      expect(audio['request_id'], 'one');
+      expect(audio['delivery'], {'scope': 'origin', 'request_id': 'one'});
+      expect(audio.containsKey('session_id'), isFalse);
+      expect((audio['payload'] as Map)['pcm'], base64Encode([1, 2]));
+      final done = await asking.next();
+      expect(done['event'], 'read_aloud.done');
+      expect(done['payload'], {'request_id': 'one', 'cancelled': false});
 
-    await engine.waitForSpoken(2);
-    await engine.spoken[1].sound.close();
-    expect(
-      (await other.next())['event'],
-      'read_aloud.done',
-      reason: 'its first event is its own end, so it saw none of the sound',
-    );
-    expect(
-      records.where((r) => '${r.message} ${r.error}'.contains('private words')),
-      isEmpty,
-    );
-    expect(
-      records.where(
-        (r) =>
-            r.level >= Level.INFO && r.message.contains('read_aloud.audio'),
-      ),
-      isEmpty,
-    );
-    await asking.close();
-    await other.close();
-  });
+      await engine.waitForSpoken(2);
+      await engine.spoken[1].sound.close();
+      expect(
+        (await other.next())['event'],
+        'read_aloud.done',
+        reason: 'its first event is its own end, so it saw none of the sound',
+      );
+      expect(
+        records.where(
+          (r) => '${r.message} ${r.error}'.contains('private words'),
+        ),
+        isEmpty,
+      );
+      expect(
+        records.where(
+          (r) =>
+              r.level >= Level.INFO && r.message.contains('read_aloud.audio'),
+        ),
+        isEmpty,
+      );
+      await asking.close();
+      await other.close();
+    },
+  );
 
   test('a client that disconnects cancels its own requests', () async {
     useFakeEngine();
@@ -172,33 +213,38 @@ void main() {
   });
 
   // Task 1384: the voice list commands answer over the same local envelope.
-  test('the voice list commands answer their sender and keep the choice', () async {
-    final client = await _Client.connect(port);
-    client.send('read_aloud.options', {'request_id': 'o1'});
-    final options = await client.next();
-    expect(options['event'], 'read_aloud.options_result');
-    expect(options['request_id'], 'o1');
-    expect(options['delivery'], {'scope': 'origin', 'request_id': 'o1'});
-    expect((options['payload'] as Map)['local_models'], hasLength(1));
+  test(
+    'the voice list commands answer their sender and keep the choice',
+    () async {
+      final client = await _Client.connect(port);
+      client.send('read_aloud.options', {'request_id': 'o1'});
+      final options = await client.next();
+      expect(options['event'], 'read_aloud.options_result');
+      expect(options['request_id'], 'o1');
+      expect(options['delivery'], {'scope': 'origin', 'request_id': 'o1'});
+      expect((options['payload'] as Map)['local_models'], hasLength(1));
 
-    client.send('read_aloud.select', {
-      'request_id': 's1',
-      'provider_id': 'local',
-      'model': 'eghelper',
-      'voice': 'male',
-    });
-    final selected = await client.next();
-    expect(selected['event'], 'read_aloud.select_result');
-    expect((selected['payload'] as Map)['provider_id'], 'local');
-    expect((selected['payload'] as Map)['voice'], 'male');
-    expect((selected['payload'] as Map)['ready'], isFalse);
-    await client.close();
-  });
+      client.send('read_aloud.select', {
+        'request_id': 's1',
+        'provider_id': 'local',
+        'model': 'eghelper',
+        'voice': 'male',
+      });
+      final selected = await client.next();
+      expect(selected['event'], 'read_aloud.select_result');
+      expect((selected['payload'] as Map)['provider_id'], 'local');
+      expect((selected['payload'] as Map)['voice'], 'male');
+      expect((selected['payload'] as Map)['ready'], isFalse);
+      await client.close();
+    },
+  );
 
   // Finding 3: an ordinary reading follows the stored Egyptian speaker, and
   // without a stored choice keeps the caller's voice as today.
   test('a stored local voice drives the next ordinary reading', () async {
-    final source = ReadAloudSourceStore(sanadHome: getIt<ReadAloudSourceStore>().sanadHome);
+    final source = ReadAloudSourceStore(
+      sanadHome: getIt<ReadAloudSourceStore>().sanadHome,
+    );
     useFakeEngine(source: source);
     final client = await _Client.connect(port);
     client.speak('legacy', voice: 'male');
@@ -282,11 +328,15 @@ class _Client {
     }),
   );
 
-  void speak(String requestId, {String text = 'sentence', String voice = 'female'}) =>
-      send(
-        'read_aloud.speak',
-        {'request_id': requestId, 'text': text, 'voice': voice},
-      );
+  void speak(
+    String requestId, {
+    String text = 'sentence',
+    String voice = 'female',
+  }) => send('read_aloud.speak', {
+    'request_id': requestId,
+    'text': text,
+    'voice': voice,
+  });
 
   Future<Map<String, dynamic>> next() async {
     if (!await _frames.moveNext().timeout(_deadline)) {

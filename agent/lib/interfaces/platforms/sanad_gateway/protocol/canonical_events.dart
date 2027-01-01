@@ -589,6 +589,9 @@ class CanonicalEventTypes {
   static const String readAloudVoicesResult = 'read_aloud.voices_result';
   static const String readAloudSelectResult = 'read_aloud.select_result';
 
+  // ── Task 1398: read aloud voice sample ───────────────────────────────
+  static const String readAloudSample = 'read_aloud.sample';
+
   // ── Task 1397: read aloud voice package install ──────────────────────
   static const String readAloudPackage = 'read_aloud.package';
   static const String readAloudPackageProgress = 'read_aloud.package_progress';

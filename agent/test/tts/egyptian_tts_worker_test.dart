@@ -208,7 +208,10 @@ void main() {
       stopwatch.stop();
       expect(bChunks, isEmpty);
       expect(stopwatch.elapsedMilliseconds, lessThan(300));
-      expect(helper.notes, contains('cancel b'));
+      await waitFor(
+        () => helper.notes.contains('cancel b'),
+        'the cancel to reach the helper',
+      );
 
       final a = await aDone.timeout(const Duration(seconds: 5));
       expect(a, hasLength(4));

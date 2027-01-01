@@ -41,6 +41,11 @@ abstract final class ReadAloudErrorCodes {
   static const String missingKey = 'missing_key';
   static const String limit = 'limit';
   static const String failed = 'failed';
+
+  /// A sample was asked while a reading of the same Client is still live:
+  /// one audible owner at a time, so the sample is refused, never queued
+  /// behind the reading's sound.
+  static const String readingActive = 'reading_active';
 }
 
 /// Sends one event to the Client that asked.
@@ -48,13 +53,29 @@ typedef ReadAloudEmit =
     Future<void> Function(String event, Map<String, dynamic> payload);
 
 class _Request {
-  _Request(this.client, this.requestId, this.text, this.voice, this.emit);
+  _Request(
+    this.client,
+    this.requestId,
+    this.text,
+    this.voice,
+    this.emit, {
+    this.prepare,
+    this.sample = false,
+    this.sampleKey,
+    this.cacheOnly = false,
+  });
 
   final Object client;
   final String requestId;
   final String text;
   final TtsVoice? voice;
   final ReadAloudEmit emit;
+
+  /// Resolves a sample's engine after admission, so preflight is cancellable.
+  final FutureOr<TtsEngine> Function(bool cacheOnly)? prepare;
+  final bool sample;
+  final String? sampleKey;
+  final bool cacheOnly;
 
   final BytesBuilder sound = BytesBuilder(copy: false);
   Timer? flush;
@@ -148,6 +169,9 @@ class ReadAloudSessionOwner {
     required String text,
     required TtsVoice? voice,
     required ReadAloudEmit emit,
+    FutureOr<TtsEngine> Function(bool cacheOnly)? prepare,
+    bool sample = false,
+    String? sampleKey,
   }) {
     if (_live(client, requestId) != null) return;
     final ordered = _ordered(readingId, seq);
@@ -161,7 +185,32 @@ class ReadAloudSessionOwner {
       }
       order.acceptReading(readingId, seq);
     }
-    final request = _Request(client, requestId, text, voice, emit);
+    final request = _Request(
+      client,
+      requestId,
+      text,
+      voice,
+      emit,
+      prepare: prepare,
+      sample: sample,
+      sampleKey: sampleKey,
+      cacheOnly:
+          sampleKey != null &&
+          _queue.any(
+            (pending) =>
+                pending.sampleKey == sampleKey && !pending.ended.isCompleted,
+          ),
+    );
+    if (sample &&
+        _queue.any(
+          (pending) =>
+              !pending.sample &&
+              !pending.ended.isCompleted &&
+              pending.client == client,
+        )) {
+      _fail(request, ReadAloudErrorCodes.readingActive);
+      return;
+    }
     if (voice == null ||
         text.length > kReadAloudMaxTextLength ||
         text.trim().isEmpty ||
@@ -250,7 +299,14 @@ class ReadAloudSessionOwner {
     // Request ids belong to the Clients and may repeat between them.
     final id = 'read-aloud-${_utterances++}';
     try {
-      final engine = _engine();
+      final prepared = request.prepare?.call(request.cacheOnly) ?? _engine();
+      final engine = prepared is Future<TtsEngine>
+          ? await Future.any<TtsEngine?>([
+              prepared,
+              request.ended.future.then((_) => null),
+            ])
+          : prepared;
+      if (engine == null || request.ended.isCompleted) return;
       final sound = engine
           .speak(request.text, id: id, voice: request.voice!)
           .listen(
@@ -325,6 +381,13 @@ class ReadAloudSessionOwner {
       // reached its limit, never becomes another voice.
       'missing_key' => ReadAloudErrorCodes.missingKey,
       'limit' => ReadAloudErrorCodes.limit,
+      'provider_not_found' ||
+      'unsupported_provider' ||
+      'sign_in_invalid' ||
+      'unknown_model' ||
+      'unknown_voice' ||
+      'provider_changed' ||
+      'sample_not_cached' when request.sample => engineCode!,
       _ => ReadAloudErrorCodes.failed,
     };
     // The helper supplies both its raw code and message; neither is log data.

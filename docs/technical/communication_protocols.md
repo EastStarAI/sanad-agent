@@ -104,7 +104,7 @@ All events are formatted in JSON and routed via FastAPI's Socket.IO manager.
       }
     }
     ```
-  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. The local and cloud routes also support `read_aloud.speak`, `read_aloud.cancel`, `read_aloud.state`, `read_aloud.options`, `read_aloud.voices`, `read_aloud.select` and `read_aloud.package`, with their read-aloud events. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
+  - **Note:** Supported commands include `think`, `stop`, `clear_history`, `register_tools`, `workspace.get_policy`, `workspace.set_permission_mode`, `session.runtime_retry`, `session.runtime_continue_with_provider`, `tool_permission_response`, `session.pending_steer_cancel`, `session.pending_steer_send_now`, `session.queued_message_delete`, `session.stop_recovery_claim`, `session.stop_recovery_ack`, `device.update.check`, `device.update.apply`, `device.runtime.restart`, `device.cli.execute`, `device.cli.cancel`, `secrets.list`, `secret.set`, `secret.delete`, `schedule.list`, `schedule.preview`, `schedule.create`, `schedule.update`, `schedule.pause`, `schedule.resume`, `schedule.run_now`, `schedule.delete`, and `schedule.runs`. The local and cloud routes also support `read_aloud.speak`, `read_aloud.cancel`, `read_aloud.state`, `read_aloud.options`, `read_aloud.voices`, `read_aloud.select`, `read_aloud.sample` and `read_aloud.package`, with their read-aloud events. Conversation actions sent by Sanad Client never use a direct `protocol_event`; local and cloud routes use this same explicit-device command envelope.
   - Every routed command has a canonical `request_id`. The gateway records a
     short-lived private route from that identifier to the originating app
     socket before dispatching the command. It does not broadcast a generic
@@ -388,7 +388,7 @@ for an unknown field type or a missing required field (`invalid_request`).
 - **Exactly one end for each request:**
   - `read_aloud.done` — `{"request_id", "cancelled": true|false}`.
   - `read_aloud.error` — `{"request_id", "code"}` with `not_installed` (the local helper is not installed),
-    `unsupported_language` (the voice found nothing it can read), `missing_key` (the chosen cloud voice has
+    `unsupported_language` (the voice found nothing it can read), `reading_active` (a sample asked while a reading of the same Client is live), `missing_key` (the chosen cloud voice has
     no stored connection or key), `limit` (the cloud voice reached its limit: HTTP 429 or a quota refusal),
     or `failed` (everything else, including a text that is empty or too long and an unknown voice). A
     failure never switches to another voice. Sound may have been sent before an error. A Client that does
@@ -430,6 +430,16 @@ for an unknown field type or a missing required field (`invalid_request`).
     `missing_key`, `sign_in_invalid`; a stored choice that later becomes unusable stays stored with
     its reason. Refusals: `invalid_request`, `provider_not_found`, `unsupported_provider`,
     `missing_key`, `sign_in_invalid`, `unknown_model`, `unknown_voice`, `failed`.
+- **Command: `read_aloud.sample`**
+  - `{"request_id", "reading_id", "seq", "provider_id", "model", "voice", "language"}` with
+    `language` one of `ar`, `en`. Speaks the one fixed sample sentence of the given voice through the
+    session owner (ordinary `read_aloud.audio` / `done` / `error` ending) and never changes the stored
+    choice; the reading number rules and `read_aloud.cancel` apply as for a reading. Voice and
+    provider are proven before any synthesis, with the refusal codes of `read_aloud.select` plus
+    `unsupported_language`. While a reading of the same Client is live the sample is refused
+    `reading_active` without audio. Cloud cache hits are free and an overlapping press for the
+    same sample cannot make a second paid request: it returns `sample_not_cached` if the first
+    press leaves no complete entry. Full rules: `docs/technical/read_aloud.md` (task 1398).
 - **Command: `read_aloud.package`**
   - `{"request_id", "action"}` with `action` one of `install`, `cancel`, `delete` for the one
     device package (`eghelper`). Progress is `read_aloud.package_progress` `{package_id,
