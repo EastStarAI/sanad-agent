@@ -924,7 +924,9 @@ void main() {
       final outside = writeSourcePng('${tempDir.path}/outside.png');
       Directory('${workspaceDir.path}/folder').createSync();
 
-      final cases = <(String, String, ToolResultErrorCode)>[
+      final cases = <(String, Object?, ToolResultErrorCode)>[
+        ('null', null, ToolResultErrorCode.invalidInput),
+        ('two paths', ['ok.png', 'ok.png'], ToolResultErrorCode.invalidInput),
         ('missing', 'missing.png', ToolResultErrorCode.notFound),
         ('directory', 'folder', ToolResultErrorCode.invalidInput),
         ('non-image', 'notes.txt', ToolResultErrorCode.unsupportedFormat),
@@ -1021,6 +1023,40 @@ void main() {
       expect(bridge.requestCount, 1);
       expect(binding.requests, isEmpty);
     });
+
+    test(
+      'remembered text-only approval never approves sending a picture',
+      () async {
+        writeSourcePng('${workspaceDir.path}/source.png');
+        final binding = _ProviderImageBinding(
+          (request, {cancelSignal, isCancelled, onRequestSent}) async =>
+              pngSuccess(),
+          acceptsSourcePicture: true,
+          providerIdentity: 'openai:openai-inst-1',
+          providerName: 'My OpenAI',
+          model: 'gpt-image-2.6-flare',
+          isPaid: true,
+        );
+        final tool = buildSourceTool(binding, workspacePath: workspaceDir.path);
+        bridge.nextDecision = const {'allowed': true, 'scope': 'session'};
+        expect(
+          (await tool.executeResult({
+            'prompt': prompt,
+          }, context: context())).isError,
+          isFalse,
+        );
+
+        bridge.nextDecision = const {'allowed': false, 'scope': 'once'};
+        final result = await tool.executeResult({
+          'prompt': prompt,
+          'image_path': 'source.png',
+        }, context: ToolContext(sessionId: sessionId, toolCallId: 'call-edit'));
+
+        expect(result.errorCode, ToolResultErrorCode.permissionDenied);
+        expect(bridge.requestCount, 2);
+        expect(binding.requests.single.sourcePicture, isNull);
+      },
+    );
 
     test('paid permission names the provider the picture is sent to', () async {
       writeSourcePng('${workspaceDir.path}/source.png');

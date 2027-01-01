@@ -406,8 +406,10 @@ picture leaves the device. A binding that does not carry provider facts keeps
 the provider-neutral ask.
 Denial returns `permissionDenied` without sending. `full_access` runs without
 asking. The non-secret `providerIdentity` is bound into the approval key
-(`generate_image::<providerIdentity>`) and the permission call identity, so an
-approval for one provider never covers the other. Restart recovery replays the
+(`generate_image::<providerIdentity>` for text-only generation;
+`generate_image_edit::<providerIdentity>` for uploads) and the permission call
+identity, so a remembered generation approval never approves an upload and an
+approval for one provider never covers another. Restart recovery replays the
 original tool arguments without the permission-only identity.
 
 The handler marks the attempt through the existing execution-progress callback

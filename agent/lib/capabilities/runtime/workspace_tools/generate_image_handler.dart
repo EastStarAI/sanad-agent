@@ -151,7 +151,9 @@ class GenerateImageHandler {
         arguments: arguments,
         approvalIdentity: provider?.providerIdentity,
         context: permissionContext,
-        approvalKeyOverride: provider == null
+        approvalKeyOverride: hasSourcePicture
+            ? 'generate_image_edit::${provider?.providerIdentity ?? 'default'}'
+            : provider == null
             ? null
             : 'generate_image::${provider.providerIdentity}',
         permissionDisplayArguments: {
@@ -448,6 +450,12 @@ class GenerateImageHandler {
     if (arguments.keys.any((key) => !allowed.contains(key))) {
       return _ParsedArguments.failure(
         'generate_image accepts only prompt, quality, size, and image_path.',
+      );
+    }
+    if (arguments.containsKey('image_path') &&
+        arguments['image_path'] == null) {
+      return _ParsedArguments.failure(
+        'generate_image requires one local file path.',
       );
     }
     final prompt = arguments['prompt'];
