@@ -51,6 +51,7 @@ foreach ($line in Get-Content -Path $PinsPath -Encoding UTF8) {
   if ($line -match '^\s*#' -or [string]::IsNullOrWhiteSpace($line)) { continue }
   $parts = $line -split "`t"
   if ($parts.Count -lt 3) { continue }
+  if ($parts[0].Contains('..') -or $parts[0].StartsWith('/') -or $parts[0].Contains('\')) { throw "unsafe pin key: $($parts[0])" }
   $Pins[$parts[0]] = @{ Sha256 = $parts[1]; Url = $parts[2] }
 }
 
@@ -263,6 +264,13 @@ foreach ($name in @('LICENSE', 'NOTICE')) {
   $source = Join-Path $Here $name
   if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "missing $name beside the build script" }
   Copy-Item -Force -LiteralPath $source -Destination (Join-Path $dist $name)
+}
+$licences = Join-Path $dist 'licences'
+New-Item -ItemType Directory -Force -Path $licences | Out-Null
+foreach ($name in @('COPYING', 'COPYING.APACHE', 'COPYING.BSD2', 'COPYING.UCD')) {
+  $source = Join-Path $Esrc $name
+  if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "espeak source missing $name" }
+  Copy-Item -Force -LiteralPath $source -Destination (Join-Path $licences $name)
 }
 $checker = Join-Path $Here 'check_helper.py'
 Invoke-Exe $Vp @($checker, 'manifest', '--dir', $dist, '--target', $Target, '--version', $Version)

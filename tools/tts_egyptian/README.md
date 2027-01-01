@@ -7,9 +7,10 @@ and `NOTICE`. No binary, model, dictionary or lexicon data belongs in git.
 
 ## Upstream components built into the helper
 
-- `tiny-voca-neural-egyptian-code-switching` — model, training code and
-  `arz_frontend`, by oddadmix, Apache-2.0. fp32 ONNX export of the released
-  checkpoint, 24 kHz, `max_tokens` 512, `max_frames` 3000.
+- `tiny-voca-neural-egyptian-code-switching` — model weights and
+  `arz_frontend` by oddadmix; training code and acoustic-model architecture
+  from tiny-voca by Muhammed Nazeem (n4ze3m); Apache-2.0. fp32 ONNX export
+  of the released checkpoint, 24 kHz, `max_tokens` 512, `max_frames` 3000.
 - `dizione` English phonemizer, by n4ze3m, Apache-2.0, with phonemizer data
   pinned to CMUdict commit `74790861f652b15e4ac49015a90074ad62a27690`
   (sha256 `81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22`)
@@ -30,9 +31,8 @@ and `NOTICE`. No binary, model, dictionary or lexicon data belongs in git.
 
 ## Exact upstream revisions and checksums
 
-The build copies kept outside git (`voice-samples-20261231/trial-1330`, and
-`voice-samples-20261231/model-eg` for the training checkpoint) carry no `.git`
-metadata, so their upstream commit revisions cannot be known from them. The
+The copies the build was developed from carry no `.git` metadata, so their
+upstream commit revisions cannot be known from them. The
 model repository files (`code/`, `phonemizer/`, the ONNX model) and
 `espeak-ng-arz.tar.gz` (which also carries the `tools-arz` tree) are the same
 content as Hugging Face commit `608ae27657690b44f18559a44f68b743e7c5604e`;
@@ -88,27 +88,28 @@ clause borders (commas and the like, then at word boundaries) before synthesis.
 
 Two build scripts fetch every input from its pinned origin, build the helper
 and run the checker, writing `eghelper-1.0.0-<target>.tar.gz` and
-`eghelper-1.0.0-<target>.check.json` into `tools/tts_egyptian/dist/`:
+`eghelper-1.0.0-<target>.check.json` into the `dist/` folder beside the
+scripts (run from this folder):
 
-| Target | Script | Runner | onnxruntime |
+| Target | Script | Build host | onnxruntime |
 | --- | --- | --- | --- |
-| `macos-arm64` | `build_helper.sh --target macos-arm64` | `macos-26` | 1.32.0 |
-| `macos-x64` | `build_helper.sh --target macos-x64` | `macos-15-intel` | 1.23.2 |
-| `linux-x64` | `build_helper.sh --target linux-x64` | `ubuntu-24.04` | 1.32.0 |
-| `linux-arm64` | `build_helper.sh --target linux-arm64` | `ubuntu-24.04-arm` | 1.32.0 |
-| `windows-x64` | `build_helper.ps1 -Target windows-x64` | `windows-2025` | 1.32.0 |
+| `macos-arm64` | `./build_helper.sh --target macos-arm64` | macOS (Apple silicon) | 1.32.0 |
+| `macos-x64` | `./build_helper.sh --target macos-x64` | macOS (Intel) | 1.23.2 |
+| `linux-x64` | `./build_helper.sh --target linux-x64` | Ubuntu 24.04 | 1.32.0 |
+| `linux-arm64` | `./build_helper.sh --target linux-arm64` | Ubuntu 24.04 (arm64) | 1.32.0 |
+| `windows-x64` | `./build_helper.ps1 -Target windows-x64` | Windows Server 2025 | 1.32.0 |
 
 ```sh
-tools/tts_egyptian/build_helper.sh --target macos-arm64 [--work <dir>] [--out <dir>]
-pwsh tools/tts_egyptian/build_helper.ps1 -Target windows-x64 [-Work <dir>] [-Out <dir>]
+./build_helper.sh --target macos-arm64 [--work <dir>] [--out <dir>]
+pwsh ./build_helper.ps1 -Target windows-x64 [-Work <dir>] [-Out <dir>]
 ```
 
 The build host must be the target platform. On Windows the CMake generator
 names an installed Visual Studio: `Visual Studio 17 2022` whenever that version
 is installed (the CI runner), otherwise `Visual Studio 18 2026` when that is the
 only one (a newer host). The scripts install nothing
-outside their working directory (`--work` / `-Work`, default
-`tools/tts_egyptian/build/<target>`). Choose a dedicated directory: a rerun
+outside their working directory (`--work` / `-Work`, default the `build/`
+folder beside the scripts). Choose a dedicated directory: a rerun
 replaces its build subdirectories, and first use refuses to remove an existing
 subdirectory with one of those names. Python 3.13.9 comes from a pinned
 `python-build-standalone` archive, the wheels
@@ -119,7 +120,7 @@ byte-stable; the uncompressed content is sha256
 `949b30bb394e06c7f5f898384c2827492346f34ab6e81be87b94d6bd6279caf7`) and the
 spec runs with `APP_DIR`, `STAGE_DIR` and `CACHE_DIR`. The output folder is
 `<work>/dist/eghelper/eghelper` (`eghelper.exe` on Windows) beside
-`_internal/` and `manifest.json`. The Agent's configuration names the folder
+`_internal/`, `manifest.json` and the espeak `licences/` files. The Agent's configuration names the folder
 that holds the `eghelper` executable through `tts.egyptian_helper_dir`
 (`ModelAwareRuntimePolicy`).
 
@@ -159,7 +160,8 @@ path cannot round-trip through the ANSI code page, it answers
 archive: per-file digests and sizes against `manifest.json`, the executable
 bits of `eghelper` and `_internal/espeak/src/espeak-ng` inside the folder and
 inside the tar (0755), the archive digest and size, the lowest macOS version of
-every Mach-O binary, and one spoken Egyptian sentence that must not be silent.
+every Mach-O binary, the required `LICENSE`, `NOTICE` and espeak `licences/`
+files, and one spoken Egyptian sentence that must not be silent.
 
 `manifest.json` (inside the archive) carries `version`, `protocol`, `target`,
 `entry`, `executables`, and a `files` list with each file's `size` and
@@ -186,13 +188,7 @@ So the lowest true macOS version of the helper is **14.0** (arm64). Linux
 builds use the `manylinux_2_28` wheels (glibc ≥ 2.28) on `ubuntu-24.04`;
 Windows builds on `windows-2025` (x64, MSVC).
 
-## Manual workflow
-
-`.github/workflows/tts-helper-manual.yml` is started by hand only
-(`workflow_dispatch`, one `target` choice or `all`). It keeps a read-only
-token, reads no secret, publishes no release, is never referenced by `ci.yml`
-or `release.yml`, and uploads only the archive and its check report as workflow
-artifacts. Nothing binary, model or data belongs in git.
+## Running the spec by hand
 
 The inputs are not tracked: to run the spec by hand, point the three variables
 at the model repository checkout (with the ONNX model at its root), the espeak
@@ -202,5 +198,5 @@ PyInstaller 6.16.0 (its dependencies installed):
 ```sh
 APP_DIR=<model repo> STAGE_DIR=<stage with espeak/ and tools-arz/> CACHE_DIR=<cache with arz_frontend/tags-*.tsv.gz> \
 <python> -m PyInstaller --noconfirm --clean \
-  --distpath <out>/dist --workpath <out>/build tools/tts_egyptian/eghelper.spec
+  --distpath <out>/dist --workpath <out>/build ./eghelper.spec
 ```

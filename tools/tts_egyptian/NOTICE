@@ -11,8 +11,11 @@ Components bundled into the frozen helper, with author and licence:
    - Acoustic model and neural vocoder weights (5.73M parameters, two voices
      arzcs_male = 0 and arzcs_female = 1), its training code, and `arz_frontend`
      Python code.
-   - Author: oddadmix. Licence: Apache-2.0 for the weights and the Python code
-     (its README notes the bundled espeak-ng fork source is GPL-3.0).
+   - Egyptian model and `arz_frontend`: oddadmix. Training code and
+     acoustic-model architecture: tiny-voca by Muhammed Nazeem (n4ze3m),
+     as the model card credits it. Licence: Apache-2.0 for the weights and
+     the Python code (its README notes the bundled espeak-ng fork source
+     is GPL-3.0).
 2. tiny-voca architecture and `dizione` English phonemizer
    - Author: Muhammed Nazeem (n4ze3m). Licence: Apache-2.0.
 3. dizione phonemizer data (`phonemizer/` in the model repository)
@@ -30,7 +33,17 @@ Components bundled into the frozen helper, with author and licence:
      oddadmix.
    - Licence: GPL-3.0 (GPL version 3 or later). The fork binary and its
      `espeak-ng-data`, including `arz_dict`, and the `tools-arz` lexicon data
-     are included in the frozen helper.
+     are included in the frozen helper. The fork's own licence files
+     (`COPYING`, `COPYING.APACHE`, `COPYING.BSD2`, `COPYING.UCD`) travel
+     in the package archive under `licences/`.
+   - Some `tools-arz` lexicon entries (files `qaf`, `dhal`, `zah`, `theh`)
+     derive from WikiPron word lists sourced from Wiktionary. Credit:
+     WikiPron and the Wiktionary contributors,
+     https://en.wiktionary.org/wiki/Wiktionary:Copyrights — that material
+     is CC BY-SA 4.0 (Wiktionary also offers it under GFDL); CC BY-SA 4.0
+     may be included in a GPL-3.0 work, and it is used here under GPL-3.0.
+     The shipped packages contain neither `tools-arz/gold/` nor
+     `egyptian-tts/`.
    - Sanad patch `windows_espeak_has_include_next.patch` (this folder,
      GPL-3.0-only): a build-time modified work over the fork's compat shims,
      giving them a `__has_include_next` fallback for MSVC versions without
