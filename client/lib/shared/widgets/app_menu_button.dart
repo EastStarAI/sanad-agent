@@ -21,8 +21,16 @@ enum AppMenuAlign {
   /// Leading edge aligned with the button's leading edge.
   buttonStart,
 
-  /// Leading edge aligned with the screen start, [AppMenuMetrics.composerStartInset] from it.
-  screenStart,
+  /// Leading edge aligned with the button's leading edge, moved only as far
+  /// as needed to stay [AppMenuMetrics.composerStartInset] inside the anchor
+  /// box (the composer surface filling the chat column), so the menu never
+  /// crosses into a sidebar or panel beside the column. When the anchor is
+  /// narrower than the menu plus both insets, the screen margin bounds it.
+  /// When the anchor fills the screen (a phone or a narrow window, where the
+  /// button sits behind the row's leading controls), the menu keeps the
+  /// approved placement [AppMenuMetrics.composerStartInset] from the screen
+  /// start edge instead.
+  buttonStartInAnchor,
 }
 
 /// The one small-menu button: a [PopupMenuButton] that shows the shared glass
@@ -271,12 +279,29 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
     final cap = math.max(0.0, anchor.top - gap - AppMenuMetrics.screenMargin - media.padding.top);
     final height = math.min(AppMenuMetrics.panelHeight(context, menu, width), cap);
     final top = anchor.top - gap - height;
-    final minLeft = AppMenuMetrics.screenMargin + media.padding.left;
-    final maxLeft = math.max(
+    var minLeft = AppMenuMetrics.screenMargin + media.padding.left;
+    var maxLeft = math.max(
       minLeft,
       overlayBox.size.width - AppMenuMetrics.screenMargin - media.padding.right - width,
     );
     final direction = Directionality.of(context);
+    // The anchor stands beside the screen's start edge only when a sidebar
+    // or panel sits next to the chat column. While the anchor fills the
+    // screen (phone, narrow window) the screen-start placement below is
+    // the approved picture and must not move.
+    final anchorStartInset = direction == TextDirection.rtl
+        ? overlayBox.size.width - media.padding.right - anchor.right
+        : anchor.left - media.padding.left;
+    final anchorBesideScreen = anchorStartInset > AppMenuMetrics.composerStartInset;
+    if (widget.openAboveAlign == AppMenuAlign.buttonStartInAnchor &&
+        anchorBesideScreen &&
+        anchor.width >= width + 2 * AppMenuMetrics.composerStartInset) {
+      // Stay inside the anchor (the chat column's composer surface) as well
+      // as on screen: intersect both bounds, moved only as far as needed.
+      minLeft = math.max(minLeft, anchor.left + AppMenuMetrics.composerStartInset);
+      maxLeft = math.min(maxLeft, anchor.right - AppMenuMetrics.composerStartInset - width);
+      if (maxLeft < minLeft) maxLeft = minLeft;
+    }
     late double left;
     switch (widget.openAboveAlign) {
       case AppMenuAlign.center:
@@ -287,10 +312,16 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
             ? button.localToGlobal(Offset.zero, ancestor: overlayBox) & button.size
             : anchor;
         left = direction == TextDirection.rtl ? buttonRect.right - width : buttonRect.left;
-      case AppMenuAlign.screenStart:
-        left = direction == TextDirection.rtl
-            ? overlayBox.size.width - media.padding.right - AppMenuMetrics.composerStartInset - width
-            : media.padding.left + AppMenuMetrics.composerStartInset;
+      case AppMenuAlign.buttonStartInAnchor:
+        final button = _cachedButtonRenderBox;
+        final buttonRect = button != null && button.attached
+            ? button.localToGlobal(Offset.zero, ancestor: overlayBox) & button.size
+            : anchor;
+        left = anchorBesideScreen
+            ? (direction == TextDirection.rtl ? buttonRect.right - width : buttonRect.left)
+            : (direction == TextDirection.rtl
+                  ? overlayBox.size.width - media.padding.right - AppMenuMetrics.composerStartInset - width
+                  : media.padding.left + AppMenuMetrics.composerStartInset);
     }
     left = left.clamp(minLeft, maxLeft).toDouble();
     final right = math.max(0.0, overlayBox.size.width - left - width);
@@ -436,4 +467,3 @@ class _AppMenuButtonState<T> extends PopupMenuButtonState<T> {
     );
   }
 }
-

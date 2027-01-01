@@ -250,6 +250,19 @@ void main() {
             _routerMaiFlashModel,
           ]),
         );
+        final modelCounts = {
+          for (final m in (router['models'] as List).cast<Map>())
+            m['id'] as String: m['voice_count'] as int?,
+        };
+        expect(modelCounts[kOpenRouterDefaultModel], 30);
+        expect(modelCounts[_routerMaiModel], 97);
+        expect(modelCounts[_routerMaiFlashModel], 97);
+        expect(
+          modelCounts.entries
+              .where((entry) => entry.key.startsWith('google/'))
+              .map((entry) => entry.value),
+          everyElement(30),
+        );
       },
     );
     test('lists the local model and only usable voice providers', () async {
@@ -304,6 +317,10 @@ void main() {
         );
         expect(eleven['voice_count'], isNull);
         expect(eleven['models'], isNotEmpty);
+        expect(
+          (eleven['models'] as List).cast<Map>().map((m) => m['voice_count']),
+          everyElement(isNull),
+        );
       },
     );
 
@@ -751,9 +768,8 @@ void main() {
               envelope: envelope['request_id'],
               origin: (envelope['delivery'] as Map)['request_id'],
             ));
-            tapOf(
-              client,
-            ).add((event: envelope['event'] as String, payload: answer));
+            tapOf(client)
+                .add((event: envelope['event'] as String, payload: answer));
           },
         );
 
@@ -774,9 +790,10 @@ void main() {
       fail('timed out waiting for $why');
     }
 
-    String wire(Object client) => tapOf(
-      client,
-    ).map((e) => '${e.event} ${jsonEncode(e.payload)}').join('\n');
+    String wire(Object client) =>
+        tapOf(client)
+            .map((e) => '${e.event} ${jsonEncode(e.payload)}')
+            .join('\n');
 
     setUp(() {
       store = _FakeVoiceStore(home);
