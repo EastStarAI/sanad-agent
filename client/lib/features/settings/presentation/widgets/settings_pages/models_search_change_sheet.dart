@@ -333,6 +333,7 @@ class _SearchPickerState extends State<_SearchPicker> {
     return PickerWindow(
       title: Text(l10n.modelsTaskSearch),
       isSheet: widget.isSheet,
+      fitContent: true,
       isUpdating: settings != null && _updating,
       onRefresh: () => unawaited(_reload()),
       refreshTooltip: l10n.pickerRefresh,

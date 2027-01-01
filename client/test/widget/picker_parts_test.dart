@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ClipRRectLayer, ContainerLayer, Layer, RenderObject;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
@@ -234,6 +235,85 @@ void main() {
         matching: find.byType(ClipRRect),
       ),
       findsWidgets,
+    );
+  });
+
+  testWidgets('provider header draws its 1px line even when not stuck', (tester) async {
+    await tester.pumpWidget(
+      _app(const PickerProviderHeader(name: 'ChatGPT', countLabel: '5')),
+    );
+    final header = tester.widget<Container>(
+      find
+          .descendant(
+            of: find.byType(PickerProviderHeader),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    final border = (header.decoration! as BoxDecoration).border! as Border;
+    expect(border.bottom.width, 1);
+    expect(border.bottom.color.a, closeTo(0.5, 0.01));
+  });
+
+  testWidgets('PickerGroup does not duplicate the provider header line', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        const PickerGroup(
+          header: PickerProviderHeader(name: 'ChatGPT'),
+          children: [PickerRow(title: 'gpt-6.2-sol')],
+        ),
+      ),
+    );
+    expect(find.byType(Divider), findsNothing);
+  });
+
+  testWidgets('picker group card clips rows in a rounded clip layer, not a canvas clip', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        CustomScrollView(
+          slivers: [
+            SliverPickerGroup(
+              itemCount: 2,
+              itemBuilder: (_, i) => PickerRow(
+                title: 'row $i',
+                selected: i == 0,
+                onTap: _noop,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    // A canvas clip never reaches the layers rows paint for hover/focus, so
+    // the card must clip through an actual ClipRRectLayer over the whole
+    // group (all four corners rounded while the group is fully on screen).
+    final clips = <ClipRRectLayer>[];
+    void walk(Layer layer) {
+      if (layer is ClipRRectLayer) clips.add(layer);
+      if (layer is ContainerLayer) {
+        for (Layer? child = layer.firstChild; child != null; child = child.nextSibling) {
+          walk(child);
+        }
+      }
+    }
+
+    // Walk every layer ancestors of the group own, from the group up to the
+    // root render object (most ancestors own no layer of their own).
+    RenderObject? node = tester.renderObject(find.byType(SliverPickerGroup).first);
+    while (node != null) {
+      final layer = node.debugLayer;
+      if (layer != null) walk(layer);
+      node = node.parent;
+    }
+    bool isGroupClip(ClipRRectLayer clip) {
+      final r = clip.clipRRect;
+      return r != null && r.height > 80 && r.tlRadiusX == 14 && r.blRadiusX == 14;
+    }
+
+    expect(
+      clips.any(isGroupClip),
+      isTrue,
+      reason: 'chosen first/last row tint and ink must stay inside the card corners',
     );
   });
 
