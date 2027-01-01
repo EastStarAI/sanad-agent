@@ -30,6 +30,31 @@ void main() {
       ]);
     });
 
+    test('parses input_kinds into the model object (Task 1430)', () {
+      final dto = ModelCacheModelDto.fromJson({
+        'id': 'gpt-test',
+        'input_kinds': {'image': true, 'pdf': false},
+      });
+
+      expect(dto.inputKinds, {'image': true, 'pdf': false});
+      expect(dto.supportsImageInput, isTrue);
+      expect(dto.toJson()['input_kinds'], {'image': true, 'pdf': false});
+    });
+
+    test('input_kinds absent or malformed means unknown, never a guess', () {
+      final absent = ModelCacheModelDto.fromJson({'id': 'gpt-test'});
+      expect(absent.inputKinds, isEmpty);
+      expect(absent.supportsImageInput, isNull);
+      expect(absent.toJson().containsKey('input_kinds'), isFalse);
+
+      final malformed = ModelCacheModelDto.fromJson({
+        'id': 'gpt-test',
+        'input_kinds': {'image': 'yes', 'pdf': 1},
+      });
+      expect(malformed.inputKinds, isEmpty);
+      expect(malformed.supportsImageInput, isNull);
+    });
+
     test('falls back to legacy supports_reasoning flag', () {
       final dto = ModelCacheModelDto.fromJson({
         'value': 'gpt-test',

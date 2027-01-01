@@ -90,13 +90,24 @@ class ModelCacheModelDto {
   final bool supportsReasoningOutput;
   final ThinkingControlDescriptorDto? thinkingControl;
 
+  /// Per-kind input support answered by the Agent (Task 1430): `bool` per
+  /// kind wire name (`image`, `pdf`, ...), holding only kinds with evidence.
+  /// Empty for an older Agent or an unanswered model — unknown, never a
+  /// guess from the model name.
+  final Map<String, bool> inputKinds;
+
   const ModelCacheModelDto({
     required this.id,
     this.name,
     this.ownedBy,
     this.supportsReasoningOutput = false,
     this.thinkingControl,
+    this.inputKinds = const {},
   });
+
+  /// Whether the model takes pictures: `true`/`false` when the Agent
+  /// answered, `null` when unknown (absent field or an older Agent).
+  bool? get supportsImageInput => inputKinds['image'];
 
   factory ModelCacheModelDto.fromJson(Map<String, dynamic> json) {
     final thinkingRaw = json['thinking_control'];
@@ -113,7 +124,17 @@ class ModelCacheModelDto {
               Map<String, dynamic>.from(thinkingRaw),
             )
           : null,
+      inputKinds: _inputKindsFromJson(json['input_kinds']),
     );
+  }
+
+  static Map<String, bool> _inputKindsFromJson(Object? raw) {
+    if (raw is! Map) return const {};
+    return {
+      for (final entry in raw.entries)
+        if (entry.key is String && entry.value is bool)
+          entry.key as String: entry.value as bool,
+    };
   }
 
   Map<String, dynamic> toJson() => {
@@ -122,6 +143,7 @@ class ModelCacheModelDto {
     if (ownedBy != null) 'owned_by': ownedBy,
     'supports_reasoning_output': supportsReasoningOutput,
     if (thinkingControl != null) 'thinking_control': thinkingControl!.toJson(),
+    if (inputKinds.isNotEmpty) 'input_kinds': inputKinds,
   };
 
   @override
@@ -152,12 +174,14 @@ class RecentModelDto {
 
   Map<String, dynamic> toJson() => {
     'instance_id': instanceId,
-    if (instanceDisplayName != null) 'instance_display_name': instanceDisplayName,
+    if (instanceDisplayName != null)
+      'instance_display_name': instanceDisplayName,
     'model_id': modelId,
     if (selectedAt != null) 'selected_at': selectedAt,
   };
 
-  String get label => instanceDisplayName != null ? '$instanceDisplayName / $modelId' : modelId;
+  String get label =>
+      instanceDisplayName != null ? '$instanceDisplayName / $modelId' : modelId;
 }
 
 class ModelCacheSnapshotDto {
@@ -180,7 +204,9 @@ class ModelCacheSnapshotDto {
             .toList() ??
         const <ModelCacheInstanceDto>[];
     final recent =
-        (json['recent'] as List?)?.map((e) => RecentModelDto.fromJson(e as Map<String, dynamic>)).toList() ??
+        (json['recent'] as List?)
+            ?.map((e) => RecentModelDto.fromJson(e as Map<String, dynamic>))
+            .toList() ??
         const <RecentModelDto>[];
     return ModelCacheSnapshotDto(
       instances: instances,
@@ -213,7 +239,10 @@ class ModelCacheUpdateEvent {
   bool get isUpdated => status == 'updated';
   bool get isFailed => status == 'failed';
 
-  factory ModelCacheUpdateEvent.fromJson(Map<String, dynamic> json, {String? deviceId}) {
+  factory ModelCacheUpdateEvent.fromJson(
+    Map<String, dynamic> json, {
+    String? deviceId,
+  }) {
     final rawPayload = json['payload'];
     final payload = rawPayload is Map<String, dynamic>
         ? rawPayload
@@ -234,9 +263,11 @@ class ModelCacheUpdateEvent {
     final String? resolvedDeviceId;
     if (deviceId != null && deviceId.trim().isNotEmpty) {
       resolvedDeviceId = deviceId.trim();
-    } else if (json['device_id'] is String && (json['device_id'] as String).trim().isNotEmpty) {
+    } else if (json['device_id'] is String &&
+        (json['device_id'] as String).trim().isNotEmpty) {
       resolvedDeviceId = (json['device_id'] as String).trim();
-    } else if (json['hardware_id'] is String && (json['hardware_id'] as String).trim().isNotEmpty) {
+    } else if (json['hardware_id'] is String &&
+        (json['hardware_id'] as String).trim().isNotEmpty) {
       resolvedDeviceId = (json['hardware_id'] as String).trim();
     } else {
       resolvedDeviceId = null;
@@ -249,7 +280,10 @@ class ModelCacheUpdateEvent {
     );
   }
 
-  static ModelCacheUpdateEvent? tryParse(Map<String, dynamic> json, {String? deviceId}) {
+  static ModelCacheUpdateEvent? tryParse(
+    Map<String, dynamic> json, {
+    String? deviceId,
+  }) {
     try {
       return ModelCacheUpdateEvent.fromJson(json, deviceId: deviceId);
     } catch (_) {

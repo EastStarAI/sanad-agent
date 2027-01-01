@@ -22,6 +22,11 @@ class ProviderModelProjection {
     List<dynamic> cachedModels, {
     required String templateId,
     required String protocol,
+    Map<String, bool>? Function(
+      String modelId,
+      Map<String, Object?> modelMetadata,
+    )?
+    inputKindsFor,
   }) {
     return cachedModels
         .where(ProviderAbility.mayOfferForChat)
@@ -31,19 +36,44 @@ class ProviderModelProjection {
           }
           final map = Map<String, dynamic>.from(entry);
           final rawValue = map['value']?.toString();
-          if (rawValue == null || rawValue.isEmpty) {
-            return normalizeModelEntry(map);
-          }
-          return normalizeModelEntry({
+          final normalized = normalizeModelEntry({
             ...map,
-            'value': ProviderModelId.normalize(
-              templateId: templateId,
-              protocol: protocol,
-              rawModelId: rawValue,
-            ),
+            if (rawValue != null && rawValue.isNotEmpty)
+              'value': ProviderModelId.normalize(
+                templateId: templateId,
+                protocol: protocol,
+                rawModelId: rawValue,
+              ),
           });
+          // Task 1430: attach the answered input kinds computed from the
+          // metadata this projection already holds. An empty answer omits
+          // the field entirely, which the Client reads as unknown.
+          if (inputKindsFor != null) {
+            final modelId = normalized['value']?.toString() ?? '';
+            final kinds = inputKindsFor(modelId, _metadataOf(map));
+            if (kinds != null && kinds.isNotEmpty) {
+              normalized['input_kinds'] = kinds;
+            }
+          }
+          return normalized;
         })
         .toList(growable: false);
+  }
+
+  /// The endpoint metadata the capability tiers read, mirroring
+  /// `ModelOption.fromJson`: the declared `model_metadata` when present,
+  /// else the entry itself minus the DTO and snapshot-only keys.
+  static Map<String, Object?> _metadataOf(Map<String, dynamic> entry) {
+    final declared = entry['model_metadata'];
+    if (declared is Map) {
+      return declared.map(
+        (key, value) => MapEntry(key.toString(), value as Object?),
+      );
+    }
+    return Map<String, Object?>.from(entry)
+      ..remove('thinking_control')
+      ..remove('model_metadata')
+      ..remove('input_kinds');
   }
 
   /// Projects one cached model onto the `model.snapshot_result` contract.

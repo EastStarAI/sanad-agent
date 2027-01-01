@@ -24,5 +24,39 @@ void main() {
     // The existing normalizations are untouched.
     expect(entry['id'], 'deepseek-v4.1-flash');
     expect(entry['name'], 'Deepseek V4.1 Flash');
+    expect(entry.containsKey('input_kinds'), isFalse);
+  });
+
+  test('attaches input_kinds from the resolver callback (Task 1430)', () {
+    final projected = ProviderModelProjection.normalizeCachedModels(
+      [
+        {
+          'value': 'vision-model',
+          'label': 'Vision Model',
+          'model_metadata': {
+            'modalities': {
+              'input': ['text', 'image'],
+            },
+          },
+        },
+        {
+          'value': 'mystery-model',
+          'label': 'Mystery Model',
+          'model_metadata': <String, Object?>{},
+        },
+      ],
+      templateId: 'openai',
+      protocol: 'openai',
+      inputKindsFor: (modelId, metadata) =>
+          modelId == 'vision-model' ? {'image': true, 'pdf': false} : const {},
+    );
+
+    final vision = projected[0] as Map<String, dynamic>;
+    expect(vision['input_kinds'], {'image': true, 'pdf': false});
+    // The raw metadata stays Agent-internal even when kinds are attached.
+    expect(vision.containsKey('model_metadata'), isFalse);
+
+    final mystery = projected[1] as Map<String, dynamic>;
+    expect(mystery.containsKey('input_kinds'), isFalse);
   });
 }
