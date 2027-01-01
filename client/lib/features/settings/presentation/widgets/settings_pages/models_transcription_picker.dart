@@ -40,6 +40,7 @@ Future<bool> showTranscriptionPicker(
   BuildContext context, {
   required DeviceConfig device,
   required DictationCubit cubit,
+  bool fromSettings = false,
   List<ProviderPageProviderDto>? providers,
   bool showGroqAddKey = false,
   bool showDeepgramAddKey = false,
@@ -53,6 +54,7 @@ Future<bool> showTranscriptionPicker(
       device: device,
       cubit: cubit,
       isSheet: isSheet,
+      fromSettings: fromSettings,
       providers: providers,
       showGroqAddKey: showGroqAddKey,
       showDeepgramAddKey: showDeepgramAddKey,
@@ -119,6 +121,7 @@ class TranscriptionPicker extends StatefulWidget {
     required this.device,
     required this.cubit,
     this.isSheet = false,
+    this.fromSettings = false,
     this.providers,
     this.showGroqAddKey = false,
     this.showDeepgramAddKey = false,
@@ -129,6 +132,7 @@ class TranscriptionPicker extends StatefulWidget {
   final DeviceConfig device;
   final DictationCubit cubit;
   final bool isSheet;
+  final bool fromSettings;
 
   /// Connected providers when the opener already read the page; null makes
   /// the window read them itself.
@@ -451,10 +455,13 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   void _openProviderSettings() {
     final router = GoRouter.maybeOf(context);
     _popPicker(false);
-    if (router == null) return;
+    if (widget.fromSettings || router == null) return;
     unawaited(
       router.push(
-        '${AppRoutes.settings}?section=providers&device_id=${widget.device.id}',
+        Uri(
+          path: AppRoutes.settings,
+          queryParameters: {'section': 'providers', 'device_id': widget.device.id},
+        ).toString(),
       ),
     );
   }

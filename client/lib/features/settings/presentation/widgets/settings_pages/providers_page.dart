@@ -354,6 +354,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       context,
       device: widget.device,
       cubit: cubit,
+      fromSettings: true,
       providers: page == null ? const [] : _transcriptionProviders(page),
       showGroqAddKey: page != null && !page.providers.any((provider) => provider.templateId == 'groq'),
       onAddGroqKey: () => unawaited(
