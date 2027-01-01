@@ -640,6 +640,135 @@ void main() {
     expect(find.text(l10nOf(tester).modelsNotChosenYet), findsNothing);
   });
 
+  // Task 1426: returning from Manage re-reads the page quietly. While
+  // that read is in flight the on-screen content, the scroll offset and
+  // the active filter stay; only a device with no content yet (or a
+  // device change) shows the full loading view.
+  testWidgets('return from Manage keeps content, filter and scroll while re-reading', (
+    tester,
+  ) async {
+    final setup = FakeProviderSetup(templates: providerTemplates(), instances: instanceJsons());
+    final result = await pumpModelsPage(tester, setup: setup, size: const Size(1400, 900));
+    await tester.tap(find.byKey(ModelsPageKeys.filter('chat')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    await tester.ensureVisible(find.byKey(ModelsPageKeys.providerAction('go')));
+    await tester.pump();
+    final scrollable = find.descendant(of: find.byType(PageFrame), matching: find.byType(Scrollable));
+    double offset() => tester.state<ScrollableState>(scrollable.first).position.pixels;
+    final before = offset();
+    expect(before, greaterThan(0));
+
+    final gate = Completer<Map<String, dynamic>>();
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete(modelsPayload(page: pageJson()));
+    });
+    result.commands.gate = gate;
+    await tester.tap(find.byKey(ModelsPageKeys.providerAction('go')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ProviderManagePage), findsOneWidget);
+
+    await tester.tap(find.byKey(ProviderManageKeys.back));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump();
+    // The second read is still in flight: no loading view, same place.
+    expect(find.byKey(ModelsPageKeys.loading), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('go')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing, reason: 'the chat filter stays');
+    expect(offset(), closeTo(before, 0.5));
+
+    gate.complete(modelsPayload(page: pageJson()));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.loading), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('go')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    expect(offset(), closeTo(before, 0.5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a provider deleted in Manage disappears on return; a rename shows in place', (
+    tester,
+  ) async {
+    final result = await pumpModelsPage(
+      tester,
+      setup: FakeProviderSetup(templates: providerTemplates(), instances: instanceJsons()),
+    );
+    expect(find.byKey(ModelsPageKeys.providerRow('go')), findsOneWidget);
+    expect(find.text('Ollama'), findsOneWidget);
+
+    final page = pageJson();
+    final providers = (page['providers'] as List).cast<Map<String, dynamic>>();
+    providers.removeWhere((provider) => provider['id'] == 'go');
+    providers.firstWhere((provider) => provider['id'] == 'ollama')['name'] = 'Ollama Local';
+    result.commands.response = modelsPayload(page: page);
+
+    await tester.tap(find.byKey(ModelsPageKeys.providerAction('go')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ProviderManagePage), findsOneWidget);
+    await tester.tap(find.byKey(ProviderManageKeys.back));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('go')), findsNothing);
+    expect(find.text('Ollama Local'), findsOneWidget);
+    expect(find.text('Ollama'), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('switching device shows the loading view while the new device reads', (
+    tester,
+  ) async {
+    final commands = FakeModelsCommands(response: modelsPayload(page: pageJson()));
+    tester.view.physicalSize = const Size(1400, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final deviceA = DeviceConfig(id: 'dev-a', name: 'Desk A');
+    final deviceB = DeviceConfig(id: 'dev-b', name: 'Desk B');
+    ProvidersPage pageFor(DeviceConfig device) => ProvidersPage(
+      key: const ValueKey('providers-page-device-switch'),
+      device: device,
+      pageClient: ProviderPageClient(commands),
+      settingsClient: FakeModelsSettings(),
+      providerSetupClient: FakeProviderSetup(instances: const []),
+    );
+    await pumpTestApp(tester, child: pageFor(deviceA));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.taskRow('chat')), findsOneWidget);
+
+    final gate = Completer<Map<String, dynamic>>();
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete(modelsPayload(page: pageJson()));
+    });
+    commands.gate = gate;
+    await pumpTestApp(tester, child: pageFor(deviceB));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.loading), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.taskRow('chat')), findsNothing);
+    expect(find.text(l10nOf(tester).modelsAndProvidersCaption('Desk B')), findsOneWidget);
+
+    gate.complete(modelsPayload(page: pageJson()));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.loading), findsNothing);
+    expect(find.byKey(ModelsPageKeys.taskRow('chat')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Arabic locale renders the page copy in RTL', (tester) async {
     await pumpModelsPage(tester, locale: const Locale('ar'));
     final context = tester.element(find.byType(ProvidersPage));

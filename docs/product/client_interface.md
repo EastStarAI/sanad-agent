@@ -585,7 +585,13 @@ ready, or cloud. Usage loads after the list itself through the shared usage
 owner — one request per supported provider per page opening, whether or not
 another page covers the list, a cached snapshot shown at once, and no silent
 retry of an already failed row when returning from Manage — so returning
-from Manage after a relink or a delete shows the new state. **Manage**
+from Manage after a relink or a delete shows the new state. Returning from
+Manage, the Sanad models page, a Change sheet or Add provider re-reads the
+list quietly: the content on screen, the scroll position and the active
+filter stay while the answer arrives, and the new answer replaces them in
+place (a failed quiet read keeps the on-screen content; the full loading
+view appears only before the first answer for a device or on a device
+change). **Manage**
 opens the provider manage page for that instance, **Models** the built-in
 Sanad models page, **Relink** a sign-in that needs auth, and **Complete** an
 unfinished setup: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here). When an account's usage reports that sign-in is required, its connection card shows red **Sign-in ended** with **Relink** and no green Connected mark, even if the stored instance is ready. A stored state of `needs_auth` on its own still shows **Sign in required**, and API-key connections never show **Sign-in ended**; the usage panel then keeps its message without a second reconnect button, a confirmed relink returns the card to **Connected**, and displaying the ended sign-in never changes the stored instance status; the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice, where a failed test shows as one short amber line carrying the reason alone in place of the green success line; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**

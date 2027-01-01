@@ -74,6 +74,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
   bool _savingFailover = false;
   String _activeFilter = 'all';
   int _loadGeneration = 0;
+  // The device whose page [_page] currently shows. A re-read for this
+  // device is quiet: the content on screen (and with it the scroll
+  // offset and the filter) stays while the new answer arrives.
+  String? _pageDeviceId;
 
   @override
   void initState() {
@@ -134,10 +138,16 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Future<void> _load() async {
     final generation = ++_loadGeneration;
     final device = widget.device;
+    // Quiet when this device already has content on screen: keep it
+    // mounted (scroll offset, filter and expanded parts survive) and
+    // swap the new answer in place. The full loading view is only for
+    // a device with no content yet or a device change.
+    final quiet = _page != null && _pageDeviceId == device.id;
     if (mounted) {
       setState(() {
-        _loading = true;
+        _loading = !quiet;
         _offline = false;
+        if (!quiet) _settings = null;
         _settingsLoading = true;
         _settingsError = false;
       });
@@ -148,10 +158,20 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (!_isCurrentLoad(generation, device)) return;
     setState(() {
       _loading = false;
-      _offline = snapshot == null;
-      _isOlderAgent = snapshot != null && snapshot.page == null;
-      _page = snapshot == null ? null : (snapshot.page ?? ProviderPageDto.chatOnlyFromInstances(snapshot.instances));
-      _activeFilter = 'all';
+      if (snapshot == null) {
+        // A failed quiet read keeps the content on screen; without
+        // content the existing offline place shows instead.
+        if (!quiet) {
+          _offline = true;
+          _page = null;
+        }
+      } else {
+        _offline = false;
+        _isOlderAgent = snapshot.page == null;
+        _page = snapshot.page ?? ProviderPageDto.chatOnlyFromInstances(snapshot.instances);
+        if (_pageDeviceId != device.id) _activeFilter = 'all';
+        _pageDeviceId = device.id;
+      }
     });
     // Usage loads after the page itself, through the cubit owner only:
     // one request per supported provider for this opening, covered or
