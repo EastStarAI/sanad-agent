@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// The composer's glass surface, shared by every card that must read as the
@@ -125,10 +126,15 @@ class ComposerSurface extends StatelessWidget {
       ),
       child: child,
     );
-    if (!blur) return surface;
-    return GlassBackdropFilter(
-      filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-      child: surface,
+    // The surface box is what the thinking and permission menus anchor above:
+    // they open a fixed gap over it and never cover it.
+    return AppMenuAnchor(
+      child: blur
+          ? GlassBackdropFilter(
+              filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+              child: surface,
+            )
+          : surface,
     );
   }
 }

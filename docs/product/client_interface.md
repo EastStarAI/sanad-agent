@@ -623,8 +623,12 @@ is not runtime-ready, and the count of shown models (`shown of total` while a
 group is folded, the total once all are shown). Each group shows five models
 then **Load more** (**Show less** to fold); models are ordered by recent use,
 search filters by model name and lists every match with no folding, arrow keys
-move the highlight, Enter picks it, and the row's trailing sign slot stays free
-for the model picture badge. Exactly one check appears in the window: on the
+move the highlight, Enter picks it, and a model row's trailing sign slot
+carries the picture badge (a small square frame with a picture glyph) when
+the Agent answered that the model accepts images — in the provider group and
+in the recently-used rows, before the check, nothing for no or unknown; its
+meaning is the localized "Supports pictures" line on hover, long press, and
+for a screen reader. Exactly one check appears in the window: on the
 chosen provider and its chosen model. The chosen provider comes first in the
 Settings chat window without reordering the others, and the chosen model row
 keeps the **Used now** line.

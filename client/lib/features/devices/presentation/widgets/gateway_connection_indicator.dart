@@ -5,6 +5,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/devices/domain/models/gateway_connection_status.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
@@ -20,36 +22,48 @@ class GatewayConnectionIndicator extends StatelessWidget {
         final theme = Theme.of(context);
         final isHealthy = status.isLocalConnected || status.isCloudReady;
 
-        return PopupMenuButton<GatewayConnectionAction>(
+        return AppMenuButton<GatewayConnectionAction>(
           tooltip: AppLocalizations.of(context)!.gatewayConnection,
           onSelected: (action) => _handleAction(context, action),
-          itemBuilder: (context) => [
-            PopupMenuItem<GatewayConnectionAction>(
-              enabled: false,
-              child: _GatewayStatusRow(
-                label: AppLocalizations.of(context)!.localGatewayLabel,
-                value: status.localGateway.displayLabel,
-                connected: status.localGateway == LocalGatewayStatus.connected,
-              ),
-            ),
-            PopupMenuItem<GatewayConnectionAction>(
-              enabled: false,
-              child: _GatewayStatusRow(
-                label: AppLocalizations.of(context)!.sanadGatewayLabel,
-                value: status.sanadGateway.displayLabel,
-                connected:
-                    status.sanadGateway == SanadGatewayStatus.connected ||
-                    status.sanadGateway == SanadGatewayStatus.authenticatedWithDevices,
-              ),
-            ),
-            if (status.actions.isNotEmpty) const PopupMenuDivider(),
-            ...status.actions.map(
-              (action) => PopupMenuItem<GatewayConnectionAction>(
-                value: action,
-                child: Text(action.label),
-              ),
-            ),
-          ],
+          menuBuilder: (context) {
+            final l10n = AppLocalizations.of(context)!;
+            final scheme = Theme.of(context).colorScheme;
+            final muted = AppGlass.mutedInk(context);
+            final cloudConnected =
+                status.sanadGateway == SanadGatewayStatus.connected ||
+                status.sanadGateway == SanadGatewayStatus.authenticatedWithDevices;
+            return AppMenu<GatewayConnectionAction>(
+              entries: [
+                AppMenuItem<GatewayConnectionAction>(
+                  enabled: false,
+                  label: l10n.localGatewayLabel,
+                  details: [AppMenuDetail(status.localGateway.displayLabel)],
+                  leading: Icon(
+                    status.localGateway == LocalGatewayStatus.connected
+                        ? Icons.check_circle
+                        : Icons.radio_button_unchecked,
+                    size: 20,
+                    color: status.localGateway == LocalGatewayStatus.connected ? scheme.primary : muted,
+                  ),
+                ),
+                AppMenuItem<GatewayConnectionAction>(
+                  enabled: false,
+                  label: l10n.sanadGatewayLabel,
+                  details: [AppMenuDetail(status.sanadGateway.displayLabel)],
+                  leading: Icon(
+                    cloudConnected ? Icons.check_circle : Icons.radio_button_unchecked,
+                    size: 20,
+                    color: cloudConnected ? scheme.primary : muted,
+                  ),
+                ),
+                if (status.actions.isNotEmpty) ...[
+                  const AppMenuDivider<GatewayConnectionAction>(),
+                  for (final action in status.actions)
+                    AppMenuItem<GatewayConnectionAction>(value: action, label: action.label),
+                ],
+              ],
+            );
+          },
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
@@ -105,46 +119,6 @@ class GatewayConnectionIndicator extends StatelessWidget {
       case GatewayConnectionAction.addDevice:
         unawaited(context.push(AppRoutes.addAgent));
     }
-  }
-}
-
-class _GatewayStatusRow extends StatelessWidget {
-  final String label;
-  final String value;
-  final bool connected;
-
-  const _GatewayStatusRow({
-    required this.label,
-    required this.value,
-    required this.connected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      children: [
-        Icon(
-          connected ? Icons.check_circle : Icons.radio_button_unchecked,
-          size: 16,
-          color: connected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            label,
-            style: TextStyle(
-              color: theme.colorScheme.onSurface,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-        Text(
-          value,
-          style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 12),
-        ),
-      ],
-    );
   }
 }
 

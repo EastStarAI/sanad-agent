@@ -6,6 +6,8 @@ import 'package:sanad_client/features/mcp/presentation/widgets/connector_entry_s
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_list_item.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_state_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 enum _ConnectorRowAction { showTools, signOut, remove }
 
@@ -369,7 +371,7 @@ class _OverflowMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    return PopupMenuButton<_ConnectorRowAction>(
+    return AppMenuButton<_ConnectorRowAction>(
       key: Key('connectors_overflow_${item.id}'),
       tooltip: l10n.connectorsMoreActions,
       icon: const Icon(Icons.more_horiz, size: 20),
@@ -378,48 +380,35 @@ class _OverflowMenu extends StatelessWidget {
         _ConnectorRowAction.signOut => onRevoke(),
         _ConnectorRowAction.remove => onRemove(),
       },
-      itemBuilder: (context) => [
-        if (canShowTools)
-          PopupMenuItem(
-            key: Key('connectors_menu_show_tools_${item.id}'),
-            value: _ConnectorRowAction.showTools,
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              leading: const Icon(Icons.visibility_outlined, size: 18),
-              title: Text(l10n.connectorsShowTools),
-            ),
-          ),
-        if (canSignOut)
-          PopupMenuItem(
-            key: Key('connectors_menu_sign_out_${item.id}'),
-            value: _ConnectorRowAction.signOut,
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              leading: const Icon(Icons.link_off, size: 18),
-              title: Text(l10n.connectorsSignOut),
-            ),
-          ),
-        if (canRemove)
-          PopupMenuItem(
-            key: Key('connectors_menu_remove_${item.id}'),
-            value: _ConnectorRowAction.remove,
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              leading: Icon(
-                Icons.delete_outline,
-                size: 18,
-                color: theme.colorScheme.error,
+      menuBuilder: (context) {
+        final muted = AppGlass.mutedInk(context);
+        return AppMenu<_ConnectorRowAction>(
+          entries: [
+            if (canShowTools)
+              AppMenuItem<_ConnectorRowAction>(
+                key: Key('connectors_menu_show_tools_${item.id}'),
+                value: _ConnectorRowAction.showTools,
+                label: l10n.connectorsShowTools,
+                leading: Icon(Icons.visibility_outlined, size: 20, color: muted),
               ),
-              title: Text(
-                l10n.mcpRemove,
-                style: TextStyle(color: theme.colorScheme.error),
+            if (canSignOut)
+              AppMenuItem<_ConnectorRowAction>(
+                key: Key('connectors_menu_sign_out_${item.id}'),
+                value: _ConnectorRowAction.signOut,
+                label: l10n.connectorsSignOut,
+                leading: Icon(Icons.link_off, size: 20, color: muted),
               ),
-            ),
-          ),
-      ],
+            if (canRemove)
+              AppMenuItem<_ConnectorRowAction>(
+                key: Key('connectors_menu_remove_${item.id}'),
+                value: _ConnectorRowAction.remove,
+                label: l10n.mcpRemove,
+                leading: Icon(Icons.delete_outline, size: 20, color: theme.colorScheme.error),
+                destructive: true,
+              ),
+          ],
+        );
+      },
     );
   }
 }

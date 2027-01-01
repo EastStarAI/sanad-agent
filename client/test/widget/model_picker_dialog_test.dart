@@ -384,6 +384,65 @@ void main() {
     expect(mainModelTexts, ['model-b2', 'model-b1', 'model-a2', 'model-a1']);
   });
 
+  // Task 1430 round 2: the approved picture sign shows only where the Agent
+  // answered image=yes — in the model row and the recent row — with its
+  // meaning on hover/long-press (Tooltip) and for a screen reader.
+  testWidgets('picture badge shows only for image=yes models, in model and recent rows', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    fakeClient.snapshotResult = ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: const [
+            ModelCacheModelDto(id: 'vision-model', inputKinds: {'image': true}),
+            ModelCacheModelDto(id: 'text-model', inputKinds: {'image': false}),
+            ModelCacheModelDto(id: 'mystery-model'),
+          ],
+        ),
+      ],
+      recent: const [
+        RecentModelDto(instanceId: 'provider-1', instanceDisplayName: 'Provider One', modelId: 'vision-model'),
+      ],
+    );
+    fakeClient.recentListResult = fakeClient.snapshotResult.recent;
+
+    await _openPicker(
+      tester,
+      onSelected: (_, __) async => true,
+      activeProviderId: 'provider-1',
+      activeModelId: 'vision-model',
+    );
+
+    // Recent row and provider-group row both carry the sign for yes.
+    expect(find.byKey(const Key('model_picture_badge_vision-model')), findsNWidgets(2));
+    // No and unknown answer nothing.
+    expect(find.byKey(const Key('model_picture_badge_text-model')), findsNothing);
+    expect(find.byKey(const Key('model_picture_badge_mystery-model')), findsNothing);
+    // The meaning rides the Tooltip (hover / long press) ...
+    expect(
+      find.byWidgetPredicate((w) => w is Tooltip && w.message == 'Supports pictures'),
+      findsNWidgets(2),
+    );
+    // ... and the semantics tree, so a screen reader reads it with the row.
+    expect(find.bySemanticsLabel(RegExp('Supports pictures')), findsWidgets);
+    // The chosen row keeps its one check beside the badge.
+    final chosenRow = find.ancestor(
+      of: find.byKey(const Key('model_title_vision-model')),
+      matching: find.byType(PickerRow),
+    );
+    expect(find.descendant(of: chosenRow, matching: find.byIcon(Icons.check_circle)), findsOneWidget);
+  });
+
   testWidgets('displays matching search results completely without limits or toggle buttons, and updates count', (
     tester,
   ) async {

@@ -185,6 +185,12 @@ class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
           source: inst.cacheStatus == 'fetched' ? 'cache' : 'empty',
           warning: inst.warning,
         ),
+        // Task 1430: carry the Agent's per-model input-kind answers into
+        // the picker groups; models with no evidence stay absent.
+        modelInputKinds: {
+          for (final m in inst.models)
+            if (m.inputKinds.isNotEmpty) m.id: m.inputKinds,
+        },
       );
     }).toList();
   }

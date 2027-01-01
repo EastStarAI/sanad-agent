@@ -476,6 +476,7 @@ class ComposerContainer extends StatelessWidget {
           capabilities: capabilities,
           inputSlice: inputSlice,
           activeAgent: agentSlice.activeAgent,
+          sessionId: sessionId,
           chipBuilder: (context, label, {required enabled}) => _buildThinkingModeChipShell(
             context,
             label: label,
@@ -502,6 +503,9 @@ class ComposerContainer extends StatelessWidget {
                 borderColor: borderColor,
                 onConfirmFullAccess: onConfirmFullAccess,
                 workspacePath: inputSlice.selectedWorkspace?.path,
+                deviceId: agentSlice.activeAgent?.id,
+                sessionId: sessionId,
+                workspaceId: inputSlice.selectedWorkspace?.id,
               ),
               gap,
             ],
