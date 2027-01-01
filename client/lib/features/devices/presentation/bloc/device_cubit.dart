@@ -1,5 +1,10 @@
 import 'dart:async';
 
+import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
+import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/features/settings/data/device_settings_client.dart';
+import 'package:sanad_client/features/settings/data/provider_page_client.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/devices/domain/device_client_registry.dart';
 import 'package:sanad_client/features/devices/domain/device_repository.dart';
 import 'package:sanad_client/core/interfaces/socket_service.dart';
@@ -209,8 +214,7 @@ class DeviceCubit extends Cubit<DeviceState> {
   /// landed for this session. Every other empty moment (connecting, a reconnect,
   /// a transport error, or a fetch in flight) is pending data, so the surfaces
   /// keep their loading phase instead of claiming the account has no devices.
-  bool get _isInventoryPending =>
-      _hasBackendFetchInFlight || !agentRepository.hasAuthoritativeInventory;
+  bool get _isInventoryPending => _hasBackendFetchInFlight || !agentRepository.hasAuthoritativeInventory;
 
   void _publishBackendLoading() {
     if (isClosed) return;
@@ -235,6 +239,30 @@ class DeviceCubit extends Cubit<DeviceState> {
     }
   }
 
+  /// One place that drops the kept picker answers of devices that left the
+  /// inventory (and of every device on logout).
+  void _retainPerDevicePickerCaches(List<DeviceConfig> agents, {bool logout = false}) {
+    final liveIds = <String>{
+      for (final agent in agents) ...[
+        agent.id,
+        if (agent.cloudDeviceId != null) agent.cloudDeviceId!,
+        if (agent.hardwareId != null) agent.hardwareId!,
+      ],
+    };
+    if (getIt.isRegistered<DeviceSettingsClient>()) {
+      getIt<DeviceSettingsClient>().retainDevices(liveIds);
+    }
+    if (getIt.isRegistered<ReadAloudClient>()) {
+      getIt<ReadAloudClient>().retainDevices(liveIds, reset: logout);
+    }
+    if (getIt.isRegistered<ProviderPageClient>()) {
+      getIt<ProviderPageClient>().retainDevices(liveIds);
+    }
+    if (getIt.isRegistered<ProviderSetupClient>()) {
+      getIt<ProviderSetupClient>().retainPickerDevices(liveIds, reset: logout);
+    }
+  }
+
   void _handleAgentsUpdated(List<DeviceConfig> agents) {
     _logger.info(
       'device.inventory.update count=${agents.length} state=${state.runtimeType} '
@@ -256,6 +284,7 @@ class DeviceCubit extends Cubit<DeviceState> {
 
     agentClientRegistry.retainClientsFor(stableAgents);
     conversationClientRegistry?.retainClientsFor(stableAgents);
+    _retainPerDevicePickerCaches(stableAgents);
 
     if (state is DeviceActive) {
       final s = state as DeviceActive;
@@ -414,6 +443,7 @@ class DeviceCubit extends Cubit<DeviceState> {
     await agentRepository.clearAgents();
     agentClientRegistry.retainClientsFor(agentRepository.agents);
     conversationClientRegistry?.retainClientsFor(agentRepository.agents);
+    _retainPerDevicePickerCaches(agentRepository.agents, logout: true);
     final active = _defaultActiveAgent(agentRepository.agents);
     if (active != null) {
       await _activate(active);

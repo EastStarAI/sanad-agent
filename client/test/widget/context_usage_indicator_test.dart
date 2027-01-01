@@ -1,9 +1,37 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/llm_usage_snapshot.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_model_chip.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/context_usage_indicator.dart';
 
 void main() {
+  testWidgets('screen readers can reach the route and its separate context usage action', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: ComposerModelChip(
+              activeAgent: null,
+              session: null,
+              modelId: 'test-model',
+              providerId: 'groq',
+              contextUsage: const LlmUsageSnapshot(inputTokens: 5000, contextWindowTokens: 10000),
+              dimTextColor: Colors.grey,
+              chipBgColor: Colors.black,
+              borderColor: Colors.grey,
+              inComposerRow: true,
+              onModelSelected: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.bySemanticsLabel('Groq | test-model'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Context window:50% full')), findsOneWidget);
+    semantics.dispose();
+  });
+
   testWidgets('shows latest cached input and never cache write', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(

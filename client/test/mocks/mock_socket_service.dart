@@ -39,6 +39,20 @@ class FakeSanadSocketService extends SanadSocketService {
   /// Null leaves read-aloud state unanswered for tests that control this exchange.
   bool? autoReadAloudAvailable = false;
 
+  /// Null leaves the voice catalogue unanswered; set to answer
+  /// `read_aloud.options` with these fields.
+  Map<String, dynamic>? autoReadAloudOptions;
+
+  /// Choice fields (`provider_id`, `model`, `voice`) the Agent states in
+  /// its `read_aloud.state_result`; null states no choice. A catalogue
+  /// select answer rewrites it, as the Agent's stored choice would change.
+  Map<String, dynamic>? autoReadAloudChoice;
+
+  /// Answers `read_aloud.voices` (local male/female, else Kore/Puck) and
+  /// `read_aloud.select` (echoing the asked choice) so a long press can
+  /// run the whole voice sheet against this fake.
+  bool autoAnswerReadAloudCatalogue = false;
+
   FakeSanadSocketService({
     String hardwareId = 'test-device-id',
     bool isLocalTransport = false,
@@ -127,11 +141,53 @@ class FakeSanadSocketService extends SanadSocketService {
       if (requestId != null) 'request_id': requestId,
       'payload': payload,
     });
-    if (command == 'read_aloud.state' && autoReadAloudAvailable != null) {
+    if (command == 'read_aloud.state' && (autoReadAloudAvailable != null || autoReadAloudChoice != null)) {
       debugEmitEvent({
         'device_id': deviceId,
         'event': 'read_aloud.state_result',
-        'payload': {'request_id': payload?['request_id'], 'available': autoReadAloudAvailable},
+        'payload': {
+          'request_id': payload?['request_id'],
+          'available': autoReadAloudAvailable,
+          ...?autoReadAloudChoice,
+        },
+      });
+    }
+    if (command == 'read_aloud.voices' && autoAnswerReadAloudCatalogue) {
+      final local = payload?['provider_id'] == 'local';
+      debugEmitEvent({
+        'device_id': deviceId,
+        'event': 'read_aloud.voices_result',
+        'payload': {
+          'request_id': payload?['request_id'],
+          'voices': local
+              ? [
+                  {'id': 'male', 'name': 'Egyptian Male', 'gender': 'male'},
+                  {'id': 'female', 'name': 'Egyptian Female', 'gender': 'female'},
+                ]
+              : [
+                  {'id': 'Kore', 'name': 'Kore'},
+                  {'id': 'Puck', 'name': 'Puck', 'gender': 'male'},
+                ],
+        },
+      });
+    }
+    if (command == 'read_aloud.select' && autoAnswerReadAloudCatalogue) {
+      autoReadAloudChoice = {
+        'provider_id': payload?['provider_id'],
+        'model': payload?['model'],
+        'voice': payload?['voice'],
+      };
+      debugEmitEvent({
+        'device_id': deviceId,
+        'event': 'read_aloud.select_result',
+        'payload': {'request_id': payload?['request_id'], ...autoReadAloudChoice!, 'ready': true},
+      });
+    }
+    if (command == 'read_aloud.options' && autoReadAloudOptions != null) {
+      debugEmitEvent({
+        'device_id': deviceId,
+        'event': 'read_aloud.options_result',
+        'payload': {'request_id': payload?['request_id'], ...?autoReadAloudOptions},
       });
     }
   }

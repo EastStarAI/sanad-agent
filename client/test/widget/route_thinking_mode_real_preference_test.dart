@@ -61,7 +61,10 @@ const maxDefaultDescriptor = ThinkingControlDescriptorDto(
   ],
 );
 
-class _StubProviderSetupClient extends Fake implements ProviderSetupClient {
+class _StubProviderSetupClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(
     instances: [],
     recent: [],
@@ -282,7 +285,7 @@ void main() {
                     queuedMessages: state.queuedMessages,
                   ),
                   activeAgent: agent,
-                  chipBuilder: (context, label, {required enabled, levelColor}) {
+                  chipBuilder: (context, label, {required enabled}) {
                     return Text(label, key: Key('chip_$label'));
                   },
                 );

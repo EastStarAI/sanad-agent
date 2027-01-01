@@ -72,6 +72,61 @@ void main() {
   );
 
   test(
+    'a source picture posts the documented edit body to the edits endpoint',
+    () async {
+      late http.Request sent;
+      final client = MockClient((request) async {
+        sent = request;
+        return http.Response(
+          xaiReply(first: {'b64_json': fakeGeneratedPngBase64}),
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
+      });
+      final image = binding(client);
+      expect(image.acceptsSourcePicture, isTrue);
+      expect(image.sourcePictureLimits!.mimeTypes, {
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+      });
+      // Shared local 20 MiB ceiling, as no service size limit is documented.
+      expect(image.sourcePictureLimits!.maxEncodedDataUrlChars, 27962051);
+      final outcome = await image.generateImage(
+        ImageGenerationRequest(
+          prompt: 'Make the background lighter',
+          quality: ImageGenerationQuality.high,
+          size: ImageGenerationSize.landscape,
+          sourcePicture: ImageGenerationSourcePicture(
+            dataUri: 'data:image/png;base64,$fakeGeneratedPngBase64',
+          ),
+        ),
+      );
+      expect(outcome, isA<ImageGenerationSuccess>());
+      expect(sent.url.toString(), 'https://api.grok.com/v1/images/edits');
+      expect(sent.method, 'POST');
+      expect(sent.followRedirects, isFalse);
+      expect(sent.maxRedirects, 0);
+      expect(lowerHeaders(sent)['authorization'], 'Bearer $apiKey');
+      expect(sent.body, isNot(contains(apiKey)));
+      final body = jsonDecode(sent.body) as Map<String, dynamic>;
+      expect(body, {
+        'model': 'grok-imagine-image',
+        'prompt': 'Make the background lighter',
+        'n': 1,
+        'response_format': 'b64_json',
+        'image': {'url': 'data:image/png;base64,$fakeGeneratedPngBase64'},
+      });
+      final sentUrl =
+          (body['image'] as Map<String, dynamic>)['url'] as String;
+      expect(
+        base64.decode(sentUrl.split(',').last),
+        base64.decode(fakeGeneratedPngBase64),
+      );
+    },
+  );
+
+  test(
     'posts the fixed images endpoint with the key in the header only',
     () async {
       late http.Request sent;

@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_service.dart
 import 'package:sanad_agent/core/provider_runtime/provider_page_projection.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/serper_search_key.dart';
+import 'package:sanad_agent/infrastructure/tts/tts_voice_catalog.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 
 import '../sanad_protocol_bridge.dart';
@@ -99,6 +100,7 @@ class ProviderInstancesListCommandHandler {
       accountIdentities: accountIdentities,
       serperKey: _serperKey,
       imageGeneration: _imageGeneration,
+      localReadAloudOffered: currentTtsVoicePackage() != null,
     ).build();
     return _envelope({
       'request_id': requestId,

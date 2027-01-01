@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -7,13 +8,18 @@ import 'package:sanad_client/features/provider_setup/data/models/model_options_d
 import 'package:sanad_client/features/provider_setup/data/models/provider_model_group_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 
-/// Hierarchical provider→models state for the model picker dialog.
+/// Hierarchical provider→models state for one chat model picker window,
+/// bound to the device the window was opened for.
 class ProviderRuntimeState extends Equatable {
   final String? activeProviderId;
   final String? activeModel;
   final List<ProviderModelGroupDto> groups;
   final List<RecentModelDto> recent;
   final bool loading;
+
+  /// True once this window has any answered catalog for its device, even an
+  /// empty one. A known empty list never turns into the error/retry screen.
+  final bool hasAnswer;
 
   /// True while a background live-fetch is in progress (groups already shown).
   final bool isRefreshing;
@@ -25,6 +31,7 @@ class ProviderRuntimeState extends Equatable {
     this.groups = const [],
     this.recent = const [],
     this.loading = false,
+    this.hasAnswer = false,
     this.isRefreshing = false,
     this.error,
   });
@@ -35,6 +42,7 @@ class ProviderRuntimeState extends Equatable {
     List<ProviderModelGroupDto>? groups,
     List<RecentModelDto>? recent,
     bool? loading,
+    bool? hasAnswer,
     bool? isRefreshing,
     String? error,
   }) {
@@ -44,25 +52,34 @@ class ProviderRuntimeState extends Equatable {
       groups: groups ?? this.groups,
       recent: recent ?? this.recent,
       loading: loading ?? this.loading,
+      hasAnswer: hasAnswer ?? this.hasAnswer,
       isRefreshing: isRefreshing ?? this.isRefreshing,
       error: error,
     );
   }
 
   @override
-  List<Object?> get props => [activeProviderId, activeModel, groups, recent, loading, isRefreshing, error];
+  List<Object?> get props => [
+    activeProviderId,
+    activeModel,
+    groups,
+    recent,
+    loading,
+    hasAnswer,
+    isRefreshing,
+    error,
+  ];
 }
 
-/// Owns the hierarchical provider→models list for the model picker.
+/// Owns the hierarchical provider→models list for one chat model picker
+/// window, bound to one device.
 ///
-/// Uses a **stale-while-revalidate** strategy via the new Plan 29 model cache:
-/// 1. Immediately fetches [modelSnapshot] → instant render from cache, no spinner.
-/// 2. Silently refreshes each instance group in the background → pushes updates
-///    via [isRefreshing].
-/// 3. Loads [modelRecentList] for the "Recently Selected" section.
-///
-/// Listens to `capabilities_changed` / `provider_instances_changed` events
-/// and re-fetches.
+/// The window shows the last answer read for its device at once (remembered by
+/// [ProviderSetupClient] per device, and dropped by `DeviceCubit` when a device
+/// leaves or on sign-out) and reads again quietly behind [isRefreshing]. A
+/// quiet read joins one already running for the same device, so reopening
+/// during a slow refresh starts no second read and no duplicate work. A failed
+/// quiet read keeps the remembered answer, including a known empty list.
 class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
   final ProviderSetupClient _client;
   final DeviceConfig? _agent;
@@ -73,161 +90,81 @@ class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
     required ProviderSetupClient client,
     DeviceConfig? agent,
     Stream<void>? capabilitiesChangedTrigger,
+    bool autoLoad = true,
   }) : _client = client,
        _agent = agent,
        _capabilitiesChangedTrigger = capabilitiesChangedTrigger,
-       super(const ProviderRuntimeState(loading: true)) {
-    unawaited(_loadStaleWhileRevalidate());
-    _capSub = _capabilitiesChangedTrigger?.listen((_) => unawaited(_loadStaleWhileRevalidate()));
-  }
-
-  /// Stale-while-revalidate: loads cached snapshot instantly, then refreshes
-  /// each instance group in the background.
-  Future<void> _loadStaleWhileRevalidate() async {
-    // Step 1 — instant: load cached snapshot and recent list with no spinner.
-    final snapshot = await _loadSnapshot();
-
-    // Step 2 — background: silently refresh all instances and update UI.
-    // A successful initial snapshot is reused for the refresh loop; an initial
-    // failure keeps main's refresh path so the picker can recover when the
-    // transport becomes usable again.
-    if (!isClosed) {
-      await _refreshAll(initialSnapshot: snapshot);
+       super(_seedState(client, agent)) {
+    if (autoLoad) {
+      unawaited(_read(manual: false));
     }
+    _capSub = _capabilitiesChangedTrigger?.listen((_) {
+      unawaited(_read(manual: false));
+    });
   }
 
-  Future<List<RecentModelDto>?> _fetchRecent() async {
+  static ProviderRuntimeState _seedState(ProviderSetupClient client, DeviceConfig? agent) {
+    final remembered = client.cachedPickerCatalog(agent: agent);
+    if (remembered != null) {
+      return ProviderRuntimeState(
+        groups: _buildGroups(remembered.snapshot),
+        recent: remembered.recent,
+        hasAnswer: true,
+      );
+    }
+    return const ProviderRuntimeState(loading: true);
+  }
+
+  Future<void> _read({required bool manual}) async {
+    if (isClosed) return;
+    if (!state.hasAnswer) {
+      emit(state.copyWith(loading: true, isRefreshing: false, error: null));
+    } else {
+      emit(state.copyWith(loading: false, isRefreshing: true, error: null));
+    }
     try {
-      return await _client.modelRecentList(agent: _agent);
-    } catch (_) {
-      // Recents are independent from the model catalog.
-      return null;
-    }
-  }
-
-  Future<ModelCacheSnapshotDto?> _loadSnapshot() async {
-    if (isClosed) return null;
-    emit(state.copyWith(loading: true, error: null));
-
-    final snapshotFuture = _client.modelSnapshot(agent: _agent);
-    final recentFuture = _fetchRecent();
-    ModelCacheSnapshotDto? snapshot;
-    Object? snapshotError;
-    try {
-      snapshot = await snapshotFuture;
-    } catch (e) {
-      snapshotError = e;
-    }
-    final recent = await recentFuture;
-    if (isClosed) return snapshot;
-
-    if (snapshot == null) {
+      final answer = await _client.readPickerCatalog(
+        agent: _agent,
+        manual: manual,
+        onBaseAnswer: (base) {
+          if (isClosed) return;
+          _apply(base, isRefreshing: true);
+        },
+      );
+      if (isClosed) return;
+      _apply(answer, isRefreshing: false);
+    } on ModelPickerCatalogRetired {
+      // The device left the inventory or the account signed out; the window
+      // closes and a late answer never repopulates the remembered list.
+      if (isClosed) return;
+      emit(state.copyWith(loading: false, isRefreshing: false));
+    } catch (error) {
+      if (isClosed) return;
+      // Only a device with no answer at all shows the error/retry screen.
       emit(
         state.copyWith(
           loading: false,
-          // Only show error if cache is empty (first-ever load).
-          error: state.groups.isEmpty ? snapshotError.toString() : null,
+          isRefreshing: false,
+          error: state.hasAnswer ? null : error.toString(),
         ),
       );
-      return null;
     }
+  }
+
+  void _apply(ModelPickerCatalogAnswer answer, {required bool isRefreshing}) {
     emit(
       state.copyWith(
-        groups: _buildGroups(snapshot),
-        recent: recent ?? state.recent,
+        groups: _buildGroups(answer.snapshot),
+        recent: answer.recent,
         loading: false,
-        error: null,
-      ),
-    );
-    return snapshot;
-  }
-
-  Future<void> _refreshAll({bool manual = false, ModelCacheSnapshotDto? initialSnapshot}) async {
-    if (isClosed) return;
-    emit(state.copyWith(isRefreshing: true, error: null));
-
-    ModelCacheSnapshotDto snapshot;
-    if (initialSnapshot != null) {
-      snapshot = initialSnapshot;
-    } else {
-      try {
-        snapshot = await _client.modelSnapshot(agent: _agent);
-      } catch (e) {
-        if (!isClosed) {
-          emit(
-            state.copyWith(
-              isRefreshing: false,
-              error: state.groups.isEmpty ? e.toString() : null,
-            ),
-          );
-        }
-        return;
-      }
-    }
-    if (isClosed) return;
-
-    // Refresh all instances that have cached models.
-    for (final inst in snapshot.instances) {
-      if (!isClosed) {
-        try {
-          await _client.modelRefresh(
-            providerInstanceId: inst.id,
-            manual: manual,
-            agent: _agent,
-          );
-        } catch (_) {
-          // Individual refresh failure is non-fatal; keep cached data.
-        }
-      }
-    }
-    if (isClosed) return;
-
-    if (snapshot.instances.isEmpty) {
-      final recent = await _fetchRecent();
-      if (isClosed) return;
-      emit(
-        state.copyWith(
-          groups: _buildGroups(snapshot),
-          recent: recent ?? state.recent,
-          isRefreshing: false,
-          error: null,
-        ),
-      );
-      return;
-    }
-
-    final freshSnapshotFuture = _client.modelSnapshot(agent: _agent);
-    final recentFuture = _fetchRecent();
-    ModelCacheSnapshotDto? freshSnapshot;
-    Object? snapshotError;
-    try {
-      freshSnapshot = await freshSnapshotFuture;
-    } catch (e) {
-      snapshotError = e;
-    }
-    final recent = await recentFuture;
-    if (isClosed) return;
-
-    if (freshSnapshot == null) {
-      emit(
-        state.copyWith(
-          isRefreshing: false,
-          error: state.groups.isEmpty ? snapshotError.toString() : null,
-        ),
-      );
-      return;
-    }
-    emit(
-      state.copyWith(
-        groups: _buildGroups(freshSnapshot),
-        recent: recent ?? state.recent,
-        isRefreshing: false,
+        hasAnswer: true,
+        isRefreshing: isRefreshing,
         error: null,
       ),
     );
   }
 
-  List<ProviderModelGroupDto> _buildGroups(ModelCacheSnapshotDto snapshot) {
+  static List<ProviderModelGroupDto> _buildGroups(ModelCacheSnapshotDto snapshot) {
     // Plan 746a: the chat picker skips a chat-off instance; the connection
     // itself stays in the provider list and usable for its other abilities.
     return snapshot.instances.where((inst) => inst.chatEnabled).map((inst) {
@@ -253,9 +190,9 @@ class ProviderRuntimeCubit extends Cubit<ProviderRuntimeState> {
   }
 
   /// Explicit user-triggered refresh: re-fetches the live model list without
-  /// hiding the existing list. Uses `manual: true` to bypass cooldown and
-  /// force a fresh provider fetch when the user asks for updated catalogs.
-  Future<void> refreshModels() => _refreshAll(manual: true);
+  /// hiding the existing list. Joins a read already running for this device;
+  /// otherwise uses `manual: true` to bypass cooldown.
+  Future<void> refreshModels() => _read(manual: true);
 
   /// Updates the active provider/model display (from session selection).
   void setActiveSelection({String? providerId, String? model}) {

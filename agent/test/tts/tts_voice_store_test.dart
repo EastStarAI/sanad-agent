@@ -25,6 +25,16 @@ while read -r line; do
 done
 ''';
 
+/// A row with no address or digest: the `not_hosted` state, on its own,
+/// independent of the published catalog rows.
+const TtsVoicePackage _unhostedPackage = TtsVoicePackage(
+  target: 'macos-arm64',
+  version: '1.0.0',
+  packedBytes: 1,
+  unpackedBytes: 1,
+  executables: ['eghelper'],
+);
+
 /// Loopback server for one archive: records `Range`, can cut the first body
 /// short, and paces a body so a cancel lands mid-transfer.
 class _ArchiveServer {
@@ -224,7 +234,7 @@ void main() {
   }
 
   group('catalog', () {
-    test('one row per shipped target and none is hosted yet', () {
+    test('one hosted row per shipped target, fully pinned', () {
       expect(kTtsVoiceCatalog.map((row) => row.target).toSet(), {
         'macos-arm64',
         'macos-x64',
@@ -232,11 +242,22 @@ void main() {
         'linux-x64',
         'linux-arm64',
       });
+      final hex64 = RegExp(r'^[0-9a-f]{64}$');
       for (final row in kTtsVoiceCatalog) {
         expect(row.version, '1.0.0', reason: row.target);
-        expect(row.hosted, isFalse, reason: row.target);
-        expect(row.url, isEmpty, reason: row.target);
-        expect(row.sha256, isEmpty, reason: row.target);
+        expect(row.hosted, isTrue, reason: row.target);
+        final url = Uri.tryParse(row.url);
+        expect(url?.scheme, 'https', reason: row.target);
+        expect(url?.host, 'github.com', reason: row.target);
+        expect(
+          url?.path,
+          '/SanadAgent/sanad-egyptian-voice/releases/download/'
+          'v1.0.0/${row.archiveName}',
+          reason: row.target,
+        );
+        expect(hex64.hasMatch(row.sha256), isTrue, reason: row.target);
+        expect(row.packedBytes, greaterThan(0), reason: row.target);
+        expect(row.unpackedBytes, greaterThan(0), reason: row.target);
       }
       // The Agent ships no Windows arm64 build, so no row exists for it.
       expect(ttsVoicePackageFor('windows-arm64'), isNull);
@@ -263,7 +284,7 @@ void main() {
     test('a row without an address or digest is not_hosted', () async {
       final store = storeWith();
       await expectLater(
-        store.install(kTtsVoiceCatalog.first),
+        store.install(_unhostedPackage),
         throwsA(
           isA<SttException>().having(
             (error) => error.code,
@@ -281,7 +302,7 @@ void main() {
         httpClient: () => throw StateError('the HTTP client was built'),
       );
       await expectLater(
-        store.install(kTtsVoiceCatalog.first),
+        store.install(_unhostedPackage),
         throwsA(
           isA<SttException>().having(
             (error) => error.code,
@@ -946,9 +967,8 @@ void main() {
       );
       expect(store.isInstalled(package), isTrue);
       expect(
-        File(
-          '${store.installDir(package)}/_internal/data.txt',
-        ).readAsStringSync(),
+        File('${store.installDir(package)}/_internal/data.txt')
+            .readAsStringSync(),
         contains('v2'),
       );
       expect(

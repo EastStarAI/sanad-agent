@@ -107,11 +107,15 @@ void main() {
   ProviderPageProjection projection({
     Config? config,
     Map<String, dynamic>? dictation,
+    Map<String, dynamic>? readAloud,
+    bool localReadAloudOffered = false,
   }) => ProviderPageProjection(
     repository: repo,
     abilities: abilities,
     config: config,
     dictationSnapshot: dictation,
+    readAloudSnapshot: readAloud,
+    localReadAloudOffered: localReadAloudOffered,
   );
 
   test(
@@ -201,6 +205,41 @@ void main() {
       expect(searchBlock['provider_name'], 'Serper');
       expect(searchBlock['has_key'], isTrue);
       expect(page.toString(), isNot(contains('super-secret-serper-key')));
+    },
+  );
+
+  test(
+    'Sanad row states read aloud from the catalog, not the chosen voice',
+    () {
+      List<String> sanadAbilities(Map<String, dynamic> page) {
+        final providers = (page['providers'] as List).cast<Map>();
+        return (providers.first['abilities'] as List)
+            .cast<Map>()
+            .map((a) => a['ability'] as String)
+            .toList();
+      }
+
+      // Catalog has a package for this platform (installed or not): the
+      // ability is stated beside transcription.
+      expect(sanadAbilities(projection(localReadAloudOffered: true).build()), [
+        'transcription',
+        'read_aloud',
+      ]);
+      // A chosen cloud voice changes the task row, never Sanad's ability:
+      // Sanad can still read aloud locally.
+      final cloudChosen = projection(
+        localReadAloudOffered: true,
+        readAloud: const {
+          'provider_id': 'openai-instance',
+          'provider_name': 'OpenAI',
+          'model': 'tts-1',
+          'voice': 'alloy',
+          'ready': true,
+        },
+      ).build();
+      expect(sanadAbilities(cloudChosen), ['transcription', 'read_aloud']);
+      // Unsupported platform (no catalog package): no read-aloud ability.
+      expect(sanadAbilities(projection().build()), ['transcription']);
     },
   );
 
@@ -532,7 +571,12 @@ void main() {
   // Task 1277: a transcription-only instance projects as its own row with
   // chat disabled; it never becomes the chat task's provider.
   test('a Deepgram row is transcription-only and never the chat task', () {
-    final deepgram = _create(repo, instances, templateId: 'deepgram', name: 'Deepgram');
+    final deepgram = _create(
+      repo,
+      instances,
+      templateId: 'deepgram',
+      name: 'Deepgram',
+    );
     // Even a stored default model / default flag never reaches its row.
     repo.db.execute(
       'UPDATE provider_instances SET default_model = ?, is_default = 1 WHERE id = ?',
@@ -579,7 +623,12 @@ void main() {
   // (real `transcriptionSourceProjection` shape), never the local model.
   test('the transcription task names the cloud source, both directions', () {
     final groq = _create(repo, instances, templateId: 'groq', name: 'Groq');
-    final deepgram = _create(repo, instances, templateId: 'deepgram', name: 'Deepgram');
+    final deepgram = _create(
+      repo,
+      instances,
+      templateId: 'deepgram',
+      name: 'Deepgram',
+    );
     Map<String, dynamic> cloud(ProviderInstance inst, String mode) => {
       'source': 'cloud',
       'provider_id': inst.id,
@@ -591,71 +640,87 @@ void main() {
     Map<String, dynamic> taskFor(Map<String, dynamic> dictation) {
       final page = projection(dictation: dictation).build();
       return (page['tasks'] as List).singleWhere(
-        (task) => task['ability'] == 'transcription',
-      ) as Map<String, dynamic>;
+            (task) => task['ability'] == 'transcription',
+          )
+          as Map<String, dynamic>;
     }
 
-    final withLocal = _dictation(installed: 1, selectedId: 'egy-whisper-turbo-ggml-q8');
+    final withLocal = _dictation(
+      installed: 1,
+      selectedId: 'egy-whisper-turbo-ggml-q8',
+    );
     final groqTask = taskFor({...withLocal, 'source': cloud(groq, 'batch')});
     expect(groqTask['state'], 'chosen');
     expect(groqTask['provider_instance_id'], groq.id);
     expect(groqTask['provider_name'], 'Groq');
 
-    final deepgramTask = taskFor({...withLocal, 'source': cloud(deepgram, 'streaming')});
+    final deepgramTask = taskFor({
+      ...withLocal,
+      'source': cloud(deepgram, 'streaming'),
+    });
     expect(deepgramTask['state'], 'chosen');
     expect(deepgramTask['provider_instance_id'], deepgram.id);
     expect(deepgramTask['provider_name'], 'Deepgram');
   });
 
-  test('the read_aloud task reports the chosen voice, model, provider and readiness', () {
-    final gemini = _create(repo, instances, templateId: 'gemini', name: 'Gemini');
-    Map<String, dynamic> readAloudTask(Map<String, dynamic> snapshot) {
-      final page = ProviderPageProjection(
-        repository: repo,
-        abilities: abilities,
-        readAloudSnapshot: snapshot,
-      ).build();
-      return (page['tasks'] as List).singleWhere(
-        (task) => task['ability'] == 'read_aloud',
-      ) as Map<String, dynamic>;
-    }
+  test(
+    'the read_aloud task reports the chosen voice, model, provider and readiness',
+    () {
+      final gemini = _create(
+        repo,
+        instances,
+        templateId: 'gemini',
+        name: 'Gemini',
+      );
+      Map<String, dynamic> readAloudTask(Map<String, dynamic> snapshot) {
+        final page = ProviderPageProjection(
+          repository: repo,
+          abilities: abilities,
+          readAloudSnapshot: snapshot,
+        ).build();
+        return (page['tasks'] as List).singleWhere(
+              (task) => task['ability'] == 'read_aloud',
+            )
+            as Map<String, dynamic>;
+      }
 
-    final cloud = readAloudTask({
-      'provider_id': gemini.id,
-      'provider_name': 'Gemini',
-      'model': 'gemini-3.8-flash-lite-tts',
-      'model_name': 'Gemini 3.8 Flash-Lite TTS',
-      'voice': 'Kore',
-      'voice_name': 'Kore',
-      'ready': true,
-    });
-    expect(cloud['state'], 'chosen');
-    expect(cloud['executable'], isTrue);
-    expect(cloud['provider_instance_id'], gemini.id);
-    expect(cloud['provider_name'], 'Gemini');
-    expect(cloud['model'], 'gemini-3.8-flash-lite-tts');
-    expect(cloud['voice'], 'Kore');
-    expect(cloud['ready'], isTrue);
-    expect(cloud.containsKey('source'), isFalse);
-    expect(cloud.containsKey('place'), isFalse);
-    expect(cloud.containsKey('provider_kind'), isFalse);
+      final cloud = readAloudTask({
+        'provider_id': gemini.id,
+        'provider_name': 'Gemini',
+        'model': 'gemini-3.8-flash-lite-tts',
+        'model_name': 'Gemini 3.8 Flash-Lite TTS',
+        'voice': 'Kore',
+        'voice_name': 'Kore',
+        'ready': true,
+      });
+      expect(cloud['state'], 'chosen');
+      expect(cloud['executable'], isTrue);
+      expect(cloud['provider_instance_id'], gemini.id);
+      expect(cloud['provider_name'], 'Gemini');
+      expect(cloud['model'], 'gemini-3.8-flash-lite-tts');
+      expect(cloud['voice'], 'Kore');
+      expect(cloud['ready'], isTrue);
+      expect(cloud.containsKey('source'), isFalse);
+      expect(cloud.containsKey('place'), isFalse);
+      expect(cloud.containsKey('provider_kind'), isFalse);
 
-    final local = readAloudTask({
-      'provider_id': 'local',
-      'model': 'eghelper',
-      'model_name': 'Egyptian Arabic',
-      'voice': 'female',
-      'ready': false,
-      'reason': 'not_installed',
-    });
-    expect(local['state'], 'not_ready');
-    expect(local['executable'], isTrue);
-    expect(local.containsKey('provider_instance_id'), isFalse);
-    expect(local.containsKey('provider_kind'), isFalse);
-    expect(local.containsKey('place'), isFalse);
-    expect(local['model'], 'eghelper');
-    expect(local['voice'], 'female');
-    expect(local['ready'], isFalse);
-    expect(local['reason'], 'not_installed');
-  });
+      final local = readAloudTask({
+        'provider_id': 'local',
+        'model': 'eghelper',
+        'model_name': 'Egyptian Arabic',
+        'voice': 'female',
+        'ready': false,
+        'reason': 'not_installed',
+      });
+      expect(local['state'], 'not_ready');
+      expect(local['executable'], isTrue);
+      expect(local.containsKey('provider_instance_id'), isFalse);
+      expect(local.containsKey('provider_kind'), isFalse);
+      expect(local.containsKey('place'), isFalse);
+      expect(local['model'], 'eghelper');
+      expect(local['voice'], 'female');
+      expect(local['ready'], isFalse);
+      expect(local['reason'], 'not_installed');
+    },
+  );
 }

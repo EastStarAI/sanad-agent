@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:logging/logging.dart';
 
 import '../../../core/models/tool_execution_result.dart';
@@ -10,6 +12,8 @@ import '../../models/local_tool_spec.dart';
 import '../../permissions/permission_manager.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/tool_image_preparation.dart';
+import '../workspace_path_resolver.dart';
+import 'view_image_handler.dart';
 
 /// Executes the model-facing `generate_image` tool.
 ///
@@ -25,13 +29,23 @@ class GenerateImageHandler {
     required LocalToolSpec toolSpec,
     ToolResultMediaStore? mediaStore,
     ImagePreparation? preparation,
+    ImageByteReader? readBytes,
     void Function(String path)? onPictureStored,
+    WorkspacePathResolver pathResolver = const WorkspacePathResolver(),
+    String? workspacePath,
+    List<String> admittedAttachmentPaths = const [],
+    ExternalImagePathAuthorizer? authorizeExternal,
   }) : _onPictureStored = onPictureStored,
        _binding = binding,
        _permissionManager = permissionManager,
        _toolSpec = toolSpec,
        _mediaStore = mediaStore,
-       _preparation = preparation ?? ImagePreparation();
+       _preparation = preparation ?? ImagePreparation(),
+       _readBytes = readBytes ?? readLocalImageBytes,
+       _pathResolver = pathResolver,
+       _workspacePath = workspacePath,
+       _admittedAttachmentPaths = admittedAttachmentPaths,
+       _authorizeExternal = authorizeExternal;
 
   static final Logger _logger = Logger('ImageGenerationHandler');
 
@@ -43,6 +57,11 @@ class GenerateImageHandler {
   final LocalToolSpec _toolSpec;
   final ToolResultMediaStore? _mediaStore;
   final ImagePreparation _preparation;
+  final ImageByteReader _readBytes;
+  final WorkspacePathResolver _pathResolver;
+  final String? _workspacePath;
+  final List<String> _admittedAttachmentPaths;
+  final ExternalImagePathAuthorizer? _authorizeExternal;
 
   /// Adds the stored picture to the turn's read scope.
   final void Function(String path)? _onPictureStored;
@@ -53,7 +72,7 @@ class GenerateImageHandler {
   }) async {
     final parsed = _parse(arguments);
     if (parsed.failure != null) return parsed.failure!;
-    final request = parsed.request!;
+    final baseRequest = parsed.request!;
     final permissionContext =
         context ??
         ToolContext(
@@ -67,27 +86,96 @@ class GenerateImageHandler {
       );
     }
 
+    final hasSourcePicture = parsed.imagePath != null;
+    final sourceLimits = _binding.sourcePictureLimits;
+    if (hasSourcePicture &&
+        (!_binding.acceptsSourcePicture || sourceLimits == null)) {
+      return _failure(
+        ToolResultErrorCode.invalidInput,
+        'The selected image provider does not accept a source picture.',
+      );
+    }
+    // Path and content checks run before the paid permission, through the
+    // shared view_image admission owner.
+    PreparedImage? sourceImage;
+    if (hasSourcePicture) {
+      try {
+        final loaded = await loadAdmittedSourcePicture(
+          inputPath: parsed.imagePath,
+          toolName: 'generate_image',
+          arguments: arguments,
+          pathResolver: _pathResolver,
+          workspacePath: _workspacePath,
+          admittedAttachmentPaths: _admittedAttachmentPaths,
+          authorizeExternal: _authorizeExternal ?? _denyExternalImage,
+          preparation: _preparation,
+          readBytes: _readBytes,
+          detail: ToolImageDetail.original,
+          context: context,
+          preserveBytes: true,
+          uploadLimits: SourcePictureUploadLimits(
+            mimeTypes: sourceLimits!.mimeTypes,
+            maxDataUrlChars:
+                sourceLimits.requestDataUrlBudget?.call(
+                  baseRequest.prompt,
+                  baseRequest.size,
+                ) ??
+                sourceLimits.maxEncodedDataUrlChars,
+          ),
+        );
+        if (loaded is SourcePictureFailure) {
+          return _failure(loaded.code, loaded.message);
+        }
+        sourceImage = (loaded as SourcePictureReady).image;
+      } on ImageProcessingCancelled {
+        return _failure(
+          ToolResultErrorCode.executionFailed,
+          'Image generation was cancelled before a request was sent.',
+        );
+      }
+    }
+    final request =
+        sourceImage == null
+            ? baseRequest
+            : ImageGenerationRequest(
+              prompt: baseRequest.prompt,
+              quality: baseRequest.quality,
+              size: baseRequest.size,
+              sourcePicture: ImageGenerationSourcePicture(
+                dataUri: sourceImage.dataUri,
+              ),
+            );
+
     // A real provider binding names its connection and spend in the card and
     // binds its nonsecret identity into the approval key and resumed decision.
     final provider = _binding is ImageGenerationProviderInfo
         ? _binding as ImageGenerationProviderInfo
         : null;
+    final sourceNote =
+        sourceImage == null
+            ? ''
+            : provider == null
+            ? ' Your picture is sent to the image provider.'
+            : ' Your picture is sent to ${provider.providerName}.';
     try {
       await _permissionManager.ensureAuthorized(
         tool: _toolSpec,
         arguments: arguments,
         approvalIdentity: provider?.providerIdentity,
         context: permissionContext,
-        approvalKeyOverride: provider == null
+        approvalKeyOverride: hasSourcePicture
+            ? 'generate_image_edit::${provider?.providerIdentity ?? 'default'}'
+            : provider == null
             ? null
             : 'generate_image::${provider.providerIdentity}',
         permissionDisplayArguments: {
           'prompt': request.prompt,
           'quality': request.quality.name,
           'size': request.size.name,
-          'note': provider?.isPaid == true
-              ? 'One paid image on your API key.'
-              : 'One paid image.',
+          'note': (provider?.isPaid == true
+                  ? 'One paid image on your API key.'
+                  : 'One paid image.') +
+              sourceNote,
           'provider': ?provider?.providerName,
           'model': ?provider?.model,
           'place': ?provider?.providerPlace,
@@ -370,10 +458,16 @@ class GenerateImageHandler {
   );
 
   _ParsedArguments _parse(Map<String, dynamic> arguments) {
-    const allowed = {'prompt', 'quality', 'size'};
+    const allowed = {'prompt', 'quality', 'size', 'image_path'};
     if (arguments.keys.any((key) => !allowed.contains(key))) {
       return _ParsedArguments.failure(
-        'generate_image accepts only prompt, quality, and size.',
+        'generate_image accepts only prompt, quality, size, and image_path.',
+      );
+    }
+    if (arguments.containsKey('image_path') &&
+        arguments['image_path'] == null) {
+      return _ParsedArguments.failure(
+        'generate_image requires one local file path.',
       );
     }
     final prompt = arguments['prompt'];
@@ -406,15 +500,24 @@ class GenerateImageHandler {
         quality: quality,
         size: size,
       ),
+      imagePath: arguments['image_path'],
     );
   }
+
+  static Future<void> _denyExternalImage(
+    String canonicalPath,
+    Map<String, dynamic> arguments,
+    ToolContext? context,
+  ) async => throw const FileSystemException('External image path denied.');
 }
 
 class _ParsedArguments {
-  const _ParsedArguments._(this.request, this.failure);
+  const _ParsedArguments._(this.request, this.failure, this.imagePath);
 
-  const _ParsedArguments.success(ImageGenerationRequest request)
-    : this._(request, null);
+  const _ParsedArguments.success(
+    ImageGenerationRequest request, {
+    Object? imagePath,
+  }) : this._(request, null, imagePath);
 
   factory _ParsedArguments.failure(String message) => _ParsedArguments._(
     null,
@@ -423,8 +526,10 @@ class _ParsedArguments {
       isError: true,
       errorCode: ToolResultErrorCode.invalidInput,
     ),
+    null,
   );
 
   final ImageGenerationRequest? request;
   final ToolExecutionResult? failure;
+  final Object? imagePath;
 }

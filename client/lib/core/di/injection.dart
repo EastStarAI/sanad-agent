@@ -2,6 +2,7 @@ import 'package:get_it/get_it.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:universal_io/io.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
 import 'package:sanad_client/core/config/app_config.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
@@ -405,6 +406,9 @@ Future<void> configureDependencies({
   }
 
   if (!getIt.isRegistered<DeviceSettingsClient>()) {
+    getIt.registerLazySingleton<ReadAloudClient>(
+      () => ReadAloudClient(getIt<DeviceConnectionCoordinator>()),
+    );
     getIt.registerLazySingleton<DeviceSettingsClient>(
       () => DeviceSettingsClient(getIt<DeviceCommandClient>()),
     );

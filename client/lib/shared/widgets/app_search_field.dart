@@ -17,6 +17,7 @@ class AppSearchField extends StatelessWidget {
     this.textFieldKey,
     this.clearButtonKey,
     this.hintFontSize,
+    this.focusNode,
   });
 
   final TextEditingController controller;
@@ -28,6 +29,7 @@ class AppSearchField extends StatelessWidget {
   final Key? clearButtonKey;
 
   final double? hintFontSize;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -40,15 +42,21 @@ class AppSearchField extends StatelessWidget {
     return TextField(
       cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
       key: textFieldKey,
+      focusNode: focusNode,
       controller: controller,
       onChanged: onChanged,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
         hintText: hintText,
-        hintStyle: hintFontSize == null ? null : TextStyle(fontSize: hintFontSize),
+        hintStyle: hintFontSize == null
+            ? null
+            : TextStyle(fontSize: hintFontSize),
         isDense: true,
         prefixIcon: const Icon(Icons.search, size: 18),
-        prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 36,
+          minHeight: 36,
+        ),
         suffixIcon: query.isNotEmpty
             ? IconButton(
                 key: clearButtonKey,
@@ -61,7 +69,10 @@ class AppSearchField extends StatelessWidget {
             : null,
         filled: true,
         fillColor: theme.colorScheme.onSurface.withValues(alpha: 0.06),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 10,
+        ),
         border: border,
         enabledBorder: border,
         focusedBorder: border,

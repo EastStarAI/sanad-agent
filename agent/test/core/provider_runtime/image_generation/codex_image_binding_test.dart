@@ -231,6 +231,54 @@ void main() {
     );
   });
 
+  test('a source picture posts one edit request to the Codex edits path', () async {
+    final requests = <http.BaseRequest>[];
+    final bodies = <String>[];
+    final binding = buildBinding(
+      MockClient((request) async {
+        requests.add(request);
+        bodies.add(request.body);
+        return imageSuccess(quality: 'low', size: '1024x1024');
+      }),
+    );
+
+    final outcome = await binding.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'Make the background lighter',
+        quality: ImageGenerationQuality.low,
+        size: ImageGenerationSize.square,
+        sourcePicture: ImageGenerationSourcePicture(
+          dataUri: 'data:image/png;base64,SOURCE_PICTURE_BASE64',
+        ),
+      ),
+    );
+
+    expect(outcome, isA<ImageGenerationSuccess>());
+    expect(binding.acceptsSourcePicture, isTrue);
+    expect(requests, hasLength(1));
+    expect(
+      requests.single.url.toString(),
+      'https://chatgpt.com/backend-api/codex/images/edits',
+    );
+    expect(requests.single.followRedirects, isFalse);
+    expect(jsonDecode(bodies.single), {
+      'prompt': 'Make the background lighter',
+      'model': 'gpt-image-2',
+      'n': 1,
+      'quality': 'low',
+      'size': '1024x1024',
+      'background': 'opaque',
+      'images': [
+        {'image_url': 'data:image/png;base64,SOURCE_PICTURE_BASE64'},
+      ],
+    });
+    expect(
+      lowerHeaders(requests.single)['authorization'],
+      'Bearer ${fakeCodexAccessToken()}',
+    );
+    expect(bodies.single, isNot(contains(fakeCodexAccessToken())));
+  });
+
   test('blank prompt sends nothing', () async {
     var requests = 0;
     final binding = buildBinding(

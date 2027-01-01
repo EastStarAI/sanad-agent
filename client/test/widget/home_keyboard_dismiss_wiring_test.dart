@@ -533,7 +533,10 @@ class _FakeGatewayConnectionCubit extends Fake implements GatewayConnectionCubit
   Future<void> close() => _controller.close();
 }
 
-class _FakeProviderClient extends Fake implements ProviderSetupClient {
+class _FakeProviderClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   @override
   Future<ProviderReadinessDto> runtimeCheck({DeviceConfig? agent}) async =>
       const ProviderReadinessDto(hasProvider: true, runtimeReady: true);

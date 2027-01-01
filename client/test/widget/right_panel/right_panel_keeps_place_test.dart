@@ -470,7 +470,10 @@ class _InertDeviceClient implements DeviceClient {
   void dispose() {}
 }
 
-class _FakeProviderSetupClient extends Fake implements ProviderSetupClient {
+class _FakeProviderSetupClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   @override
   Future<ProviderReadinessDto> runtimeCheck({DeviceConfig? agent}) async =>
       const ProviderReadinessDto(runtimeReady: true, hasProvider: true);

@@ -113,6 +113,28 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   Stream<void> get connectionChanges => _client.connectionChanges;
 
+  /// The device readings are addressed to, as last set by the scope.
+  DeviceConfig? get device => _device;
+
+  /// The wire client behind this cubit, for the voice catalogue commands.
+  ReadAloudClient get client => _client;
+
+  StoredReadAloudChoice? _choice;
+
+  /// The last choice this device's Agent stated, learned when the voice
+  /// window opens or after it stores a new one; null until then.
+  StoredReadAloudChoice? get storedChoice => _choice;
+
+  /// Asks the Agent for its stored choice now and remembers the answer
+  /// for this device (an unanswered question forgets the old one, so no
+  /// stale mark survives a device or route change). Returns what the
+  /// Agent stated, or null when it did not answer.
+  Future<StoredReadAloudChoice?> refreshChoice(DeviceConfig device) async {
+    final answer = await _client.storedChoice(device);
+    if (_device?.id == device.id) _choice = answer;
+    return _device?.id == device.id ? answer : null;
+  }
+
   /// Identity of the live cloud route to [device] (device, wire target and
   /// connection epoch), or null when the route is local or not connected.
   Object? cloudRoute(DeviceConfig device) => _client.cloudRoute(device);
@@ -124,6 +146,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   /// [capable] is the Agent's declaration; the button also needs a live route.
   void setDevice(DeviceConfig? device, {required bool capable}) {
     final available = capable && device != null && _client.isLive(device);
+    if (device?.id != _device?.id) _choice = null;
     if (device?.id != _device?.id || (state.available && !available)) stop();
     _device = device;
     if (available != state.available) {
@@ -268,7 +291,10 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
         language: sample.language,
       );
     } else {
-      _client.speak(request.id, _sentences[index].text);
+      // The stored local speaker, when the Agent stated one; the Agent's
+      // stored choice wins either way, this only keeps the wire honest.
+      final voice = _choice?.providerId == 'local' ? _choice?.voice : null;
+      _client.speak(request.id, _sentences[index].text, voice: voice ?? 'male');
     }
     return request;
   }

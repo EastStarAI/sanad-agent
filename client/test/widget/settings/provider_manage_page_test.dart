@@ -34,7 +34,10 @@ final _device = DeviceConfig(
   isOnline: true,
 );
 
-class _FakeManageClient extends Fake implements ProviderSetupClient {
+class _FakeManageClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   _FakeManageClient({
     required List<Map<String, dynamic>> instances,
     this.templates = const [],

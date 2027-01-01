@@ -311,7 +311,7 @@ void main() {
     await tester.tap(find.byKey(ModelsPageKeys.filter('read_aloud')));
     await tester.pump();
     expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
-    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsOneWidget);
     await tester.tap(find.byKey(ModelsPageKeys.filter('all')));
     await tester.pump();
     expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsOneWidget);
@@ -320,6 +320,57 @@ void main() {
       ProviderPageClient.includePageField: true,
     });
     expect(result.settings.updates, isEmpty);
+  });
+
+  testWidgets('Sanad row read-aloud chip follows the Agent abilities list', (tester) async {
+    Finder sanadChip(String ability) => find.descendant(
+      of: find.byKey(ModelsPageKeys.providerRow('sanad')),
+      matching: find.byKey(Key('models_provider_ability_$ability')),
+    );
+
+    // The Agent states read aloud on Sanad's row and a cloud voice is
+    // chosen: the capability is Sanad's, so the chip stays beside
+    // transcription (no search chip), and the filter finds Sanad.
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(
+        page: pageJson(
+          readAloudTask: const {
+            'ability': 'read_aloud',
+            'state': 'chosen',
+            'executable': true,
+            'provider_instance_id': 'openai',
+            'provider_name': 'OpenAI',
+            'model': 'tts-1',
+            'voice': 'alloy',
+            'ready': true,
+          },
+        ),
+      ),
+    );
+    final l10n = l10nOf(tester);
+    expect(sanadChip('read_aloud'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.descendant(of: sanadChip('read_aloud'), matching: find.byType(Text))).data,
+      l10n.modelsAbilitySpeech,
+    );
+    expect(sanadChip('search'), findsNothing);
+    await tester.tap(find.byKey(ModelsPageKeys.filter('read_aloud')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
+
+    // An older Agent states no read aloud on Sanad's row: no chip, and
+    // the filter does not find Sanad under read aloud.
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(page: pageJson(sanadReadAloudAbility: false)),
+    );
+    expect(sanadChip('read_aloud'), findsNothing);
+    await tester.tap(find.byKey(ModelsPageKeys.filter('read_aloud')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
   });
 
   testWidgets('older Agent answer renders chat-only from old instances', (
@@ -420,7 +471,7 @@ void main() {
     expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
     expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
     expect(find.byKey(ModelsChangeKeys.searchOptionSerper), findsOneWidget);
-    await tester.tap(find.byKey(const Key('models_change_close')));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
 

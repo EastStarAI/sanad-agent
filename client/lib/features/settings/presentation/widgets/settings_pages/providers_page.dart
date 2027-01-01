@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
-import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
@@ -64,6 +63,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late final DeviceSettingsClient _settingsClient;
   late final ProviderUsageCubit? _usageCubit;
   late final bool _ownsUsageCubit;
+  late final ValueNotifier<DeviceConfig> _deviceScope;
   ProviderPageDto? _page;
   DeviceSettingsSnapshot? _settings;
   bool _loading = true;
@@ -84,6 +84,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
     super.initState();
     _pageClient = widget.pageClient ?? getIt<ProviderPageClient>();
     _settingsClient = widget.settingsClient ?? getIt<DeviceSettingsClient>();
+    _deviceScope = ValueNotifier<DeviceConfig>(widget.device);
     // One usage owner for this page and the Manage pages it opens, so a
     // cached snapshot shows at once and a relink/delete is seen on return.
     final supplied = widget.usageCubit;
@@ -109,6 +110,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   @override
   void dispose() {
     if (_ownsUsageCubit) unawaited(_usageCubit!.close());
+    _deviceScope.dispose();
     super.dispose();
   }
 
@@ -116,6 +118,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   void didUpdateWidget(covariant ProvidersPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.device.id != widget.device.id) {
+      _deviceScope.value = widget.device;
       _readAloudCubit?.stopSample();
       unawaited(_load());
     }
@@ -332,6 +335,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
       providers: _usableChatProviders(page),
       currentProviderId: chatTask?.providerInstanceId,
       currentModel: chatTask?.model,
+      usageCubit: _usageCubit,
+      deviceScope: _deviceScope,
     );
     if (changed && mounted) await _load();
   }
@@ -374,26 +379,25 @@ class _ProvidersPageState extends State<ProvidersPage> {
       context,
       device: widget.device,
       client: _settingsClient,
+      // The window is opened from the Models and Providers page itself, so
+      // its gear only closes it.
     );
     if (changed && mounted) await _load();
   }
 
   Future<void> _openImageGenerationChangeSheet() async {
     final page = _page;
-    final candidates = <ProviderPageImageCandidateDto>[];
-    if (page != null) {
-      for (final task in page.tasks) {
-        if (task.ability != 'image_generation') continue;
-        candidates.addAll(task.candidates ?? const []);
-        break;
-      }
-    }
+    final candidates = page?.imageCandidates ?? const <ProviderPageImageCandidateDto>[];
     final changed = await showImageGenerationChangeSheet(
       context,
       device: widget.device,
       client: _settingsClient,
       candidates: candidates,
+      pageClient: _pageClient,
+      usageCubit: _usageCubit ?? widget.usageCubit,
       onAddProvider: () => unawaited(_openAddProviderSheet()),
+      // The window is opened from the Models and Providers page itself, so
+      // its gear only closes it.
     );
     if (changed && mounted) await _load();
   }
@@ -403,7 +407,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Future<void> _openReadAloudChangeSheet() async {
     final page = _page;
     final task = page == null ? null : _taskFor(page, 'read_aloud');
-    final client = widget.readAloudClient ?? ReadAloudClient(getIt<DeviceConnectionCoordinator>());
+    final client = widget.readAloudClient ?? _readAloudCubit?.client ?? getIt<ReadAloudClient>();
     final device = widget.device;
     final changed = await showReadAloudChangeSheet(
       context,
@@ -411,9 +415,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
       isCurrent: () => mounted && widget.device.id == device.id,
       client: client,
       cubit: _readAloudCubit,
-      currentProviderId: task?.providerInstanceId,
+      fromSettings: true,
+      // A layout hint for opening the cached group, never the check mark.
+      currentProviderId: task?.providerInstanceId ?? (task?.state == 'chosen' ? 'local' : ''),
       currentModel: task?.modelId ?? task?.model,
-      currentVoice: task?.voice,
       onAddProvider: () => unawaited(_openAddProviderSheet()),
     );
     if (changed && mounted && widget.device.id == device.id) await _load();

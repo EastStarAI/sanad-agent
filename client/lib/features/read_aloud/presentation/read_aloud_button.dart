@@ -1,14 +1,26 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
+import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
 import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_read_aloud_change_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 
 /// The one read-aloud control of a final answer: speaker, loading, pause and
-/// resume. Absent while the connected Agent cannot read aloud.
+/// resume. Absent while the connected Agent cannot read aloud. A long press
+/// in any state opens the voice choice for this conversation's device; a
+/// running reading goes on while it is open.
 class ReadAloudButton extends StatelessWidget {
   const ReadAloudButton({super.key, required this.answerId, required this.drawnBlocks});
 
@@ -55,6 +67,7 @@ class ReadAloudButton extends StatelessWidget {
         constraints: ConversationActionStyle.constraints,
         padding: EdgeInsets.zero,
         onPressed: onPressed,
+        onLongPress: () => unawaited(_openSheet(context, cubit)),
         icon: icon == null
             ? SizedBox(width: 14, height: 14, child: AppProgressIndicator(strokeWidth: 2, color: colors.primary))
             : Icon(
@@ -64,5 +77,66 @@ class ReadAloudButton extends StatelessWidget {
               ),
       ),
     );
+  }
+
+  Future<void> _openSheet(BuildContext context, ReadAloudCubit cubit) async {
+    final device = cubit.device;
+    if (device == null || !context.mounted) return;
+    // The choice as this device's Agent states it now, so the sheet marks
+    // the stored voice. An unanswered state marks nothing: the sheet
+    // reads a null provider as the local choice, so it gets an empty id
+    // no row matches instead.
+    final choice = await cubit.refreshChoice(device);
+    if (!context.mounted || cubit.device?.id != device.id) return;
+    final changed = await showReadAloudChangeSheet(
+      context,
+      device: device,
+      client: cubit.client,
+      isCurrent: () => cubit.device?.id == device.id,
+      cubit: cubit,
+      currentProviderId: choice?.providerId ?? '',
+      currentModel: choice?.model,
+      currentVoice: choice?.voice,
+      onAddProvider: () => unawaited(_openAddProvider(context, device)),
+    );
+    // Learn what the sheet stored, so the next reading speaks it.
+    if (changed && context.mounted) await cubit.refreshChoice(device);
+  }
+
+  /// The same Add provider flow the Models page opens, for this device.
+  Future<void> _openAddProvider(BuildContext context, DeviceConfig device) async {
+    if (!context.mounted || !getIt.isRegistered<ProviderSetupClient>()) return;
+    final cubit = ProviderSetupCubit(
+      client: getIt<ProviderSetupClient>(),
+      agent: device,
+      addFlow: true,
+    );
+    try {
+      final supportsSelection = getIt.isRegistered<DeviceCapabilitiesStore>()
+          ? getIt<DeviceCapabilitiesStore>().getForAgent(device.id).supportsDictationSourceSelection
+          : false;
+      DictationCubit? dictation;
+      try {
+        dictation = supportsSelection ? context.read<DictationCubit>() : null;
+      } on ProviderNotFoundException {
+        dictation = null;
+      }
+      await showAddProviderSheet(
+        context: context,
+        cubit: cubit,
+        deviceName: device.name,
+        tasks: const [],
+        supportsDictationSourceSelection: supportsSelection,
+        onUseTranscriptionSource: dictation == null
+            ? null
+            : (providerId, mode) => dictation!.selectTranscriptionSource(
+                device: device,
+                providerId: providerId,
+                mode: mode,
+              ),
+      );
+    } finally {
+      await cubit.close();
+    }
   }
 }
