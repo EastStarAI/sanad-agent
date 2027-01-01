@@ -65,6 +65,7 @@ final class _Harness {
   }) : notificationsOff = {...?notificationsOff} {
     presence = _Presence(attached);
     profiles.register(clientInstanceId: _desktopInstance);
+    profiles.register(clientInstanceId: _phoneInstance);
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: presence,
@@ -191,7 +192,7 @@ void main() {
   });
 
   group('escalation timer', () {
-    test('the 90-second expiry fans out to the account exactly once', () {
+    test('the 90-second expiry names the other known device exactly once', () {
       final harness = _Harness();
       harness.dispatcher.onAskCreated(ask: _ask(), origin: _Harness.origin);
 
@@ -204,9 +205,8 @@ void main() {
         'escalation',
       );
       expect(
-        (harness.notificationOf(harness.dispatches.last)['target']
-            as Map)['scope'],
-        'account',
+        harness.notificationOf(harness.dispatches.last)['target'],
+        {'scope': 'client_instance', 'client_instance_id': _phoneInstance},
       );
       // The timer never arms a second window for the same ask.
       expect(harness.timers.started, hasLength(1));
@@ -648,7 +648,10 @@ void main() {
 
       harness.timers.fireAll();
       expect(harness.dispatches, hasLength(1));
-      expect((harness.notificationOf(harness.dispatches.single)['target'] as Map)['scope'], 'account');
+      expect(
+        harness.notificationOf(harness.dispatches.single)['target'],
+        {'scope': 'client_instance', 'client_instance_id': _phoneInstance},
+      );
     });
 
     test('a muted origin never suppresses the ask for the other devices', () {
@@ -664,7 +667,11 @@ void main() {
 
       expect(harness.dispatches, isEmpty);
       harness.timers.fireAll();
-      expect(harness.dispatches, hasLength(1), reason: 'the account step still happens');
+      expect(harness.dispatches, hasLength(1), reason: 'the other device still gets the step');
+      expect(
+        harness.notificationOf(harness.dispatches.single)['target'],
+        {'scope': 'client_instance', 'client_instance_id': _phoneInstance},
+      );
     });
 
     test('a lowered urgency rides the dispatch the Agent publishes', () {
@@ -869,7 +876,7 @@ void main() {
         (harness.notificationOf(harness.dispatches[index])['target']
             as Map)['client_instance_id'] as String?;
 
-    test('origin step and escalation never leave the opted-in origin', () {
+    test('the escalation never re-alerts the already alerted opted-in origin', () {
       final harness = _Harness(
         attached: {_desktopInstance, _phoneInstance},
       );
@@ -887,8 +894,30 @@ void main() {
 
       harness.timers.fireAll();
 
+      expect(
+        harness.dispatches,
+        hasLength(1),
+        reason: 'the alerted device is never named again',
+      );
+    });
+
+    test('the escalation reaches only an opted-in device that was not alerted', () {
+      final harness = _Harness(
+        attached: {_desktopInstance, _phoneInstance},
+      );
+      optIn(harness, _desktopInstance);
+      optIn(harness, _phoneInstance);
+
+      harness.dispatcher.onAskCreated(
+        ask: _ask(kind: NotificationKind.backgroundTaskDone),
+        origin: _Harness.origin,
+      );
+      expect(targetOf(harness, 0), _desktopInstance);
+
+      harness.timers.fireAll();
+
       expect(harness.dispatches, hasLength(2));
-      expect(targetOf(harness, 1), _desktopInstance);
+      expect(targetOf(harness, 1), _phoneInstance);
     });
 
     test('non-opted-in origin falls to the opted-in set at the first step', () {

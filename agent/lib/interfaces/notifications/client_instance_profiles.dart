@@ -194,6 +194,14 @@ class ClientInstanceProfiles {
       if (entry.value.notificationPolicy) entry.key,
   ]..sort();
 
+  /// Every registered instance, whether or not it declared the policy reports.
+  ///
+  /// The registry is in memory only: an instance is known after it announced
+  /// itself or sent a policy report, and unknown again once its last
+  /// connection closed. A named step can address only these instances.
+  List<String> get registeredInstanceIds => _profiles.keys.toList()
+    ..sort();
+
   /// Records that [clientInstanceId] sent a policy report or capability, so
   /// the Agent knows it speaks the report path even when the registration
   /// envelope did not carry a capabilities list.

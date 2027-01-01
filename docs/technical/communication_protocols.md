@@ -1937,8 +1937,8 @@ identity is `payload.notification.event_id`, which is the canonical `event_id`
 of the `tool_permission_request` that raised an ask, or a deterministic id for
 a finished-work notification, and is therefore stable across local, cloud, and
 push copies. A Client shows one notification per `notification.event_id` on
-that device: a later step carrying the same identity (the 90-second escalation
-reaching the origin device, or a replay after a restart) is a duplicate and
+that device: a later step carrying the same identity (a replay after a restart,
+or the 90-second escalation reaching another device) is a duplicate and
 does not raise another banner or sound. Asks keep their Allow/Deny actions.
 
 There is no standalone opened command. Explicit foreground navigation still
@@ -1953,10 +1953,11 @@ the Agent cancels that conversation's result timers and withdraws its result
 notifications on the marker, an older Agent ignores the §7.14 commands, and an
 older Client sends no reports; an open conversation never withdraws or cancels
 an ask. A policy-capable Client does not send a focus/restore history read
-solely because it holds a pending result. For a Client known to be older,
-sending a real user message in a conversation still cancels its pending
-results on the Agent side with no field at all (§7.5); a modern or unknown
-origin is not withdrawn by that legacy admission, and asks are untouched.
+solely because it holds a pending result. Sending a real user message in a
+conversation from any Sanad Client cancels that conversation's finished-work
+notifications on the Agent side with no field at all, including a modern or
+unknown Client (§7.5); a schedule, sub-agent, machine-made message, or automatic
+resume from another family never does, and asks are untouched.
 
 ### 7.2 Payload
 
@@ -2170,7 +2171,10 @@ Client reports it reads, and §9 of that policy owns the timing constants.
    with `step: "origin"` and
    `target: { scope: "client_instance", client_instance_id: "<last-used>" }`,
    then arm exactly one escalation timer keyed by `session_id + request_id`.
-   Asks and finished-work notifications share this delivery path.
+   Asks and finished-work notifications share this delivery path. If that
+   first device detaches after its first step was sent, nothing is published
+   then and the timer stays armed: a lost connection neither alerts anyone
+   early nor alerts the first device again.
 2. **Immediate fan-out.** If the last-used device is unknown, detached, or not
    known yet, send one dispatch with `step: "immediate"` and
    `target: { scope: "account" }` and arm no timer. A policy-capable Client that
@@ -2178,10 +2182,17 @@ Client reports it reads, and §9 of that policy owns the timing constants.
    profile is not known yet, have none known, so every device is notified at
    once. Only an origin whose registered profile is known to lack
    `notification_policy_v1` keeps origin-first delivery.
-3. **Escalation.** After 90 seconds the timer sends one dispatch with
-   `step: "escalation"` and `target: { scope: "account" }`, including the first
-   device. The title is read again, and a second escalation for the same
-   identity never happens.
+3. **Escalation.** After 90 seconds the timer sends one dispatch per other
+   known device: `step: "escalation"` and
+   `target: { scope: "client_instance", client_instance_id: "<device>" }`, each
+   with that device's own locale, preference filter, and urgency ceiling, as
+   the explicit opt-in path does. A device already alerted for the item (the
+   first device) is never named again, and there is no account-wide escalation.
+   The title is read again, and a second escalation for the same identity never
+   happens. Only instances registered in the Agent's in-memory profile registry
+   can be named: an instance that never announced a connection or policy report,
+   or whose registration was dropped when its last connection closed or the
+   Agent restarted, is unknown and not reached by this step.
 4. **Seen reports.** A `seen: true` report (§7.14) marks one item seen on the
    reporting device. A finished-work result ends immediately: the Agent removes
    it from pending, cancels its timers, and sends `notification.withdraw` once
@@ -2226,8 +2237,8 @@ Client reports it reads, and §9 of that policy owns the timing constants.
    A finished-work notification (every kind other than the two asks) ends when
    it is seen on any device, and is never withdrawn by a terminal turn state.
    Compatibility triggers remain: the legacy `conversation_opened` marker
-   (§7.1), admission of a real user message in that conversation from a Client
-   known to be older (card 727), a disabled conversation switch, conversation
+   (§7.1), admission of a real user message in that conversation from any
+   Sanad Client, a disabled conversation switch, conversation
    deletion, or daemon disposal cancel its timers and withdraw it
    account-wide. Each
    applies to `completed`, `failed`, `scheduled_result`, and

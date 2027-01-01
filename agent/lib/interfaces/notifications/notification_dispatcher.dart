@@ -291,8 +291,10 @@ class NotificationDispatcher {
   }
 
   /// Re-evaluates every pending item when delivery presence changed: a first
-  /// device that disconnected fans out immediately, and a seen-device
-  /// disconnect means the user left, so the normal ask path starts again.
+  /// device that detached before its first step fans out immediately, a first
+  /// device that detached after its first step publishes nothing and keeps the
+  /// armed step, and a seen-device disconnect means the user left, so the
+  /// normal ask path starts again.
   void onPresenceChanged() {
     for (final key in _pending.keys.toList(growable: false)) {
       final pending = _pending[key];
@@ -322,19 +324,10 @@ class NotificationDispatcher {
         pending.plan = _policy.planForLastUsed(null);
         continue;
       }
-      if (pending.accountWide) continue;
-      _cancelTimers(pending);
-      pending.accountWide = true;
+      // The first device was already alerted for this item: losing its
+      // connection neither alerts anyone early nor re-alerts it. The armed
+      // 90-second step still names the other known devices once.
       pending.firstDeviceId = null;
-      if (pending.ask.kind.requiresExplicitDeviceOptIn) {
-        _publishExplicitOptIn(pending, NotificationDispatchStep.immediate);
-        continue;
-      }
-      _publishDispatch(
-        pending,
-        NotificationDispatchStep.immediate,
-        NotificationTarget.account,
-      );
     }
   }
 
@@ -763,6 +756,7 @@ class NotificationDispatcher {
     for (final instanceId in _profiles.explicitlyOptedInInstances(
       pending.ask.kind,
     )) {
+      if (pending.alertedDevices.contains(instanceId)) continue;
       _publishDispatch(
         pending,
         step,
@@ -783,11 +777,19 @@ class NotificationDispatcher {
       _publishExplicitOptIn(pending, NotificationDispatchStep.escalation);
       return;
     }
-    _publishDispatch(
-      pending,
-      NotificationDispatchStep.escalation,
-      NotificationTarget.account,
-    );
+    // The relay knows only the account and a named instance, and an account
+    // step would reach the already alerted first device again, so the step
+    // names each other known device by its own client_instance. A device the
+    // in-memory registry does not know cannot be named and is not reached.
+    for (final instanceId in _profiles.registeredInstanceIds) {
+      if (pending.alertedDevices.contains(instanceId)) continue;
+      _publishDispatch(
+        pending,
+        NotificationDispatchStep.escalation,
+        NotificationTarget.clientInstance(instanceId),
+        locale: _profiles.localeFor(instanceId),
+      );
+    }
   }
 
   void _publishDispatch(
@@ -832,6 +834,7 @@ class NotificationDispatcher {
         payload: payload,
       ),
     );
+    if (targetInstanceId != null) pending.alertedDevices.add(targetInstanceId);
   }
 
   void _publishWithdraw(_PendingAsk pending, String reason) {
@@ -892,6 +895,10 @@ final class _PendingAsk {
 
   bool seen = false;
   final Set<String> seenBy = <String>{};
+
+  /// The devices already alerted for this item; none is alerted again by a
+  /// lost connection or by the 90-second step.
+  final Set<String> alertedDevices = <String>{};
   bool withdrawnForSeen = false;
   bool firstStepSent = false;
   String? firstDeviceId;

@@ -190,7 +190,7 @@ void main() {
           }
         },
         steps: ['origin', 'escalation'],
-        targets: ['client_instance', 'account'],
+        targets: ['client_instance', 'client_instance'],
         withdrawals: 0,
       ),
       (
@@ -203,7 +203,7 @@ void main() {
           }
         },
         steps: ['origin', 'escalation'],
-        targets: ['client_instance', 'account'],
+        targets: ['client_instance', 'client_instance'],
         withdrawals: 0,
       ),
       (
@@ -251,7 +251,7 @@ void main() {
           }
         },
         steps: ['origin', 'escalation'],
-        targets: ['client_instance', 'account'],
+        targets: ['client_instance', 'client_instance'],
         withdrawals: 0,
       ),
       (
@@ -268,7 +268,7 @@ void main() {
           );
         },
         steps: ['origin', 'escalation'],
-        targets: ['client_instance', 'account'],
+        targets: ['client_instance', 'client_instance'],
         withdrawals: 0,
       ),
       (
@@ -307,7 +307,7 @@ void main() {
           expect(h.timers.started.last.delay, NotificationPolicyConstants.escalationStep);
         },
         steps: ['origin', 'origin', 'escalation'],
-        targets: ['client_instance', 'client_instance', 'account'],
+        targets: ['client_instance', 'client_instance', 'client_instance'],
         withdrawals: 1,
       ),
     ];
@@ -501,21 +501,178 @@ void main() {
     });
   });
 
-  group('disconnected first device', () {
-    test('disconnect before the 90 s step fans out immediately', () {
-      final h = _Harness();
-      h.dispatcher.onDeviceUsed(_desktop);
-      h.dispatcher.onResultCreated(result: _result(), origin: _desktopOrigin);
+  // Card 1401: a device that was already alerted for an item is never alerted
+  // again for it by a lost connection or by the 90-second step, and the step
+  // names only the other known devices.
+  group('one alert per item and device (card 1401)', () {
+    String targetIdOf(_Harness h, int index) =>
+        ((h.notificationOf(h.dispatches[index])['target']
+            as Map)['client_instance_id'] ?? 'account')
+        .toString();
 
-      h.presence.attached.remove(_desktop);
+    test('reply: phone detaches after 8 s, nothing more then, desktop at 90 s and not the phone', () {
+      final h = _Harness();
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+      expect(h.dispatches, hasLength(1));
+      expect(targetIdOf(h, 0), _phone);
+
+      h.presence.attached.remove(_phone);
       h.dispatcher.onPresenceChanged();
-      for (final timer in h.timers.started.toList()) {
+      expect(
+        h.dispatches,
+        hasLength(1),
+        reason: 'a lost connection publishes nothing for the item',
+      );
+      final escalation = h.timers
+          .of(NotificationPolicyConstants.escalationStep)
+          .single;
+      expect(escalation.cancelled, isFalse, reason: 'the step stays armed');
+
+      h.timers.fire(escalation);
+      expect(h.steps, ['origin', 'escalation']);
+      expect(targetIdOf(h, 1), _desktop);
+      expect(
+        targetIdOf(h, 1),
+        isNot(_phone),
+        reason: 'the alerted phone is never named again',
+      );
+      expect(h.targets, ['client_instance', 'client_instance']);
+    });
+
+    test('question: phone detaches after 8 s, nothing more then, desktop at 90 s and not the phone', () {
+      final h = _Harness();
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onAskCreated(ask: _ask(), origin: _phoneOrigin);
+      expect(h.dispatches, hasLength(1));
+      expect(targetIdOf(h, 0), _phone);
+
+      h.presence.attached.remove(_phone);
+      h.dispatcher.onPresenceChanged();
+      expect(h.dispatches, hasLength(1));
+
+      final escalation = h.timers
+          .of(NotificationPolicyConstants.escalationStep)
+          .single;
+      expect(escalation.cancelled, isFalse);
+      h.timers.fire(escalation);
+      expect(h.steps, ['origin', 'escalation']);
+      expect(targetIdOf(h, 1), _desktop);
+      expect(h.targets, ['client_instance', 'client_instance']);
+    });
+
+    test('detach before the first step keeps the all-devices-at-once rule', () {
+      final h = _Harness(titlePendingValue: true, titles: {'session-1': null});
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+      expect(h.dispatches, isEmpty);
+
+      h.presence.attached.remove(_phone);
+      h.dispatcher.onPresenceChanged();
+      h.timers.fire(h.timers.of(NotificationPolicyConstants.titleWait).single);
+
+      expect(h.steps, ['immediate']);
+      expect(h.targets, ['account']);
+      expect(
+        h.timers.of(NotificationPolicyConstants.escalationStep),
+        isEmpty,
+        reason: 'there is no second step after an all-devices dispatch',
+      );
+    });
+
+    test('only one device known: the 90 s step names nobody and no account step follows', () {
+      final h = _Harness();
+      h.profiles.forget(_desktop);
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      final escalation = h.timers
+          .of(NotificationPolicyConstants.escalationStep)
+          .single;
+      h.timers.fire(escalation);
+
+      expect(h.dispatches, hasLength(1));
+      expect(h.targets, ['client_instance']);
+      expect(targetIdOf(h, 0), _phone);
+    });
+
+    test('reconnect and detach twice neither re-alerts the phone nor wakes the desktop early', () {
+      final h = _Harness();
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      h.presence.attached.remove(_phone);
+      h.dispatcher.onPresenceChanged();
+      h.presence.attached.add(_phone);
+      h.dispatcher.onDeviceUsed(_phone, announceOnly: true);
+      h.presence.attached.remove(_phone);
+      h.dispatcher.onPresenceChanged();
+
+      expect(h.dispatches, hasLength(1));
+      final escalation = h.timers
+          .of(NotificationPolicyConstants.escalationStep)
+          .single;
+      expect(escalation.cancelled, isFalse);
+      h.timers.fire(escalation);
+      expect(h.steps, ['origin', 'escalation']);
+      expect(h.targets, ['client_instance', 'client_instance']);
+      expect(targetIdOf(h, 1), _desktop);
+    });
+
+    test('the 90 s step hands each other known device its own locale and urgency', () {
+      final h = _Harness();
+      h.profiles.register(
+        clientInstanceId: _desktop,
+        locale: 'ar',
+        notifications: const {
+          'kinds': {'completed': 'normal'},
+        },
+      );
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+
+      h.timers.fire(
+        h.timers.of(NotificationPolicyConstants.escalationStep).single,
+      );
+
+      final escalation = h.notificationOf(h.dispatches.last);
+      expect(escalation['step'], 'escalation');
+      expect(escalation['locale'], 'ar');
+      expect(escalation['urgency'], 'normal');
+    });
+
+    test('user message withdraws the old reply and nothing rings later', () {
+      final h = _Harness();
+      h.dispatcher.onDeviceUsed(_phone);
+      h.dispatcher.onResultCreated(result: _result(), origin: _phoneOrigin);
+      h.dispatcher.onAskCreated(ask: _ask(), origin: _phoneOrigin);
+      final escalationTimers = h.timers
+          .of(NotificationPolicyConstants.escalationStep)
+          .toList();
+
+      h.dispatcher.onConversationOpened('session-1');
+
+      expect(h.withdrawals, hasLength(1));
+      expect(
+        h.notificationOf(h.withdrawals.single)['reason'],
+        NotificationWithdrawReason.conversationOpened,
+      );
+      for (final timer in escalationTimers) {
         h.timers.fire(timer);
       }
-
-      expect(h.steps, ['origin', 'immediate']);
-      expect(h.targets.last, 'account');
-      expect(h.timers.started.single.cancelled, isTrue);
+      expect(
+        h.dispatches.where(
+          (dispatch) => h.notificationOf(dispatch)['event_id'] == 'evt-result-1',
+        ),
+        hasLength(1),
+        reason: 'the withdrawn reply never rings again',
+      );
+      expect(h.steps, ['origin', 'origin', 'escalation']);
+      expect(
+        h.dispatcher.pendingCount,
+        1,
+        reason: 'the open question keeps its notification',
+      );
     });
   });
 

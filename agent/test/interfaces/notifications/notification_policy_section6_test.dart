@@ -219,7 +219,7 @@ void main() {
           );
         },
         steps: const ['origin', 'escalation'],
-        targets: const ['client_instance', 'account'],
+        targets: const ['client_instance', 'client_instance'],
         withdrawals: 0,
       ),
       (
@@ -233,7 +233,7 @@ void main() {
           );
         },
         steps: const ['origin', 'escalation'],
-        targets: const ['client_instance', 'account'],
+        targets: const ['client_instance', 'client_instance'],
         withdrawals: 0,
       ),
       (
@@ -281,7 +281,7 @@ void main() {
           );
         },
         steps: const ['origin', 'escalation'],
-        targets: const ['client_instance', 'account'],
+        targets: const ['client_instance', 'client_instance'],
         withdrawals: 0,
       ),
       (
@@ -295,7 +295,7 @@ void main() {
           );
         },
         steps: const ['origin', 'escalation'],
-        targets: const ['client_instance', 'account'],
+        targets: const ['client_instance', 'client_instance'],
         withdrawals: 0,
       ),
       (
@@ -330,7 +330,7 @@ void main() {
           );
         },
         steps: const ['origin', 'escalation'],
-        targets: const ['client_instance', 'account'],
+        targets: const ['client_instance', 'client_instance'],
         withdrawals: 0,
       ),
     ];

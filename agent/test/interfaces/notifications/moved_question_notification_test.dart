@@ -32,6 +32,7 @@ import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:test/test.dart';
 
 const _desktopInstance = '11111111-1111-4111-8111-111111111111';
+const _phoneInstance = '22222222-2222-4222-8222-222222222222';
 
 final class _RecordingTimer implements NotificationTimer {
   _RecordingTimer(this.delay, this.onFire);
@@ -100,7 +101,8 @@ void main() {
     timers = _Timers();
     instructions = [];
     final profiles = ClientInstanceProfiles()
-      ..register(clientInstanceId: _desktopInstance);
+      ..register(clientInstanceId: _desktopInstance)
+      ..register(clientInstanceId: _phoneInstance);
     dispatcher = NotificationDispatcher(
       sink: instructions.add,
       presence: _Presence(),

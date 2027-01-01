@@ -106,7 +106,7 @@ enum NotificationDispatchStep {
   /// First delivery, addressed to the originating Client instance.
   origin('origin'),
 
-  /// The 90-second escalation, addressed to the whole account.
+  /// The 90-second escalation, addressed to each other known device.
   escalation('escalation'),
 
   /// A single account-wide delivery that replaced the timer.
