@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import '../../../../devices/domain/models/device_config.dart';
 import '../../../../devices/presentation/utils/device_ui_mapper.dart';
@@ -143,15 +145,11 @@ class _DeviceDropdown extends StatelessWidget {
       ],
     );
 
-    return PopupMenuButton<Object?>(
+    return AppMenuButton<Object?>(
       key: const Key('sidebar_device_switcher_btn'),
+      scope: (activeDevice?.id, devices.map((d) => '${d.id}:${d.isOnline}:${d.isLocalReachable}').join(',')),
       tooltip: '',
       offset: const Offset(0, 26),
-      color: theme.colorScheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: theme.colorScheme.outline.withValues(alpha: 0.1)),
-      ),
       onSelected: (value) {
         if (value == 'manage_devices') {
           onSettingsTapped();
@@ -168,78 +166,46 @@ class _DeviceDropdown extends StatelessWidget {
         ),
         child: displayWidget,
       ),
-      itemBuilder: (context) {
+      menuBuilder: (context) {
         navTrace(
           'ui.deviceMenu',
           devices
               .map((device) => '${device.name}[online=${device.isOnline} local=${device.isLocalReachable}]')
               .join(' '),
         );
-        return [
-          ...devices.map((device) {
-            final isSelected = device.id == activeDevice?.id;
-            return PopupMenuItem<Object?>(
-              // The key stays on the stored name, never the translated label, so
-              // it does not change identity with the interface language.
-              key: Key('sidebar_device_item_${device.name}'),
-              value: device,
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                children: [
-                  device.buildIcon(context, size: 16),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      device.displayName(l10n),
-                      style: TextStyle(
-                        color: isSelected ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant,
-                        fontSize: 12,
-                        fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                      ),
-                    ),
-                  ),
-                  if (device.isOnline) ...[
-                    const SizedBox(width: 6),
-                    _DeviceStatusDot(device: device),
-                  ],
-                  if (device.isLocalReachable) ...[
-                    const SizedBox(width: 6),
-                    const _LocalBadge(),
-                  ],
-                  if (isSelected) ...[
-                    const SizedBox(width: 8),
-                    Icon(Icons.check, size: 12, color: theme.colorScheme.primary),
-                  ],
-                ],
+        final muted = AppGlass.mutedInk(context);
+        return AppMenu<Object?>(
+          showCheckSlot: true,
+          entries: [
+            for (final device in devices)
+              AppMenuItem<Object?>(
+                // The key stays on the stored name, never the translated label, so
+                // it does not change identity with the interface language.
+                key: Key('sidebar_device_item_${device.name}'),
+                value: device,
+                label: device.displayName(l10n),
+                leading: device.buildIcon(context, size: 20),
+                trailing: device.isOnline || device.isLocalReachable
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (device.isOnline) _DeviceStatusDot(device: device),
+                          if (device.isOnline && device.isLocalReachable) const SizedBox(width: 6),
+                          if (device.isLocalReachable) const _LocalBadge(),
+                        ],
+                      )
+                    : null,
+                selected: device.id == activeDevice?.id,
               ),
-            );
-          }),
-          PopupMenuDivider(height: 1, color: theme.colorScheme.outline.withValues(alpha: 0.1)),
-          PopupMenuItem<Object?>(
-            key: const Key('sidebar_device_management_btn'),
-            value: 'manage_devices',
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.settings_outlined,
-                  size: 14,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  l10n.deviceSettingsTitle,
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
+            const AppMenuDivider<Object?>(),
+            AppMenuItem<Object?>(
+              key: const Key('sidebar_device_management_btn'),
+              value: 'manage_devices',
+              label: l10n.deviceSettingsTitle,
+              leading: Icon(Icons.settings_outlined, size: 20, color: muted),
             ),
-          ),
-        ];
+          ],
+        );
       },
     );
   }

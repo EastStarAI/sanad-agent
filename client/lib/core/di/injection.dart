@@ -2,6 +2,7 @@ import 'package:get_it/get_it.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:universal_io/io.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
 import 'package:sanad_client/core/config/app_config.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
@@ -24,6 +25,7 @@ import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_servi
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_model_cache.dart';
 import 'package:sanad_client/features/settings/domain/capabilities_tab.dart';
 import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
 import 'package:sanad_client/features/settings/data/account_lifecycle_repository.dart';
@@ -405,6 +407,9 @@ Future<void> configureDependencies({
   }
 
   if (!getIt.isRegistered<DeviceSettingsClient>()) {
+    getIt.registerLazySingleton<ReadAloudClient>(
+      () => ReadAloudClient(getIt<DeviceConnectionCoordinator>()),
+    );
     getIt.registerLazySingleton<DeviceSettingsClient>(
       () => DeviceSettingsClient(getIt<DeviceCommandClient>()),
     );
@@ -450,6 +455,12 @@ Future<void> configureDependencies({
   if (!getIt.isRegistered<ProviderPageClient>()) {
     getIt.registerLazySingleton<ProviderPageClient>(
       () => ProviderPageClient(getIt<DeviceCommandClient>()),
+    );
+  }
+
+  if (!getIt.isRegistered<DictationModelCache>()) {
+    getIt.registerLazySingleton<DictationModelCache>(
+      () => DictationModelCache(),
     );
   }
 

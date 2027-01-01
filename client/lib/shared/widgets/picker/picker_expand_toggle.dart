@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 
-/// Expand or collapse affordance for one provider section in the model picker.
-///
-/// The picker owns the provider expansion state; this widget owns only the
-/// muted inline styling so the dialog itself stays inside the size ratchet.
-class ModelPickerExpandToggle extends StatelessWidget {
-  const ModelPickerExpandToggle({
+/// The "show more / show less" affordance at the foot of a [PickerGroup].
+/// Moved here from the conversation model picker, which re-exports it under
+/// its old name.
+class PickerExpandToggle extends StatelessWidget {
+  const PickerExpandToggle({
     super.key,
     required this.label,
     required this.icon,
@@ -19,10 +18,10 @@ class ModelPickerExpandToggle extends StatelessWidget {
   /// Chevron shown before the label.
   final IconData icon;
 
-  /// Toggles the owning provider section.
+  /// Toggles the owning group.
   final VoidCallback onTap;
 
-  /// Optional key used by widget tests to target the tap surface.
+  /// Optional key for the tap surface.
   final Key? interactionKey;
 
   @override

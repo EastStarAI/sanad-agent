@@ -1,7 +1,15 @@
 import 'dart:convert';
 
+import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
+
+/// Generous provider source-picture limits for tests that are not about limits.
+const ImageGenerationSourcePictureLimits testSourcePictureLimits =
+    ImageGenerationSourcePictureLimits(
+      mimeTypes: {'image/png', 'image/jpeg', 'image/webp'},
+      maxEncodedDataUrlChars: 20 * 1024 * 1024,
+    );
 
 /// Shared no-op checkpoint store for image-generation permission fixtures.
 class NoopSuspendedCheckpointStore extends SuspendedCheckpointStore {

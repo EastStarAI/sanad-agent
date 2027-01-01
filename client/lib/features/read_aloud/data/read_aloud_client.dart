@@ -3,7 +3,12 @@ import 'dart:async';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/read_aloud/domain/read_aloud_catalogue.dart';
 import 'package:uuid/uuid.dart';
+
+/// The voice choice an Agent states for one device: a provider id
+/// (`local` or a connection), and its model and voice when known.
+typedef StoredReadAloudChoice = ({String providerId, String? model, String? voice});
 
 /// Read-aloud commands and events of one device over its current connection.
 class ReadAloudClient {
@@ -21,6 +26,52 @@ class ReadAloudClient {
   StreamSubscription<void>? _changes;
   String? _readingId;
   int _commandNumber = 0;
+
+  // The last catalogue answers this run read per device, so the voice window
+  // opens on them at once while it reads the list again quietly.
+  final Map<String, ReadAloudCatalogue> _catalogues = {};
+  final Map<String, Map<String, List<ReadAloudVoice>>> _voices = {};
+
+  /// The last voice catalogue this run read for [deviceId], null until then.
+  ReadAloudCatalogue? catalogueFor(String deviceId) => _catalogues[deviceId];
+
+  /// Keeps the catalogue answer [deviceId]'s Agent just sent.
+  void rememberCatalogue(String deviceId, ReadAloudCatalogue catalogue) {
+    if (_liveDeviceIds?.contains(deviceId) ?? true) _catalogues[deviceId] = catalogue;
+  }
+
+  /// The last voices this run read for one model of [deviceId], null until
+  /// then; an empty list is a known empty answer.
+  List<ReadAloudVoice>? voicesFor(
+    String deviceId,
+    String providerId,
+    String model,
+  ) => _voices[deviceId]?['$providerId|$model'];
+
+  /// Keeps the voices answer just read for one model of [deviceId].
+  void rememberVoices(
+    String deviceId,
+    String providerId,
+    String model,
+    List<ReadAloudVoice> voices,
+  ) {
+    if (!(_liveDeviceIds?.contains(deviceId) ?? true)) return;
+    (_voices[deviceId] ??= {})['$providerId|$model'] = voices;
+  }
+
+  Set<String>? _liveDeviceIds;
+  int _pickerSession = 0;
+
+  /// Invalidates outstanding picker reads across account resets.
+  int get pickerSession => _pickerSession;
+
+  /// A late picker read may not put back a departed device's answers.
+  void retainDevices(Set<String> liveDeviceIds, {bool reset = false}) {
+    if (reset) _pickerSession++;
+    _liveDeviceIds = liveDeviceIds;
+    _catalogues.removeWhere((id, _) => reset || !liveDeviceIds.contains(id));
+    _voices.removeWhere((id, _) => reset || !liveDeviceIds.contains(id));
+  }
 
   /// Fires when any connection changes, so [isLive] is asked again.
   Stream<void> get connectionChanges => _coordinator.changes;
@@ -71,6 +122,77 @@ class ReadAloudClient {
   /// The open connection goes through the cloud relay.
   bool get isCloudConnected => _endpoint?.scope == ConnectionScope.cloud;
 
+  /// Raw socket events of [device]'s current endpoint, for the window
+  /// that follows the daemon-owned voice package install: progress ticks
+  /// and the terminal status arrive here whatever request started them,
+  /// so a window opened mid-download keeps its bar.
+  Stream<Map<String, dynamic>> deviceEvents(DeviceConfig device) => _coordinator.resolve(device).socketService.events;
+
+  /// Runs one `read_aloud.package` action (`install`, `cancel` or
+  /// `delete`) and resolves only with its terminal
+  /// `read_aloud.package_status`; a refusal completes with the Agent's
+  /// typed code. For `install` the answer waits out the download: every
+  /// progress tick resets the idle bound, and silence past it means the
+  /// Agent knows no package actions (an older Agent).
+  Future<Map<String, dynamic>> packageAction(DeviceConfig device, String action) async {
+    final endpoint = _coordinator.resolve(device);
+    final generation = _coordinator.transportGenerationFor(endpoint);
+    final requestId = 'req_${const Uuid().v4()}';
+    final completer = Completer<Map<String, dynamic>>();
+    late final StreamSubscription<Map<String, dynamic>> subscription;
+    Timer? timer;
+    void arm() => timer = Timer(Duration(seconds: action == 'install' ? 30 : 15), () {
+      if (!completer.isCompleted) {
+        completer.completeError(
+          DeviceCommandException('Timed out waiting for read_aloud.package on ${device.name}.', code: 'timeout'),
+        );
+      }
+    });
+    subscription = endpoint.socketService.events.listen((event) {
+      final payload = Map<String, dynamic>.from(event['payload'] as Map? ?? const {});
+      if (payload['request_id']?.toString() != requestId) return;
+      final name = event['event']?.toString();
+      if (name == 'read_aloud.package_progress') {
+        timer?.cancel();
+        arm();
+        return;
+      }
+      timer?.cancel();
+      if (name == 'error') {
+        if (!completer.isCompleted) {
+          completer.completeError(
+            DeviceCommandException(
+              payload['message']?.toString() ?? 'Voice package change failed.',
+              code: payload['code']?.toString(),
+            ),
+          );
+        }
+      } else if (name == 'read_aloud.package_status' && !completer.isCompleted) {
+        completer.complete(payload);
+      }
+    });
+    arm();
+    endpoint.socketService.sendDeviceCommand(
+      deviceId: endpoint.protocolDeviceId,
+      command: 'read_aloud.package',
+      payload: {'request_id': requestId, 'action': action},
+    );
+    try {
+      final answer = await completer.future;
+      final current = _coordinator.resolve(device);
+      if (!isLive(device) ||
+          current.scope != endpoint.scope ||
+          current.protocolDeviceId != endpoint.protocolDeviceId ||
+          _coordinator.transportGenerationFor(current) != generation) {
+        throw DeviceCommandException('Connection changed.', code: 'provider_changed');
+      }
+      return answer;
+    } finally {
+      timer?.cancel();
+      unawaited(subscription.cancel());
+    }
+  }
+
   /// Asks [device] whether it can read aloud now (`read_aloud.state`). Null
   /// when the route is not the cloud or the Agent does not answer: an older
   /// Agent has no such command, and the Client shows no error.
@@ -86,6 +208,34 @@ class ReadAloudClient {
       );
       final available = answer['available'];
       return available is bool ? available : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Asks [device] for its stored voice choice over
+  /// `read_aloud.state`/`state_result` (the same answer [state] reads).
+  /// Null when the Agent does not answer or states no choice: an older
+  /// Agent answers availability only, and no choice may be invented.
+  Future<StoredReadAloudChoice?> storedChoice(DeviceConfig device) async {
+    if (!isLive(device)) return null;
+    try {
+      final answer = await _commands.requestViaEndpoint(
+        endpoint: _coordinator.resolve(device),
+        device: device,
+        command: 'read_aloud.state',
+        expectedEvent: 'read_aloud.state_result',
+        timeout: stateTimeout,
+      );
+      final providerId = answer['provider_id'];
+      if (providerId is! String || providerId.isEmpty) return null;
+      final model = answer['model'];
+      final voice = answer['voice'];
+      return (
+        providerId: providerId,
+        model: model is String ? model : null,
+        voice: voice is String ? voice : null,
+      );
     } on Object {
       return null;
     }
@@ -180,8 +330,8 @@ class ReadAloudClient {
     'language': language,
   });
 
-  void speak(String requestId, String text) =>
-      _send('read_aloud.speak', {'request_id': requestId, 'text': text, 'voice': _voice});
+  void speak(String requestId, String text, {String voice = _voice}) =>
+      _send('read_aloud.speak', {'request_id': requestId, 'text': text, 'voice': voice});
 
   void cancel(String requestId) => _send('read_aloud.cancel', {'request_id': requestId});
 

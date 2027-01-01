@@ -18,7 +18,10 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_readin
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
-class _FakeProviderSetupClient extends Fake implements ProviderSetupClient {
+class _FakeProviderSetupClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   Completer<ProviderReadinessDto>? runtimeCheckCompleter;
   int runtimeCheckCount = 0;
 

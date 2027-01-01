@@ -1,14 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
+import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 
 class _StubCommands extends Fake implements DeviceCommandClient {
-  _StubCommands(this.payload);
+  _StubCommands(this.payload, {this.gate});
 
   final Map<String, dynamic> payload;
+  Completer<Map<String, dynamic>>? gate;
   final List<Map<String, dynamic>> payloads = [];
 
   @override
@@ -22,6 +26,8 @@ class _StubCommands extends Fake implements DeviceCommandClient {
     bool Function(Map<String, dynamic> payload)? payloadMatches,
   }) async {
     payloads.add(Map<String, dynamic>.from(payload));
+    final held = gate;
+    if (held != null) return held.future;
     return this.payload;
   }
 }
@@ -132,6 +138,71 @@ void main() {
     expect(page.providers.single.abilities.single.ability, 'transcription');
     expect(page.searchProvider, 'serper');
     expect(page.searchHasKey, isTrue);
+  });
+
+  test('kept answers belong to one device and retainDevices drops the rest', () async {
+    final page = ProviderPageClient(_StubCommands({'page': {'tasks': []}}));
+    final settings = DeviceSettingsClient(_StubCommands({}));
+    final a = DeviceConfig(id: 'dev-a', name: 'A');
+    final b = DeviceConfig(id: 'dev-b', name: 'B');
+
+    await page.load(a);
+    await page.load(b);
+    await settings.load(a);
+    await settings.load(b);
+    expect(page.cachedSnapshotFor(a), isNotNull);
+    expect(settings.cachedSnapshotFor(a), isNotNull);
+
+    page.retainDevices({'dev-b'});
+    settings.retainDevices({'dev-b'});
+    expect(page.cachedSnapshotFor(a), isNull);
+    expect(page.cachedSnapshotFor(b), isNotNull);
+    expect(settings.cachedSnapshotFor(a), isNull);
+    expect(settings.cachedSnapshotFor(b), isNotNull);
+  });
+
+  test('overlapping reads for one device are joined into one command', () async {
+    final gate = Completer<Map<String, dynamic>>();
+    final commands = _StubCommands(
+      {'page': {'tasks': []}},
+      gate: gate,
+    );
+    final client = ProviderPageClient(commands);
+    final device = DeviceConfig(id: 'dev-a', name: 'A');
+
+    final first = client.load(device);
+    final second = client.load(device);
+    expect(identical(first, second), isTrue);
+    expect(commands.payloads, hasLength(1));
+
+    gate.complete({'page': {'tasks': []}});
+    await Future.wait([first, second]);
+    expect(client.cachedSnapshotFor(device), isNotNull);
+  });
+
+  test('a late answer after removal or logout does not refill the cache', () async {
+    final gate = Completer<Map<String, dynamic>>();
+    final commands = _StubCommands(
+      {'page': {'tasks': []}},
+      gate: gate,
+    );
+    final client = ProviderPageClient(commands);
+    final device = DeviceConfig(id: 'dev-a', name: 'A');
+
+    final pending = client.load(device);
+    client.retainDevices(const {});
+    gate.complete({'page': {'tasks': []}});
+    await pending;
+    expect(client.cachedSnapshotFor(device), isNull);
+
+    // Re-adding the device starts a fresh read that may cache again.
+    client.retainDevices({'dev-a'});
+    commands.gate = null;
+    await client.load(device);
+    expect(client.cachedSnapshotFor(device), isNotNull);
+
+    client.retainDevices({'dev-a'}, reset: true);
+    expect(client.cachedSnapshotFor(device), isNull);
   });
 
   test('ProviderPageClient reports page null for an older Agent answer', () async {

@@ -25,6 +25,7 @@ import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_audio_capture.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transport_resolver.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_model_cache.dart';
 import 'package:sanad_client/features/voice/domain/services/voice_stream_service.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state.dart';
@@ -184,6 +185,7 @@ class AppProviders extends StatelessWidget {
             // device falls back to the source projection in the cubit.
             sourceSelectionSupported: (deviceId) =>
                 getIt<DeviceCapabilitiesStore>().capabilitiesByAgentId[deviceId]?.supportsDictationSourceSelection,
+            modelCache: getIt<DictationModelCache>(),
           ),
         ),
         BlocProvider(
@@ -199,7 +201,7 @@ class AppProviders extends StatelessWidget {
             final session = PhoneReadAloudSession();
             late final ReadAloudCubit cubit;
             cubit = ReadAloudCubit(
-              client: ReadAloudClient(getIt<DeviceConnectionCoordinator>()),
+              client: getIt<ReadAloudClient>(),
               player: ReadAloudPlayer(session: session, onHandoff: () => cubit.stop()),
               session: session,
               microphoneBusy: () => voice.state.isSessionActive || PhoneAudioHandoff.shared.dictating,

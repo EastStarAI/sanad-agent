@@ -145,7 +145,6 @@ class ModelsChangeKeys {
   static const Key chatSheet = Key('models_change_sheet_chat');
   static const Key transcriptionSheet = Key('models_change_sheet_transcription');
   static const Key searchSheet = Key('models_change_sheet_search');
-  static const Key sanadModelsPage = Key('models_sanad_page');
   static const Key searchField = Key('models_change_search_field');
   static const Key error = Key('models_change_error');
   static const Key retry = Key('models_change_retry');
@@ -157,7 +156,6 @@ class ModelsChangeKeys {
   static const Key serperKeyField = Key('models_change_serper_key_field');
   static const Key serperKeyEye = Key('models_change_serper_key_eye');
   static const Key serperKeySave = Key('models_change_serper_key_save');
-  static const Key sanadBack = Key('models_sanad_back');
   static const Key sanadConfirmDelete = Key('models_sanad_confirm_delete');
 
   static Key sheet(String kind) => Key('models_change_sheet_$kind');
@@ -173,11 +171,17 @@ class ModelsChangeKeys {
     'models_change_transcription_deepgram_add_key',
   );
   static const Key readAloudLocalRow = Key('models_change_read_aloud_local');
+  static const Key readAloudSearchField = Key('models_change_read_aloud_search');
   static const Key readAloudAddProvider = Key('models_change_read_aloud_add_provider');
   static Key readAloudProvider(String id) => Key('models_change_read_aloud_provider_$id');
   static Key readAloudModel(String id) => Key('models_change_read_aloud_model_$id');
   static Key readAloudVoice(String id) => Key('models_change_read_aloud_voice_$id');
   static Key readAloudSample(String id) => Key('models_change_read_aloud_sample_$id');
+  static Key readAloudVoicesRetry(String model) => Key('models_change_read_aloud_voices_retry_$model');
+  static const Key readAloudLocalDownload = Key('models_change_read_aloud_local_download');
+  static const Key readAloudLocalCancel = Key('models_change_read_aloud_local_cancel');
+  static const Key readAloudLocalDelete = Key('models_change_read_aloud_local_delete');
+  static const Key readAloudLocalDeleteConfirm = Key('models_change_read_aloud_local_delete_confirm');
   static Key sanadDelete(String id) => Key('models_sanad_delete_$id');
   static Key sanadUsed(String id) => Key('models_sanad_used_$id');
   static Key sanadRow(String id) => Key('models_sanad_row_$id');
@@ -492,14 +496,9 @@ class ModelsChangePlaceChip extends StatelessWidget {
 }
 
 class ModelsChangeBox extends StatelessWidget {
-  const ModelsChangeBox({super.key, required this.children, this.pageCard = false});
+  const ModelsChangeBox({super.key, required this.children});
 
   final List<Widget> children;
-
-  /// On the full Sanad models page the box is a page card (its own blur);
-  /// inside a Change window it is only the faint inner layer over the
-  /// window's one blur.
-  final bool pageCard;
 
   @override
   Widget build(BuildContext context) {
@@ -517,28 +516,17 @@ class ModelsChangeBox extends StatelessWidget {
       }
       items.add(children[i]);
     }
-    final box = Container(
+    return Container(
       decoration: BoxDecoration(
-        color: pageCard ? AppGlass.cardColor(context, opaqueColor: colors.box) : AppGlass.innerSurface(context),
+        color: AppGlass.innerSurface(context),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: pageCard
-              ? (AppGlass.usesCustomBackground(context)
-                    ? AppGlass.cardBorder(context, opaqueAlpha: 0.53)
-                    : colors.fieldBorder)
-              : AppGlass.innerBorder(context),
-        ),
+        border: Border.all(color: AppGlass.innerBorder(context)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: items,
       ),
-    );
-    if (!pageCard) return box;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: GlassBackdropFilter(filter: AppGlass.cardFilter, child: box),
     );
   }
 }
@@ -608,6 +596,27 @@ class ModelsChangeRow extends StatelessWidget {
     return Material(
       color: selected ? colors.rowSelected : Colors.transparent,
       child: onTap == null ? content : InkWell(onTap: onTap, child: content),
+    );
+  }
+}
+
+/// The built-in Sanad mark on its small light tile: the one provider
+/// header icon for the local group in every picker window.
+class SanadProviderIcon extends StatelessWidget {
+  const SanadProviderIcon({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
+    return Container(
+      width: 20,
+      height: 20,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: colors.text,
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Image.asset('assets/sanad_mark.png', fit: BoxFit.contain),
     );
   }
 }

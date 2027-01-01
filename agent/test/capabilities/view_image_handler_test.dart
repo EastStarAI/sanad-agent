@@ -308,6 +308,13 @@ void main() {
         expect(windowsPath('file:///%5C%5Cserver/share/a.png'), isNull);
         expect(windowsPath('file://server/share/a.png'), isNull);
       });
+
+      test('view still admits a POSIX path with a doubled leading slash', () async {
+        final (result, asked) = await view('/${internalImage.path}');
+        expect(result.isError, isFalse, reason: result.displayText);
+        expect(asked, isEmpty);
+        expect(reads, 1);
+      }, skip: Platform.isWindows);
     });
 
     test('denial and symlink escape fail before byte read', () async {
@@ -485,6 +492,31 @@ void main() {
           'Image inspection is unavailable because image input capability is unknown for the active model route. Specify supports_image_input in config.yaml under model_capabilities.',
         );
         expect(result.blocks.whereType<ToolImageBlock>(), isEmpty);
+        expect(reads, 0);
+      },
+    );
+
+    test(
+      'invalid path wins over the route capability error',
+      () async {
+        final context = ToolContext(
+          sessionId: 'test-session',
+          imageSupport: RouteImageSupport.unsupported,
+        );
+        for (final path in ['https://example.test/image.png', '']) {
+          final result = await handler().executeResult(
+            {'path': path},
+            workspacePath: workspace.path,
+            admittedAttachmentPaths: const [],
+            authorizeExternal: (path, arguments, context) async {},
+            context: context,
+          );
+          expect(
+            result.errorCode,
+            ToolResultErrorCode.invalidInput,
+            reason: path,
+          );
+        }
         expect(reads, 0);
       },
     );

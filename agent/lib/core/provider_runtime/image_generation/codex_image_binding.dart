@@ -1,6 +1,7 @@
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
+import '../../../capabilities/image/image_policy.dart';
 import '../provider_credential_service.dart';
 import '../provider_instance_repository.dart';
 import '../provider_protocol_constants.dart';
@@ -13,9 +14,25 @@ import 'image_generation_http.dart';
 /// to any other host or path, and redirects are never followed.
 const String codexImageEndpoint =
     'https://chatgpt.com/backend-api/codex/images/generations';
+/// The open Codex source posts an edit to `images/edits` on the same provider
+/// base URL as generation, with the picture as a data URL in `images`.
+const String codexImageEditEndpoint =
+    'https://chatgpt.com/backend-api/codex/images/edits';
 const String codexImageModel = 'gpt-image-2';
 const String codexImageBackground = 'opaque';
 const Duration codexImageTimeout = Duration(seconds: 300);
+
+/// The open Codex source documents no service size limit for an edit picture
+/// (its local loader limit is not a service limit), so the binding states the
+/// shared local 20 MiB input ceiling as its encoded data-URL limit; formats
+/// are the shared PNG, JPEG, or WebP content check.
+final ImageGenerationSourcePictureLimits codexImageSourcePictureLimits =
+    ImageGenerationSourcePictureLimits(
+      mimeTypes: const {'image/png', 'image/jpeg', 'image/webp'},
+      maxEncodedDataUrlChars:
+          ImagePolicy.base64LengthForBytes(ImagePolicy.maxInputBytes) +
+          'data:image/webp;base64,'.length,
+    );
 
 /// The service's picture may be as large as the shared preparation accepts,
 /// which then brings it under the stored limit.
@@ -75,6 +92,13 @@ class CodexImageBinding extends HttpImageGenerationBinding
   Uri get endpoint => Uri.parse(codexImageEndpoint);
 
   @override
+  bool get acceptsSourcePicture => true;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits =>
+      codexImageSourcePictureLimits;
+
+  @override
   String get providerIdentity => 'openai-codex:$instanceId';
 
   @override
@@ -91,6 +115,7 @@ class CodexImageBinding extends HttpImageGenerationBinding
     required String prompt,
     required ImageGenerationQuality quality,
     required ImageGenerationSize size,
+    ImageGenerationSourcePicture? sourcePicture,
   }) {
     final record = _credentials.rawForResolver(instanceId);
     if (codexImageCredentialIssue(record, _now()) != null) {
@@ -105,6 +130,10 @@ class CodexImageBinding extends HttpImageGenerationBinding
     }
     return ReadyImageRequest(
       PreparedImageRequest(
+        endpoint:
+            sourcePicture == null
+                ? null
+                : Uri.parse(codexImageEditEndpoint),
         headers: buildCodexImageHeaders(
           accessToken: record!.accessToken!.trim(),
           turnId: _turnIdGenerator(),
@@ -117,6 +146,10 @@ class CodexImageBinding extends HttpImageGenerationBinding
           'quality': quality.name,
           'size': size.wirePixelSize,
           'background': codexImageBackground,
+          if (sourcePicture != null)
+            'images': [
+              {'image_url': sourcePicture.dataUri},
+            ],
         },
       ),
     );

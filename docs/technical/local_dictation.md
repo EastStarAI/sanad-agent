@@ -528,14 +528,110 @@ model with `model_unknown`, and a model whose install is running with
 `install_in_progress`; malformed requests are `invalid_request`. On success it
 removes only that model's directory (the shared VAD asset stays) and answers
 with a fresh `stt_status` so every attached Client rebuilds from the daemon's
-truth. The Client's Sanad models page offers delete only for hosted installed
-models that are not in use and confirms before sending the command; a refusal
-`dictation_error` maps `model_in_use` to the localized "choose another model
-first" reason and keeps the current list visible.
+truth. The Client's transcription picker window offers delete only for hosted
+installed models that are not in use and confirms before sending the command
+(after a `GlassAlertDialog`); a refusal `dictation_error` maps `model_in_use`
+to the localized "choose another model first" reason and keeps the current
+list visible.
+
+### The Client's transcription picker and per-device cache
+
+One glass picker window serves every transcription entry point: a mic
+long-press, the first-use press, the dictation settings card's Manage action,
+the Models and Providers transcription Change row, and the built-in Sanad
+row's Models action. It is owned by
+`client/lib/features/settings/presentation/widgets/settings_pages/models_transcription_picker.dart`
+(`showTranscriptionPicker` / `TranscriptionPicker`) and built only from the
+shared picker parts (`showPickerWindow`, `PickerWindow`, `SliverPickerGroup`,
+`PickerRow`, `PickerProviderHeader`); its rows and helper cards live in
+`models_transcription_rows.dart`. The old dictation model sheet, transcription
+Change sheet, dictation rows, and Sanad models page are removed.
+
+The window is built from two owners: lifecycle/ownership lives in
+`models_transcription_picker_ownership.dart` (`TranscriptionPickerSession` /
+`TranscriptionPickerOwnership`) and drawing stays in the picker. One window is
+one device and one signed-in account, bound when it opens: changing the
+inspected device or signing out closes both the window and any open delete
+confirmation, and nothing more is sent on the old transport; late status or
+provider answers are dropped. Remembered answers travel only through the
+task-1436 per-device picker caches (`DictationModelCache` for dictation,
+`ProviderPageClient` for cloud pages), cleared/fenced by `DeviceCubit` when a
+device leaves the inventory or on logout; there is no second picker cache.
+
+Both halves are **list first**: `DictationModelCache` keeps the last status
+answer per device in this app run, and the cloud half renders
+`ProviderPageClient.cachedSnapshotFor` for the opened device on its first
+frame, including when opened from the Models and Providers page. `DictationCubit`
+joins overlapping status reads for one device (`_statusRefreshes`) and drops late
+answers for departed devices. Each device also carries a generation in
+`DictationCubit`, raised by that same retention call on account reset,
+removal, and re-adding: events of a transport attached under an older
+generation write nothing, and a fresh read opens a new transport rather than
+relabeling the old event stream. Joined reads and source-selection waits settle
+without their old replies; an invalidated take retains already inserted text and
+releases any pending Send without sending. Every command re-checks the generation
+(and a picker window's ownership) before dispatch. Neither an ordinary reconnect
+nor a device-list refresh that retains the same device raises its generation.
+`ProviderPageClient` joins overlapping page reads
+and fences late answers by session/epoch. The new answer replaces rows in place;
+a failed quiet read leaves the cached list. A loading spinner or empty catalog
+sentence appears only when the device has never been read; an answered empty
+catalog keeps the install sentence, while a load error shows the channel reason
+(with `Retry`). Cloud groups render even while the local half has no rows. The
+window fits short content up to its height cap; cloud tokens are named by the
+Agent-reported transcription model when present, otherwise by the provider's
+present text.
+
+The window keeps all model states: a blocked reason card (runtime repair
+`prepareRuntime` for missing/failed runtimes, a bounded 2 s preparation refresh
+cadence whose limit is final for that attempt and resets on a new attempt),
+local rows ordered installed first with the used model on top, and each row's
+name, badge, localized description, size, speed bars, streaming mark,
+Use/Download/not-hosted states, delete confirmation and refusal mapping, and
+install progress (percentage, remaining time or `verifying`/`activating` phase,
+Cancel, and Download disabled on other rows while an install runs). Checks are
+decided by the owner: when the chosen source is known, both the chosen provider
+header and the chosen row carry the mark as in the chat and voice windows;
+when `source == null` or unknown, nothing is marked. The notes stay two facts,
+each once: the on-device-use line (`modelsSanadNote`) and, when the cloud
+section shows, the cloud-cost line (`modelsChangeTranscriptionCloudNote`).
+
+On an Agent that announces source selection, the same list carries a **With
+your key** section below the Sanad provider group: one provider group per
+connected provider the page projection marks executable for transcription
+(with its icon, name, count pinned at the far edge of the header, and chosen
+check), a row whose title is the Agent-reported transcription model name when
+present (otherwise the provider's present text) and whose subtitle names how
+text arrives (batch for Groq, streaming for Deepgram), and the check on the
+chosen provider group and row. Providers with no connection offer **Add
+key** in their own group and enter the Add provider flow at that template.
+Selecting a model sends `select`; selecting a cloud source sends
+`selectTranscriptionSource` (and marks the pending row) and both are
+single-flight, close the window only when the daemon's `stt_status` confirms
+the choice, and bound the wait with `DictationCubit.statusReplyTimeout`
+(localized `timeout` reason on expiry); a `dictation_error` refusal shows its
+localized channel/model reason and keeps the list. Losing the window's own
+transport after it opened ends a pending save with `connect_failed`; a device
+change or sign-out closes the window and its open delete confirmation without
+sending anything further, and late answers are dropped. Refresh re-asks the
+daemon and joins an in-flight read, the gear opens provider settings (routing
+to the settings providers section for the same device), and Close dismisses.
+Opening from the composer dismisses its IME first, and `showPickerWindow` opens
+without taking focus on mobile, so closing never restores the keyboard.
+
+First use continues the press: a first-use press opens this window with
+`continueAfterChoice`, and a confirmed choice that leaves dictation ready and
+unblocked starts the recording the press asked for; the continuation belongs to
+the window's ownership and is dropped if the sheet closes on a device/account
+boundary. A late `model_not_installed` refusal also opens the window with that
+flag. A long-press while recording opens or closes this window without
+cancelling the active take: the take and its text stay, and the chosen model
+counts from the next take. A long-press outside a session opens it as the
+explicit picker without starting one.
 
 ### The install belongs to the daemon
 
-An install is daemon-scoped, not connection-scoped. Closing the model sheet,
+An install is daemon-scoped, not connection-scoped. Closing the picker window,
 switching to another device, reconnecting, or a Client restart all detach a
 listener and leave the download running; only `cancelInstall` stops it, and even
 that keeps the bytes it already received.
@@ -554,18 +650,18 @@ measured defect before it existed:
 
 - **Every attached client sees it, from the start.** A channel attaches by asking for
   `status`, and an install that starts later is announced to every channel that has
-  spoken to the control surface — a sheet that was already open learns about a
+  spoken to the control surface — a window that was already open learns about a
   download another client began instead of staying blank until it is reopened. A
-  client that restarted mid-download, a second client, and a sheet reopened after a
+  client that restarted mid-download, a second client, and a window reopened after a
   reconnect all receive the same ticks and the same terminal `stt_status` as the one
   that pressed the button. The terminal status is
   built **after** the install is released: built any earlier it still states
-  `install`, and the row it was meant to unfreeze stays frozen until the sheet is
+  `install`, and the row it was meant to unfreeze stays frozen until the window is
   reopened.
 - **One writer per device.** A repeated `install` of a model already downloading
   joins the running install and is answered with its truth; a different model is
   refused with `install_in_progress`, and the refusal also carries the running
-  install so the sheet can show it. Two writers could never share one partial
+  install so the window can show it. Two writers could never share one partial
   file, and a second press used to reach a code path that discarded it.
 - **Bounded memory, unpaced read.** Bytes cross a bounded write pipeline: the
   reader hands each chunk to a writer isolate and waits only when
@@ -611,7 +707,7 @@ measured defect before it existed:
   transports: at most one tick per 250 ms and one per 1 % of the total, always the
   first tick, every phase change, and the terminal 100 %. The ~160 000 per-chunk
   events of one install become ~100, and the same tick carries the observed rate
-  the sheet turns into a remaining-time estimate.
+  the window turns into a remaining-time estimate.
 
 #### What one artifact costs
 
@@ -939,11 +1035,11 @@ settings. On `source_changed` the Client adopts the projection the refusal
 carries, ends the press with one localized line, and starts nothing until
 the next press. Without `supports_dictation_source_selection` (or, before
 the capability is fetched, without a source projection) `start` carries no
-new field and the Change sheet shows no source section. The transcription
-Change sheet's **With your key** section lists the connected providers the
-page projection marks usable for transcription (nothing assumes Groq is
-the only one) and chooses one with `selectTranscriptionSource`; choosing a
-Sanad model (`select`) returns to the internal source. Cloud take failures
+new field and the transcription picker shows no source section. The
+transcription picker's **With your key** section lists the connected
+providers the page projection marks usable for transcription (nothing assumes
+Groq is the only one) and chooses one with `selectTranscriptionSource`;
+choosing a Sanad model (`select`) returns to the internal source. Cloud take failures
 map one cause per sentence (`auth_refused`, `missing_key`,
 `quota_exceeded`, `offline`, `timeout`, `provider_unavailable`,
 `source_not_found`) with the general failure text for the rest, exactly as
@@ -1084,8 +1180,8 @@ loadable model reports `supported: true, ready: false, reason:
 model_not_installed`; a streaming entry whose engine libraries cannot be resolved
 reports `sherpa_runtime_missing`. Both are answered from the same resolution the
 session start uses, so readiness and start cannot disagree, and the composer's
-first press opens the model sheet instead of starting a session the daemon would
-refuse. A `stt.model_path` override that no longer resolves counts as no model.
+first press opens the transcription picker instead of starting a session the
+daemon would refuse. A `stt.model_path` override that no longer resolves counts as no model.
 
 Readiness order is runtime before model: a missing engine makes every model
 useless, and it is the reason with a build or download action behind it.
@@ -1215,9 +1311,10 @@ take exit (`stop`, `abort`, `cancel`, `reset`, `close`), so a new session's
 first chunk is never skipped and an old take's level never shows in a new one.
 
 Bars follow the approved design (`gen.py` `bars()`): a 30 px strip of 6.2 px
-slots travelling at 11 slots per second, each bar born as a 3 px tick, growing
-with the voice level captured when its slot was born, and shrinking through
-16% end envelopes before it vanishes. Bars are born beside the microphone and
+slots travelling at 13.5 slots per second, each bar born as a 3 px tick, growing
+with the voice level captured when its slot was born through a 5% birth
+envelope (full height within about 0.15 s at 250 px), and shrinking through
+the 16% leaving envelope before it vanishes. Bars are born beside the microphone and
 travel away from it — left to right in Arabic, mirrored right to left in
 English. The widget takes a 0..1 `progress` value (default 1) for the composer
 mode change, which scales heights and opacity; reduced motion snaps it and
@@ -1269,12 +1366,12 @@ File and slash tokens in the same field keep their `WidgetSpan`s, and an edit
 inside the fading range (typing while dictating, undo) clears the fade.
 
 
-## The first-use sheet states the channel reason
+## The first-use picker window states the channel reason
 
 An empty model list has two causes that look identical and mean opposite things:
 
 - **The daemon answered and listed nothing.** That is the install state, and the
-  sheet says so (`dictationModelRequired`).
+  window says so (`dictationModelRequired`).
 - **The transport boundary refused before any command left the Client.** A hosted
   device without `dictation_relay_v1`, a Gateway that refuses the claim, a frame it
   read as malformed, or an outdated Agent raises `dictation_unavailable`,
@@ -1303,8 +1400,8 @@ D-series invariants and the hosted rules live in
 
 Consequences that are contract, not implementation detail:
 
-- The mic cannot be hidden on a remote device that can relay; it opens the sheet
-  or reports the exact reason.
+- The mic cannot be hidden on a remote device that can relay; it opens the
+  picker window or reports the exact reason.
 - The device settings page renders the daemon's own `dictation` projection, so
   it cannot describe a state different from the mic.
 - A catalog row carries `name` (the model's real name, a proper noun, identical

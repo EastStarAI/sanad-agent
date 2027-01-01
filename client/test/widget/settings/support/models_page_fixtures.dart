@@ -73,6 +73,7 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
        );
 
   DeviceSettingsSnapshot snapshot;
+  DeviceSettingsSnapshot? _cached;
   bool failLoad = false;
   Object? updateError;
   Completer<DeviceSettingsSnapshot>? gate;
@@ -120,10 +121,16 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
   );
 
   @override
+  DeviceSettingsSnapshot? cachedSnapshotFor(DeviceConfig device) => _cached;
+
+  @override
   Future<DeviceSettingsSnapshot> load(DeviceConfig device) async {
-    if (gate != null) return gate!.future;
+    if (gate != null) {
+      final result = await gate!.future;
+      return _cached = result;
+    }
     if (failLoad) throw StateError('offline');
-    return snapshot;
+    return _cached = snapshot;
   }
 
   @override
@@ -146,11 +153,11 @@ class FakeModelsSettings extends Fake implements DeviceSettingsClient {
     if (key is String && key.trim().isNotEmpty) {
       snapshot = _copy(serperConfigured: true);
     }
-    return snapshot;
+    return _cached = snapshot;
   }
 }
 
-class FakeProviderSetup extends Fake implements ProviderSetupClient {
+class FakeProviderSetup extends ProviderSetupClient {
   FakeProviderSetup({
     required this.instances,
     this.templates = const [],
@@ -160,6 +167,9 @@ class FakeProviderSetup extends Fake implements ProviderSetupClient {
     this.chatDefaultGate,
     this.chatDefaultError,
   });
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError('${invocation.memberName}');
 
   final List<Map<String, dynamic>> instances;
   final List<ProviderTemplateDto> templates;
@@ -347,6 +357,8 @@ Map<String, dynamic> pageJson({
   bool searchUnknown = false,
   String? unknownPlaceProvider,
   Map<String, dynamic>? imageTask,
+  Map<String, dynamic>? readAloudTask,
+  bool sanadReadAloudAbility = true,
 }) => {
   'chat_off': chatOff,
   'tasks': [
@@ -391,11 +403,12 @@ Map<String, dynamic> pageJson({
         'provider_kind': 'sanad',
         'place': 'inside_sanad',
       },
-    const {
-      'ability': 'read_aloud',
-      'state': 'not_ready',
-      'executable': false,
-    },
+    readAloudTask ??
+        const {
+          'ability': 'read_aloud',
+          'state': 'not_ready',
+          'executable': false,
+        },
     if (searchUnknown)
       const {
         'ability': 'search',
@@ -444,8 +457,9 @@ Map<String, dynamic> pageJson({
       place: 'inside_sanad',
       state: 'ready',
       installedModels: transcriptionChosen ? 2 : 0,
-      abilities: const [
-        {'ability': 'transcription', 'enabled': true, 'executable': true},
+      abilities: [
+        const {'ability': 'transcription', 'enabled': true, 'executable': true},
+        if (sanadReadAloudAbility) const {'ability': 'read_aloud', 'enabled': true, 'executable': true},
       ],
     ),
     providerJson(

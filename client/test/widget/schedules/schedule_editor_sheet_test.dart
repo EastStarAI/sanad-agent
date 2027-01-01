@@ -25,7 +25,10 @@ const _modelId = 'gpt-4o';
 
 /// A minimal provider client: the catalog the model picker lists, the recent
 /// write it performs, and the usage answers the shared usage owner asks for.
-class _FakeProviderClient extends Fake implements ProviderSetupClient {
+class _FakeProviderClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   final List<(String, String)> recentRecords = <(String, String)>[];
 
   @override

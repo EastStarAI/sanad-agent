@@ -59,6 +59,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
+import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
@@ -131,6 +132,9 @@ void main() {
     getIt.registerSingleton<ProviderCredentialService>(credService);
     getIt.registerSingleton<ProviderInstanceService>(instanceService);
     getIt.registerSingleton<Config>(configObj);
+    getIt.registerSingleton<RouteCapabilityResolver>(
+      RouteCapabilityResolver(instances: repo, config: configObj),
+    );
 
     getIt.registerSingleton<ProviderReadinessService>(
       ProviderReadinessService(
@@ -416,7 +420,15 @@ OPENROUTER_API_KEY=sk-or-test
         instanceId: 'openai-inst',
         cacheKey: 'models',
         models: const [
-          {'value': 'gpt-4o', 'label': 'GPT-4o'},
+          {
+            'value': 'gpt-4o',
+            'label': 'GPT-4o',
+            'model_metadata': {
+              'modalities': {
+                'input': ['text', 'image'],
+              },
+            },
+          },
         ],
         fetchedAt: DateTime.now(),
         source: 'live',
@@ -438,6 +450,19 @@ OPENROUTER_API_KEY=sk-or-test
         (i) => i['id'] == 'openai-inst',
       );
       expect(openai['status'], equals(InstanceStatus.draft));
+      // Task 1430: the snapshot carries the engine's own input-kind answer
+      // per model; kinds with no evidence stay absent with the whole field.
+      final models = openai['models'] as List;
+      final gpt4o = models.cast<Map<String, dynamic>>().singleWhere(
+        (m) => m['id'] == 'gpt-4o',
+      );
+      expect(gpt4o['input_kinds'], {
+        'image': true,
+        'pdf': false,
+        'audio': false,
+        'video': false,
+      });
+      expect(gpt4o.containsKey('model_metadata'), isFalse);
     },
   );
 

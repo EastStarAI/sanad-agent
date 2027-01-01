@@ -7,12 +7,15 @@
 /// instead of a silent no-op.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart' show kSupportedLocales;
 import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.dart';
+import 'package:sanad_client/core/theme/app_color_contrast.dart';
 import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
@@ -27,6 +30,8 @@ import 'package:sanad_client/features/devices/domain/stores/device_capabilities_
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import '../helpers/fake_conversation_repository.dart';
 import '../helpers/fake_device_preferences_repository.dart';
@@ -108,13 +113,21 @@ void main() {
     WidgetTester tester,
     WorkspacePermissionMode mode, {
     String? workspacePath = '/work/root',
+    String? deviceId = 'agent-1',
+    String? sessionId = 'run-session',
+    String? workspaceId = 'exec_root:/work/root',
     bool iconOnly = false,
     bool isLoading = false,
+    Locale locale = const Locale('en'),
+    ThemeData? theme,
+    Future<bool> Function()? onConfirmFullAccess,
   }) async {
     await tester.pumpWidget(
       BlocProvider<ConversationInputCubit>.value(
         value: inputCubit,
         child: MaterialApp(
+          theme: theme,
+          locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: kSupportedLocales,
           home: Scaffold(
@@ -125,8 +138,11 @@ void main() {
               chipBgColor: Colors.grey.shade200,
               borderColor: Colors.grey,
               workspacePath: workspacePath,
+              deviceId: deviceId,
+              sessionId: sessionId,
+              workspaceId: workspaceId,
               iconOnly: iconOnly,
-              onConfirmFullAccess: () async => true,
+              onConfirmFullAccess: onConfirmFullAccess ?? () async => true,
             ),
           ),
         ),
@@ -153,19 +169,19 @@ void main() {
     );
   });
 
-  // Regression since 31501e0f1: no app theme defined tertiary, so the chip
-  // fell back to the now-neutral secondary instead of the former accent
-  // (in v1.0.29 the teal the then-secondary froze into tertiary). A bare
-  // ThemeData would hide this fault, so every real theme is pumped.
-  testWidgets('Full Access paints the former tertiary accent in every real theme', (
+  // Full Access uses the approved warning amber on every theme, not the old
+  // tertiary turquoise; light and sepia take a darker amber so the shield and
+  // label stay readable there. A bare ThemeData would hide this fault, so
+  // every real theme is pumped.
+  testWidgets('Full Access paints the warning amber in every real theme', (
     tester,
   ) async {
     const dim = Color(0xFF123456);
-    const expectedTertiary = <AppThemeStyle, Color>{
-      AppThemeStyle.light: Color(0xFF0D9488),
-      AppThemeStyle.dark: Color(0xFF03DAC6),
-      AppThemeStyle.midnight: Color(0xFF03DAC6),
-      AppThemeStyle.sepia: Color(0xFF78350F),
+    const expectedWarning = <AppThemeStyle, Color>{
+      AppThemeStyle.light: Color(0xFF996B00),
+      AppThemeStyle.dark: Color(0xFFFBBF24),
+      AppThemeStyle.midnight: Color(0xFFFBBF24),
+      AppThemeStyle.sepia: Color(0xFF996B00),
     };
     late ColorScheme scheme;
 
@@ -225,14 +241,22 @@ void main() {
       expect(shieldDecoration().border, Border.all(color: Colors.grey));
     }
 
-    for (final entry in expectedTertiary.entries) {
+    for (final entry in expectedWarning.entries) {
       final theme = AppThemes.themeForStyle(entry.key);
       await pumpThemed(theme, WorkspacePermissionMode.fullAccess);
-      expect(scheme.tertiary, entry.value, reason: '${entry.key} tertiary');
-      expect(scheme.tertiary, isNot(scheme.secondary));
+      expect(entry.value, isNot(scheme.tertiary), reason: '${entry.key} is no longer the tertiary accent');
       expect(shieldColor(), entry.value, reason: '${entry.key} shield');
       expect(arrowColor(), entry.value, reason: '${entry.key} arrow');
       expect(labelColor('Full Access'), entry.value, reason: '${entry.key} label');
+      final chipSurface = Color.alphaBlend(
+        theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        theme.colorScheme.surface,
+      );
+      expect(
+        AppColorContrast.ratio(entry.value, chipSurface),
+        greaterThanOrEqualTo(AppColorContrast.minimumUi),
+        reason: '${entry.key} warning amber is readable on its surface',
+      );
       expect(shieldColor(), isNot(dim));
       expectNeutralDecoration();
 
@@ -240,6 +264,11 @@ void main() {
       expect(shieldColor(), entry.value);
       expect(shieldDecoration().color, entry.value.withValues(alpha: 0.10));
       expect(shieldDecoration().border, Border.all(color: entry.value.withValues(alpha: 0.20)));
+      expect(
+        AppColorContrast.ratio(entry.value, Color.alphaBlend(shieldDecoration().color!, scheme.surface)),
+        greaterThanOrEqualTo(AppColorContrast.minimumUi),
+        reason: '${entry.key} warning shield is readable on the actual tinted background',
+      );
 
       await pumpThemed(theme, WorkspacePermissionMode.defaultMode, iconOnly: true);
       expect(shieldColor(), dim);
@@ -254,14 +283,14 @@ void main() {
     // A pending reload keeps the previous mode styled while its menu is
     // disabled; the loading word never replaces the known mode.
     await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true);
-    expect(shieldColor(), scheme.tertiary);
-    expect(arrowColor(), scheme.tertiary);
-    expect(labelColor('Full Access'), scheme.tertiary);
+    expect(shieldColor(), const Color(0xFFFBBF24));
+    expect(arrowColor(), const Color(0xFFFBBF24));
+    expect(labelColor('Full Access'), const Color(0xFFFBBF24));
 
     await pumpThemed(AppThemes.dark, WorkspacePermissionMode.fullAccess, isLoading: true, iconOnly: true);
-    expect(shieldColor(), scheme.tertiary);
-    expect(shieldDecoration().color, scheme.tertiary.withValues(alpha: 0.10));
-    expect(shieldDecoration().border, Border.all(color: scheme.tertiary.withValues(alpha: 0.20)));
+    expect(shieldColor(), const Color(0xFFFBBF24));
+    expect(shieldDecoration().color, const Color(0xFFFBBF24).withValues(alpha: 0.10));
+    expect(shieldDecoration().border, Border.all(color: const Color(0xFFFBBF24).withValues(alpha: 0.20)));
   });
 
   testWidgets('the icon-only chip names its mode even without a path', (tester) async {
@@ -275,7 +304,6 @@ void main() {
     tester,
   ) async {
     final theme = AppThemes.themeForStyle(AppThemeStyle.dark, fontFamily: AppFontFamily.cairo);
-    final scheme = theme.colorScheme;
     Future<void> pump(
       WorkspacePermissionMode mode, {
       required bool isLoading,
@@ -308,10 +336,10 @@ void main() {
     expect(find.text('Full Access'), findsOneWidget, reason: 'the previous mode stays on screen');
     expect(find.text('Loading…'), findsNothing);
     expect(find.text('Loading...'), findsNothing);
-    expect(tester.widget<Text>(find.text('Full Access')).style!.color, scheme.tertiary);
+    expect(tester.widget<Text>(find.text('Full Access')).style!.color, const Color(0xFFFBBF24));
     expect(
       tester.widget<Icon>(find.byIcon(Icons.shield_outlined).first).color,
-      scheme.tertiary,
+      const Color(0xFFFBBF24),
     );
     expect(
       tester
@@ -385,13 +413,180 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('/work/root')), findsOneWidget);
     expect(
       tester.widget<Icon>(find.byIcon(Icons.shield_outlined)).color,
-      Theme.of(tester.element(find.byType(ComposerPermissionModeChip))).colorScheme.tertiary,
+      const Color(0xFF996B00),
     );
 
     await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
     await tester.pumpAndSettle();
     expect(find.text('Full Access'), findsWidgets);
     expect(find.text('Default'), findsWidgets);
+  });
+
+  testWidgets('the permission menu is the shared glass menu with a shield and one line per mode', (
+    tester,
+  ) async {
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+
+    final panel = find.byWidgetPredicate((widget) => widget is AppMenuPanel);
+    expect(panel, findsOneWidget);
+    expect(tester.getSize(panel).width, 250);
+    expect(find.byKey(const Key('composer_permission_menu_title')), findsOneWidget);
+    expect(find.text('Permission level'), findsOneWidget);
+    expect(find.byType(AppMenuRow<WorkspacePermissionMode>), findsNWidgets(2));
+    expect(find.text('Asks before sensitive commands'), findsOneWidget);
+    expect(
+      find.text('No command approval prompts'),
+      findsOneWidget,
+    );
+
+    final muted = AppGlass.mutedInk(tester.element(panel));
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byKey(const Key('composer_permission_mode_default')),
+              matching: find.byIcon(Icons.shield_outlined),
+            ),
+          )
+          .color,
+      muted,
+    );
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byKey(const Key('composer_permission_mode_full_access')),
+              matching: find.byIcon(Icons.shield_outlined),
+            ),
+          )
+          .color,
+      const Color(0xFF996B00), // Light theme warning ink needs contrast.
+    );
+    expect(find.byKey(const Key('composer_permission_mode_check_default')), findsOneWidget);
+    expect(find.byKey(const Key('composer_permission_mode_check_full_access')), findsNothing);
+    expect(
+      tester
+          .widget<AppMenuButton<WorkspacePermissionMode>>(
+            find.byKey(const Key('permission_mode_selector_button')),
+          )
+          .openAboveAlign,
+      AppMenuAlign.buttonStartInAnchor,
+    );
+  });
+
+  testWidgets('a refresh of the same session leaves the permission menu open and actionable', (tester) async {
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+    final session = sessionCubit.state.selectedSession!;
+    sessionCubit.applyHistoryRevision(session.id, 42);
+    expect(sessionCubit.state.selectedSession?.historyRevision, 42);
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.pumpAndSettle();
+    final row = find.byKey(const Key('composer_permission_mode_full_access'));
+    expect(row, findsOneWidget);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(conversationRepository.setPermissionModeRequests.single['workspace_path'], '/work/root');
+  });
+
+  testWidgets('an open permission menu closes when its session, workspace or device target changes', (
+    tester,
+  ) async {
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('composer_permission_mode_full_access')), findsOneWidget);
+
+    sessionCubit.markSessionSelectedSync(
+      Session(
+        id: 'replacement-session',
+        title: 'Replacement',
+        deviceId: agent.id,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+        workspaceId: 'exec_root:/work/replacement',
+        workspacePath: '/work/replacement',
+        workspaceName: 'replacement',
+        metadata: const {'execution_root': '/work/replacement'},
+      ),
+    );
+    await pumpChip(
+      tester,
+      WorkspacePermissionMode.defaultMode,
+      workspacePath: '/work/replacement',
+      sessionId: 'replacement-session',
+      workspaceId: 'exec_root:/work/replacement',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('composer_permission_mode_full_access')), findsNothing);
+
+    // Even if a stale row is reached, it targets the captured workspace only.
+    final row = find.byKey(const Key('composer_permission_mode_full_access'));
+    if (row.evaluate().isNotEmpty) {
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+    }
+    expect(conversationRepository.setPermissionModeRequests, isEmpty);
+  });
+
+  testWidgets('the full-access confirmation writes nothing when the captured target changes while it is open', (
+    tester,
+  ) async {
+    final confirmation = Completer<bool>();
+    await pumpChip(
+      tester,
+      WorkspacePermissionMode.defaultMode,
+      onConfirmFullAccess: () => confirmation.future,
+    );
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('composer_permission_mode_full_access')));
+    await tester.pump();
+
+    // The session and workspace change while the confirmation waits.
+    sessionCubit.markSessionSelectedSync(
+      Session(
+        id: 'replacement-session',
+        title: 'Replacement',
+        deviceId: agent.id,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+        workspaceId: 'exec_root:/work/replacement',
+        workspacePath: '/work/replacement',
+        workspaceName: 'replacement',
+        metadata: const {'execution_root': '/work/replacement'},
+      ),
+    );
+    // Resolve before the next composer rebuild.
+    confirmation.complete(true);
+    await tester.pumpAndSettle();
+
+    expect(inputCubit.requestedModes, isEmpty);
+    expect(conversationRepository.setPermissionModeRequests, isEmpty);
+  });
+
+  testWidgets('the permission menu copy is Arabic and full access keeps the amber shield and check', (
+    tester,
+  ) async {
+    await pumpChip(tester, WorkspacePermissionMode.fullAccess, locale: const Locale('ar'), theme: ThemeData.dark());
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('مستوى الإذن'), findsOneWidget);
+    expect(find.text('يسأل قبل الأوامر الحساسة'), findsOneWidget);
+    expect(find.text('لا يطلب إذنًا للأوامر'), findsOneWidget);
+    final fullShield = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const Key('composer_permission_mode_full_access')),
+        matching: find.byIcon(Icons.shield_outlined),
+      ),
+    );
+    expect(fullShield.color, const Color(0xFFFBBF24));
+    expect(find.byKey(const Key('composer_permission_mode_check_full_access')), findsOneWidget);
+    expect(find.byKey(const Key('composer_permission_mode_check_default')), findsNothing);
   });
 }
 

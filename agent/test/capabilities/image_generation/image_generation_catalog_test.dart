@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,6 +13,7 @@ import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
@@ -55,6 +57,12 @@ class _FakeSessionManager implements SessionManager {
 
 class _PngBinding implements ImageGenerationBinding {
   @override
+  bool get acceptsSourcePicture => false;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits => null;
+
+  @override
   Future<ImageGenerationOutcome> generateImage(
     ImageGenerationRequest request, {
     Future<void>? cancelSignal,
@@ -70,6 +78,12 @@ class _PngBinding implements ImageGenerationBinding {
 
 class _UnusedImageBinding implements ImageGenerationBinding {
   @override
+  bool get acceptsSourcePicture => false;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits => null;
+
+  @override
   Future<ImageGenerationOutcome> generateImage(
     ImageGenerationRequest request, {
     Future<void>? cancelSignal,
@@ -79,6 +93,78 @@ class _UnusedImageBinding implements ImageGenerationBinding {
     kind: ImageGenerationFailureKind.invalidRequest,
     message: 'unused in catalog tests',
   );
+}
+
+class _RecordingSourceBinding implements ImageGenerationBinding {
+  final List<ImageGenerationRequest> requests = [];
+
+  @override
+  bool get acceptsSourcePicture => true;
+
+  @override
+  ImageGenerationSourcePictureLimits get sourcePictureLimits =>
+      testSourcePictureLimits;
+
+  @override
+  Future<ImageGenerationOutcome> generateImage(
+    ImageGenerationRequest request, {
+    Future<void>? cancelSignal,
+    bool Function()? isCancelled,
+    void Function()? onRequestSent,
+  }) async {
+    requests.add(request);
+    onRequestSent?.call();
+    return ImageGenerationSuccess(
+      bytes: base64.decode(fakeGeneratedPngBase64),
+      statusCode: 200,
+      reportedQuality: 'low',
+      reportedSize: '1024x1024',
+    );
+  }
+}
+
+class _TwoGateBridge extends PlatformRuntimeBridge {
+  final List<Map<String, dynamic>> payloads = [];
+  final List<String> cancelledRequestIds = [];
+  String? denyPermissionClass;
+  bool holdNext = false;
+  Completer<void>? waiting;
+  Completer<Map<String, dynamic>>? held;
+
+  @override
+  Future<Map<String, dynamic>> requestToolPermission({
+    required String sessionId,
+    required Map<String, dynamic> payload,
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    payloads.add(payload);
+    if (holdNext) {
+      holdNext = false;
+      final completer = Completer<Map<String, dynamic>>();
+      held = completer;
+      waiting?.complete();
+      return completer.future;
+    }
+    if (payload['permission_class'] == denyPermissionClass) {
+      return const {'allowed': false, 'scope': 'once'};
+    }
+    return const {'allowed': true, 'scope': 'once'};
+  }
+
+  @override
+  bool cancelPermissionRequest({
+    required String requestId,
+    String? sessionId,
+    String outcome = 'cancelled',
+  }) {
+    cancelledRequestIds.add(requestId);
+    final pending = held;
+    if (pending != null && !pending.isCompleted) {
+      // A late approval racing the Stop must still not read or upload.
+      pending.complete(const {'allowed': true, 'scope': 'once'});
+    }
+    return true;
+  }
 }
 
 void main() {
@@ -208,6 +294,35 @@ void main() {
     });
   });
 
+  test('a provider change removes image_path on the next turn', () async {
+    if (getIt.isRegistered<Config>()) getIt.unregister<Config>();
+    getIt.registerSingleton<Config>(
+      Config(environment: const {'IMAGE_GENERATION_TRIAL': 'true'}),
+    );
+    ImageGenerationBinding selected = _RecordingSourceBinding();
+    final runtimeCatalog = catalog(
+      imageGenerationBindingResolver: () => selected,
+    );
+
+    Future<Map<String, dynamic>> properties() async {
+      final registry = ToolsRegistry();
+      registry.registerTools(
+        await runtimeCatalog.buildTools(
+          registry: registry,
+          request: AgentTurnRequest(sessionId: 'same-session', message: 'draw'),
+        ),
+      );
+      final spec = registry.payloadSpecs.singleWhere(
+        (spec) => spec.name == 'generate_image',
+      );
+      return Map<String, dynamic>.from(spec.inputSchema['properties'] as Map);
+    }
+
+    expect(await properties(), contains('image_path'));
+    selected = _UnusedImageBinding();
+    expect(await properties(), isNot(contains('image_path')));
+  });
+
   test('a generated picture is read by its link in this conversation only', () async {
     if (getIt.isRegistered<Config>()) getIt.unregister<Config>();
     getIt.registerSingleton<Config>(
@@ -297,5 +412,128 @@ void main() {
     }, context: context('own'));
     expect(unstored.isError, isFalse, reason: unstored.displayText);
     expect(unstored.displayText, isNot(contains('file://')));
+  });
+
+  group('source picture across both permission gates', () {
+    late File externalImage;
+
+    setUp(() {
+      externalImage = File('${tempRoot.path}/outside/source.png')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(base64.decode(fakeGeneratedPngBase64));
+      if (getIt.isRegistered<Config>()) getIt.unregister<Config>();
+      getIt.registerSingleton<Config>(
+        Config(environment: const {'IMAGE_GENERATION_TRIAL': 'true'}),
+      );
+    });
+
+    Future<BaseTool> generateTool(
+      _TwoGateBridge b,
+      _RecordingSourceBinding binding,
+    ) async {
+      final manager = PermissionManager(
+        policyStore: policyStore,
+        platformRuntimeBridge: b,
+        checkpointStore: NoopSuspendedCheckpointStore(),
+      );
+      final registry = ToolsRegistry();
+      registry.registerTools(
+        await LocalRuntimeCatalog(
+          workspaceRuntimeService: workspaceRuntimeService,
+          mcpRuntimeManager: _FakeMcpRuntimeManager(),
+          permissionManager: manager,
+          platformRuntimeBridge: b,
+          workspacePolicyStore: policyStore,
+          imageGenerationBindingResolver: () => binding,
+          toolResultMediaStore: ToolResultMediaStore(
+            stateHome: '${tempRoot.path}/state',
+            enforcePermissions: false,
+          ),
+        ).buildTools(
+          registry: registry,
+          request: AgentTurnRequest(
+            sessionId: 'thread-two-gate',
+            message: 'make the background lighter',
+            workspaceId: workspaceDir.path,
+          ),
+        ),
+      );
+      return registry.getTool('generate_image')!;
+    }
+
+    ToolContext context({RunCancellationScope? scope}) => ToolContext(
+      sessionId: 'thread-two-gate',
+      toolCallId: 'call-two-gate',
+      cancellationScope: scope,
+    );
+
+    test('allow asks the read card then the paid card with clear wording', () async {
+      final b = _TwoGateBridge();
+      final binding = _RecordingSourceBinding();
+      final tool = await generateTool(b, binding);
+
+      final result = await tool.executeResult({
+        'prompt': 'make the background lighter',
+        'image_path': externalImage.path,
+      }, context: context());
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      expect(b.payloads, hasLength(2));
+      expect(b.payloads.first['permission_class'], 'external_workspace_path');
+      final readInput = b.payloads.first['tool_input'] as Map;
+      expect(readInput['path'], externalImage.resolveSymbolicLinksSync());
+      expect(readInput['note'], contains('read only'));
+      expect(readInput['note'], contains('not sent'));
+      expect(b.payloads.last['permission_class'], 'image_generation');
+      expect(
+        (b.payloads.last['tool_input'] as Map)['note'],
+        contains('picture is sent'),
+      );
+      expect(binding.requests, hasLength(1));
+      expect(binding.requests.single.sourcePicture, isNotNull);
+    });
+
+    test('denying the read card asks nothing more and sends nothing', () async {
+      final b = _TwoGateBridge()
+        ..denyPermissionClass = 'external_workspace_path';
+      final binding = _RecordingSourceBinding();
+      final tool = await generateTool(b, binding);
+
+      final result = await tool.executeResult({
+        'prompt': 'make the background lighter',
+        'image_path': externalImage.path,
+      }, context: context());
+
+      expect(result.errorCode, ToolResultErrorCode.permissionDenied);
+      expect(b.payloads, hasLength(1));
+      expect(binding.requests, isEmpty);
+    });
+
+    test('cancel during the read card dismisses it and reads nothing after late approval', () async {
+      final b = _TwoGateBridge()
+        ..holdNext = true
+        ..waiting = Completer<void>();
+      final binding = _RecordingSourceBinding();
+      final tool = await generateTool(b, binding);
+      final scope = RunCancellationScope(
+        sessionId: 'thread-two-gate',
+        runId: 'run-two-gate',
+        workItemId: null,
+        generation: 1,
+      );
+
+      final future = tool.executeResult({
+        'prompt': 'make the background lighter',
+        'image_path': externalImage.path,
+      }, context: context(scope: scope));
+      await b.waiting!.future;
+      await scope.cancel();
+      final result = await future;
+
+      expect(b.cancelledRequestIds, [b.payloads.single['request_id']]);
+      expect(b.payloads, hasLength(1), reason: 'no paid card after Stop');
+      expect(binding.requests, isEmpty);
+      expect(result.isError, isTrue);
+    });
   });
 }

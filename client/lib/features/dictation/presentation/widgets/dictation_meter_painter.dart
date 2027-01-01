@@ -3,12 +3,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 /// Design values of the travelling meter (composer design `gen.py` bars()): a 30 px strip
-/// a 30 px strip of 6.2 px slots travelling at 11 slots per second, bars born
-/// as 3 px ticks, growing to the strip height and shrinking again at 16% end
-/// envelopes.
+/// a 30 px strip of 6.2 px slots travelling at 13.5 slots per second, bars born
+/// as 3 px ticks, growing to the strip height through a short 5% birth
+/// envelope so the voice shows within about 0.15 s, and shrinking again
+/// through the 16% leaving envelope.
 const double kMeterSlot = 6.2;
-const double kMeterSlotsPerSecond = 11;
+const double kMeterSlotsPerSecond = 13.5;
 const double kMeterBaseHeight = 3;
+const double kMeterBirthEnvelope = 0.05;
 const double kMeterEndEnvelope = 0.16;
 
 double _smooth(double value) {
@@ -145,11 +147,14 @@ void fillMeterBars(
         ? (clampedProgress >= 0.5 ? 1.0 : 0.0)
         : clampedProgress;
     if (on > 0) {
-      final envelopeSpan = width * kMeterEndEnvelope;
+      // The birth side grows fast so a loud bar shows sooner; the leaving
+      // side keeps the long envelope. Reduced motion keeps both long.
+      final birthSpan =
+          width * (reducedMotion ? kMeterEndEnvelope : kMeterBirthEnvelope);
+      final endSpan = width * kMeterEndEnvelope;
       double envelope(double x) {
-        if (envelopeSpan <= 0) return 1;
-        return _smooth(x / envelopeSpan) *
-            _smooth((width - x) / envelopeSpan);
+        if (birthSpan <= 0 || endSpan <= 0) return 1;
+        return _smooth(x / birthSpan) * _smooth((width - x) / endSpan);
       }
 
       double barHeight(double amplitude, double env) =>

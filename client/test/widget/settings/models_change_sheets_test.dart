@@ -9,6 +9,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_image_generation_change_sheet.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
@@ -16,6 +17,7 @@ import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import 'support/models_change_screenshot_capture.dart';
 import '../../helpers/pump_app.dart';
@@ -197,6 +199,25 @@ AppLocalizations _l10n(WidgetTester tester) => AppLocalizations.of(tester.elemen
 
 void main() {
   group('chat Change sheet', () {
+    testWidgets('gear closes back to the current Models and Providers page', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        setup: FakeProviderSetup(
+          templates: providerTemplates(),
+          instances: instanceJsons(),
+          snapshot: _chatSnapshot(),
+        ),
+      );
+      await _openChat(tester);
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_settings_btn')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
+      expect(find.byType(ProvidersPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('phone opens bottom sheet, lists ready providers only, saves provider and model together', (
       tester,
     ) async {
@@ -260,7 +281,7 @@ void main() {
               ? 'المحادثة الجديدة تبدأ بآخر نموذج استخدمته. هذا هو النموذج الافتراضي عندما لا يُحدَّد نموذج.'
               : 'A new conversation starts with the model you last used. This is the default when no model is specified.',
         );
-        expect(find.byType(ModelsChangeLoading), findsOneWidget);
+        expect(find.byKey(const Key('model_picker_loading')), findsOneWidget);
         expect(note.hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
 
@@ -297,14 +318,14 @@ void main() {
         expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
         expect(note, findsNothing);
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byKey(const Key('models_change_close')));
+        await tester.tap(find.byKey(const Key('picker_window_close_btn')));
         await _frames(tester);
 
         await _openSearch(tester);
         expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
         expect(note, findsNothing);
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byKey(const Key('models_change_close')));
+        await tester.tap(find.byKey(const Key('picker_window_close_btn')));
         await _frames(tester);
       }
     });
@@ -482,10 +503,47 @@ void main() {
       await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
       await _openChat(tester);
 
-      expect(find.byType(ModelsChangeLoading), findsOneWidget);
+      expect(find.byKey(const Key('model_picker_loading')), findsOneWidget);
       gate.complete(_chatSnapshot());
       await _frames(tester);
-      expect(find.byType(ModelsChangeLoading), findsNothing);
+      expect(find.byKey(const Key('model_picker_loading')), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+    });
+
+    testWidgets('reopening the chat sheet shows the remembered rows in the first frame behind the updating line', (tester) async {
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+      );
+      await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
+      await _openChat(tester);
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('models_change_close')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
+
+      final gate = Completer<ModelCacheSnapshotDto>();
+      setup.snapshotGate = gate;
+      final action = find.byKey(ModelsPageKeys.taskAction('chat'));
+      await tester.ensureVisible(action);
+      await tester.pump();
+      await tester.tap(action);
+      await tester.pump();
+
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.option('go', 'glm-5')), findsOneWidget);
+      expect(find.byKey(const Key('model_picker_loading')), findsNothing);
+      final window = tester.widget<PickerWindow>(find.byType(PickerWindow));
+      expect(window.isUpdating, isTrue);
+      expect(
+        find.descendant(of: find.byType(PickerWindow), matching: find.byType(LinearProgressIndicator)),
+        findsOneWidget,
+      );
+
+      gate.complete(_chatSnapshot());
+      await _frames(tester);
+      expect(tester.widget<PickerWindow>(find.byType(PickerWindow)).isUpdating, isFalse);
       expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
     });
 
@@ -581,10 +639,19 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-ar')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-en')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.transcriptionOption('whisper-small')), findsOneWidget);
-      expect(find.byType(ModelsChangeBox), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.transcriptionSheet),
+          matching: find.text(_l10n(tester).modelsProviderSanad),
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('dictation_download_whisper-en')), findsNothing);
       expect(find.byKey(const Key('dictation_download_whisper-small')), findsOneWidget);
-      expect(find.text(_l10n(tester).modelsChangeAudioNeverLeaves), findsOneWidget);
+      final l10n = _l10n(tester);
+      expect(find.text(l10n.modelsSanadNote), findsOneWidget);
+      expect(find.text(l10n.modelsChangeAudioNeverLeaves), findsNothing);
+      expect(find.text(l10n.dictationSheetIntro), findsNothing);
       expect(find.textContaining('with your key'), findsNothing);
     });
 
@@ -759,7 +826,7 @@ void main() {
           of: find.byKey(ModelsChangeKeys.transcriptionSheet),
           matching: find.text('Groq'),
         ),
-        findsOneWidget,
+        findsNWidgets(2),
       );
       expect(
         find.descendant(
@@ -768,16 +835,13 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        find.descendant(
-          of: find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')),
-          matching: find.text(l10n.modelsChangeTranscriptionConnected),
-        ),
-        findsOneWidget,
-      );
       expect(find.text(l10n.modelsChangeTranscriptionCloudNote), findsOneWidget);
-      // The local model is the one in use: exactly one check mark.
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      // Exactly the chosen provider heading and the chosen model row carry checks.
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      expect(
+        tester.widget<PickerRow>(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1'))).selected,
+        isFalse,
+      );
     });
 
     testWidgets('with-your-key section at 402 in Arabic: Groq in use', (tester) async {
@@ -794,7 +858,11 @@ void main() {
       await _frames(tester);
 
       final l10n = _l10n(tester);
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      expect(
+        tester.widget<PickerRow>(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1'))).selected,
+        isTrue,
+      );
       expect(find.textContaining(l10n.modelsChangeUsedNow), findsWidgets);
       expect(
         find.descendant(
@@ -999,7 +1067,7 @@ void main() {
           of: find.byKey(ModelsChangeKeys.transcriptionSheet),
           matching: find.text('Groq'),
         ),
-        findsOneWidget,
+        findsNWidgets(2),
       );
     });
 
@@ -1346,28 +1414,50 @@ void main() {
 
     testWidgets('switching the inspected device closes the pending sheet', (tester) async {
       final dictation = modelsDictation();
-      await pumpModelsPage(
-        tester,
-        size: const Size(402, 900),
-        payload: modelsPayload(page: _pageWithGroq()),
-        dictation: dictation.cubit,
+      tester.view.physicalSize = const Size(402, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final commands = FakeModelsCommands(
+        response: modelsPayload(page: _pageWithGroq()),
       );
+      final pageClient = ProviderPageClient(commands);
+      final settingsClient = FakeModelsSettings();
+      final other = DeviceConfig(id: 'dev-2', name: 'Other', isOnline: true);
+      var inspected = modelsPageDevice;
+      late StateSetter changeDevice;
+      await pumpTestApp(
+        tester,
+        dictationCubit: dictation.cubit,
+        child: StatefulBuilder(
+          builder: (context, setState) {
+            changeDevice = setState;
+            return ProvidersPage(
+              key: const ValueKey('providers-page-switch'),
+              device: inspected,
+              pageClient: pageClient,
+              settingsClient: settingsClient,
+              providerSetupClient: FakeProviderSetup(
+                instances: instanceJsons(),
+                templates: providerTemplates(),
+              ),
+            );
+          },
+        ),
+      );
+      await _frames(tester);
       await _openTranscription(tester, width: 402);
       dictation.transport.controller.add(_statusWithSource(_internalSource));
       await _frames(tester);
       await tester.tap(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')));
       await tester.pump();
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
+      final selectsBefore = dictation.transport.commands
+          .where((c) => c == 'selectTranscriptionSource')
+          .length;
 
-      // The inspected device switches to B while A's save is outstanding;
-      // B answers its own status ask. A's sheet must already be closed and
-      // must not take B's (or a late A) answer.
-      final other = DeviceConfig(id: 'dev-2', name: 'Other', isOnline: true);
-      final switched = dictation.cubit.refreshStatus(other);
-      await tester.pump();
-      dictation.transport.controller.add(_statusWithSource(_internalSource));
-      await tester.pump();
-      await switched;
+      // The inspected device switches to B while A's save is outstanding.
+      // The window and its pending save belong to A, so it closes at once.
+      changeDevice(() => inspected = other);
       await _frames(tester);
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
 
@@ -1378,6 +1468,13 @@ void main() {
       });
       await _frames(tester);
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+      expect(
+        dictation.transport.commands
+            .where((c) => c == 'selectTranscriptionSource')
+            .length,
+        selectsBefore,
+        reason: 'no further command leaves the closed window',
+      );
     });
 
     testWidgets('losing the transport while pending shows the usual error', (tester) async {
@@ -1555,6 +1652,25 @@ void main() {
       );
     });
 
+    testWidgets('phone window ends below its rows instead of filling the sheet cap', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+        settings: FakeModelsSettings(),
+      );
+      await _openSearch(tester);
+
+      final window = find.byType(PickerWindow);
+      expect(window, findsOneWidget);
+      expect(
+        tester.getSize(window).height,
+        lessThan(600),
+        reason: 'two search rows fit the sheet; filling to the 90% cap leaves dead space below them',
+      );
+      expect(tester.getBottomLeft(window).dy, closeTo(844, 1));
+    });
+
     testWidgets('choosing Serper saves the provider and closes', (tester) async {
       final settings = FakeModelsSettings();
       await pumpModelsPage(
@@ -1719,7 +1835,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(ModelsChangeKeys.searchOptionSerper),
-          matching: find.byType(ModelsChangeCheckMark),
+          matching: find.byIcon(Icons.check_circle),
         ),
         findsOneWidget,
       );
@@ -1763,6 +1879,73 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
       expect(find.text(_l10n(tester).modelsChangeSaveFailed), findsOneWidget);
     });
+
+    testWidgets('second opening shows the rows at once with the line while the reload is slow', (
+      tester,
+    ) async {
+      final settings = FakeModelsSettings();
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+        settings: settings,
+      );
+      await _openSearch(tester);
+      expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
+
+      settings.gate = Completer<DeviceSettingsSnapshot>();
+      await _openSearch(tester);
+      final sheet = find.byKey(ModelsChangeKeys.searchSheet);
+      expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.searchOptionSerper), findsOneWidget);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byWidgetPredicate(
+            (w) => w is LinearProgressIndicator && w.minHeight == 2,
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      settings.gate!.complete(settings.snapshot);
+      await _frames(tester);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byWidgetPredicate(
+            (w) => w is LinearProgressIndicator && w.minHeight == 2,
+          ),
+        ),
+        findsNothing,
+      );
+
+      // A failed quiet reload keeps the rows that were already shown.
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      settings.gate = null;
+      settings.failLoad = true;
+      await _openSearch(tester);
+      expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
+    });
+
+    testWidgets('the gear closes the window on the page it was opened from', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+      );
+      await _openSearch(tester);
+      expect(find.byKey(const Key('picker_window_settings_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_settings_btn')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
+      expect(find.byType(ProvidersPage), findsOneWidget);
+    });
   });
 
   group('theme roles', () {
@@ -1773,9 +1956,11 @@ void main() {
       await _openChat(tester);
       final sheet = find.byKey(ModelsChangeKeys.chatSheet);
       expect(find.byType(GlassDialogSurface), findsOneWidget);
+      final surface = find.ancestor(of: sheet, matching: find.byType(GlassDialogSurface));
+      expect(surface, findsOneWidget);
       final glass = find
           .descendant(
-            of: sheet,
+            of: surface,
             matching: find.byWidgetPredicate(
               (w) => w is Container && w.decoration is BoxDecoration,
             ),
@@ -1799,24 +1984,16 @@ void main() {
         theme.colorScheme.outline.withValues(alpha: AppGlass.dialogBorderAlpha),
       );
       final blur = tester.widgetList<BackdropFilter>(
-        find.descendant(of: sheet, matching: find.byType(BackdropFilter)),
+        find.descendant(of: surface, matching: find.byType(BackdropFilter)),
       );
       expect(blur, hasLength(1));
       expect(blur.single.filter, AppGlass.dialogFilter);
-      final box = find.descendant(of: sheet, matching: find.byType(ModelsChangeBox)).first;
-      final boxContainer = tester
-          .widgetList<Container>(
-            find.descendant(of: box, matching: find.byType(Container)),
-          )
-          .first;
-      final boxDecoration = boxContainer.decoration! as BoxDecoration;
+      // The rows and headers are the shared picker parts: their boxes carry
+      // no second blur over the window glass.
+      expect(find.byType(PickerWindow), findsWidgets);
+      final group = find.byType(SliverPickerGroup).first;
       expect(
-        boxDecoration.color,
-        (theme.brightness == Brightness.light ? theme.colorScheme.surfaceContainerLowest : theme.colorScheme.onSurface)
-            .withValues(alpha: AppGlass.innerAlpha),
-      );
-      expect(
-        find.descendant(of: box, matching: find.byType(BackdropFilter)),
+        find.descendant(of: group, matching: find.byType(BackdropFilter)),
         findsNothing,
       );
     }
@@ -1982,7 +2159,6 @@ void main() {
           await _frames(tester);
 
           await _openTranscription(tester, width: width);
-          expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
           dictation.transport.controller.add(
             _sttStatus(
               selected: 'whisper-ar',
@@ -2002,14 +2178,15 @@ void main() {
             ),
           );
           await _frames(tester);
+          expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
           expect(tester.takeException(), isNull);
-          await tester.tap(find.byKey(const Key('models_change_close')));
+          await tester.tap(find.byKey(const Key('picker_window_close_btn')));
           await _frames(tester);
 
           await _openSearch(tester, width: width);
           expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
           expect(tester.takeException(), isNull);
-          await tester.tap(find.byKey(const Key('models_change_close')));
+          await tester.tap(find.byKey(const Key('picker_window_close_btn')));
           await _frames(tester);
 
           final sanad = find.byKey(ModelsPageKeys.providerAction('sanad'));
@@ -2017,7 +2194,7 @@ void main() {
           await tester.pump();
           await tester.tap(sanad);
           await _frames(tester);
-          expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+          expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
           dictation.transport.controller.add(
             _sttStatus(
               selected: 'whisper-ar',
@@ -2044,13 +2221,12 @@ void main() {
           );
           await _frames(tester);
           expect(tester.takeException(), isNull);
-          await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+          await tester.tap(find.byKey(const Key('picker_window_close_btn')));
           await _frames(tester);
         });
       }
     }
   });
-
 
   group('image generation Change sheet', () {
     Map<String, dynamic> candidate({
@@ -2065,9 +2241,7 @@ void main() {
       'provider_name': name,
       'template_id': templateId,
       'place': 'cloud',
-      'model': templateId == 'openai-codex'
-          ? 'gpt-image-2'
-          : 'gpt-image-2.6-flare',
+      'model': templateId == 'openai-codex' ? 'gpt-image-2' : 'gpt-image-2.6-flare',
       'ready': ready,
       if (reason != null) 'reason': reason,
       'selected': selected,
@@ -2089,6 +2263,34 @@ void main() {
       if (reason != null) 'reason': reason,
       if (candidates != null) 'candidates': candidates,
     };
+
+    testWidgets('desktop dialog ends below its groups instead of filling the height cap', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(1280, 900),
+        settings: FakeModelsSettings(),
+        payload: modelsPayload(
+          page: pageJson(
+            imageTask: task(
+              state: 'not_chosen',
+              candidates: [
+                candidate(id: 'codex-1', name: 'ChatGPT', templateId: 'openai-codex'),
+              ],
+            ),
+          ),
+        ),
+      );
+      await _openImageGeneration(tester);
+
+      final window = find.byType(PickerWindow);
+      expect(window, findsOneWidget);
+      expect(
+        tester.getSize(window).height,
+        lessThan(600),
+        reason: 'one picture group fits the dialog; filling to the 85% cap leaves dead space below it',
+      );
+      expect(tester.getCenter(window).dy, closeTo(450, 1));
+    });
 
     testWidgets('not chosen offers Choose, lists candidates with readiness, saves the chosen one', (
       tester,
@@ -2142,7 +2344,13 @@ void main() {
       );
       expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.imageOption('openai-1')), findsOneWidget);
-      expect(find.byType(ModelsChangeCheckMark), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.sheet('image_generation')),
+          matching: find.byIcon(Icons.check_circle),
+        ),
+        findsNothing,
+      );
       expect(find.byKey(ModelsChangeKeys.imageAddProvider), findsOneWidget);
 
       await tester.tap(find.byKey(ModelsChangeKeys.imageOption('openai-1')));
@@ -2198,7 +2406,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(ModelsChangeKeys.imageOption('codex-1')),
-          matching: find.byType(ModelsChangeCheckMark),
+          matching: find.byIcon(Icons.check_circle),
         ),
         findsOneWidget,
       );
@@ -2269,7 +2477,13 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.imageOption('openai-1')),
+          matching: find.byIcon(Icons.check_circle),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(ModelsChangeKeys.imageOption('openai-1')));
       await _frames(tester);
       expect(settings.updates, isEmpty);
@@ -2284,7 +2498,9 @@ void main() {
         tester,
         size: const Size(390, 844),
         payload: modelsPayload(
-          page: pageJson(imageTask: task(state: 'not_ready', candidates: [])),
+          page: pageJson(
+            imageTask: task(state: 'not_ready', candidates: []),
+          ),
         ),
       );
       final l10n = _l10n(tester);
@@ -2294,7 +2510,13 @@ void main() {
       expect(find.descendant(of: action, matching: find.text(l10n.modelsActionChoose)), findsOneWidget);
       await _openImageGeneration(tester);
       expect(find.byKey(ModelsChangeKeys.imageAddProvider), findsOneWidget);
-      expect(find.byType(ModelsChangeCheckMark), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.sheet('image_generation')),
+          matching: find.byIcon(Icons.check_circle),
+        ),
+        findsNothing,
+      );
     });
 
     testWidgets('trial off keeps Coming soon with no action', (tester) async {
@@ -2316,6 +2538,176 @@ void main() {
         find.byKey(ModelsPageKeys.taskAction('image_generation')),
         findsNothing,
       );
+    });
+
+    testWidgets('second opening shows the rows at once with the line while the reload is slow', (
+      tester,
+    ) async {
+      final payload = modelsPayload(
+        page: pageJson(
+          imageTask: task(
+            state: 'chosen',
+            providerId: 'codex-1',
+            providerName: 'ChatGPT',
+            candidates: [
+              candidate(id: 'codex-1', name: 'ChatGPT', templateId: 'openai-codex', selected: true),
+            ],
+          ),
+        ),
+      );
+      final result = await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: payload,
+      );
+      await _openImageGeneration(tester);
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.sheet('image_generation')), findsNothing);
+
+      result.commands.gate = Completer<Map<String, dynamic>>();
+      await _openImageGeneration(tester);
+      final sheet = find.byKey(ModelsChangeKeys.sheet('image_generation'));
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byWidgetPredicate(
+            (w) => w is LinearProgressIndicator && w.minHeight == 2,
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      result.commands.gate!.complete(payload);
+      await _frames(tester);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byWidgetPredicate(
+            (w) => w is LinearProgressIndicator && w.minHeight == 2,
+          ),
+        ),
+        findsNothing,
+      );
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+
+      // A failed quiet reload keeps the rows that were already shown.
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      result.commands.gate = null;
+      result.commands.error = StateError('offline');
+      await _openImageGeneration(tester);
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
+    });
+
+    testWidgets('the gear shows with nothing chosen and only closes the window', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(
+          page: pageJson(
+            imageTask: task(
+              state: 'not_ready',
+              candidates: [
+                candidate(id: 'openai-1', name: 'OpenAI', templateId: 'openai'),
+              ],
+            ),
+          ),
+        ),
+      );
+      await _openImageGeneration(tester);
+      expect(find.byKey(const Key('picker_window_settings_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_settings_btn')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.sheet('image_generation')), findsNothing);
+      expect(find.byType(ProvidersPage), findsOneWidget);
+    });
+
+    Future<void> pumpImageSheet(
+      WidgetTester tester, {
+      required ProviderPageClient pageClient,
+      required FakeModelsSettings settings,
+      List<dynamic> candidates = const [],
+    }) async {
+      await pumpTestApp(
+        tester,
+        locale: const Locale('en'),
+        child: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => unawaited(
+              showImageGenerationChangeSheet(
+                context,
+                device: modelsPageDevice,
+                client: settings,
+                candidates: candidates.cast(),
+                pageClient: pageClient,
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await _frames(tester);
+    }
+
+    testWidgets('opens on the per-device answer ProviderPageClient keeps, not on empty candidates', (tester) async {
+      final payload = modelsPayload(
+        page: pageJson(
+          imageTask: task(
+            state: 'chosen',
+            providerId: 'codex-1',
+            providerName: 'ChatGPT',
+            candidates: [
+              candidate(id: 'codex-1', name: 'ChatGPT', templateId: 'openai-codex', selected: true),
+            ],
+          ),
+        ),
+      );
+      final commands = FakeModelsCommands(response: payload);
+      final pageClient = ProviderPageClient(commands);
+      await pageClient.load(modelsPageDevice);
+      commands.gate = Completer<Map<String, dynamic>>();
+
+      await pumpImageSheet(tester, pageClient: pageClient, settings: FakeModelsSettings());
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      expect(
+        find.byWidgetPredicate((w) => w is LinearProgressIndicator && w.minHeight == 2),
+        findsOneWidget,
+      );
+      commands.gate!.complete(payload);
+      await _frames(tester);
+    });
+
+    testWidgets('a failed first read with nothing kept shows the retry card and retry loads the list', (
+      tester,
+    ) async {
+      final payload = modelsPayload(
+        page: pageJson(
+          imageTask: task(
+            state: 'chosen',
+            providerId: 'codex-1',
+            providerName: 'ChatGPT',
+            candidates: [
+              candidate(id: 'codex-1', name: 'ChatGPT', templateId: 'openai-codex', selected: true),
+            ],
+          ),
+        ),
+      );
+      final commands = FakeModelsCommands(error: StateError('offline'));
+      final pageClient = ProviderPageClient(commands);
+      await pumpImageSheet(tester, pageClient: pageClient, settings: FakeModelsSettings());
+      expect(find.byKey(ModelsChangeKeys.retry), findsOneWidget);
+
+      commands.error = null;
+      commands.response = payload;
+      await tester.tap(find.byKey(ModelsChangeKeys.retry));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
     });
 
     testWidgets('an older Agent without candidates shows no button', (tester) async {

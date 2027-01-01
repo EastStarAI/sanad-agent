@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
@@ -11,7 +10,6 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/route_thinking_control.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/thinking_level_style.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
@@ -20,6 +18,7 @@ import 'package:sanad_client/features/provider_setup/data/models/model_cache_sna
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 typedef RouteThinkingModeChipBuilder =
@@ -27,16 +26,13 @@ typedef RouteThinkingModeChipBuilder =
       BuildContext context,
       String label, {
       required bool enabled,
-
-      /// Colour of the shown level, or `null` when it names no known level and
-      /// for every state that shows no level.
-      Color? levelColor,
     });
 
 class RouteThinkingModeSelector extends StatefulWidget {
   final Capability capabilities;
   final ConversationInputSlice inputSlice;
   final DeviceConfig? activeAgent;
+  final String? sessionId;
   final RouteThinkingModeChipBuilder chipBuilder;
 
   const RouteThinkingModeSelector({
@@ -45,6 +41,7 @@ class RouteThinkingModeSelector extends StatefulWidget {
     required this.inputSlice,
     required this.activeAgent,
     required this.chipBuilder,
+    this.sessionId,
   });
 
   @override
@@ -363,7 +360,6 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
 
   List<_ThinkingMenuEntry> _menuEntries({
     required AppLocalizations l10n,
-    required Brightness brightness,
     required RouteThinkingSelectorState selectorState,
     required ThinkingControlDescriptorDto? descriptor,
   }) {
@@ -377,7 +373,6 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
             (mode) => _ThinkingMenuEntry(
               optionId: mode,
               label: mode,
-              levelColor: _levelColor(brightness, optionId: mode),
             ),
           )
           .toList(growable: false);
@@ -401,26 +396,10 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
             option: option,
           ),
           isNativeDefault: option.id == nativeDefaultId,
-          levelColor: _levelColor(brightness, optionId: option.id, descriptor: descriptor, option: option),
         ),
       ),
     ];
   }
-
-  /// The level colour of one choice; a token budget is never a level, whatever
-  /// its preset is called. The caller passes the brightness: reading the theme
-  /// through this State would make a theme change re-run the route sync.
-  Color? _levelColor(
-    Brightness brightness, {
-    required String? optionId,
-    ThinkingControlDescriptorDto? descriptor,
-    ThinkingControlOptionDto? option,
-  }) => thinkingLevelColor(
-    brightness,
-    optionId: optionId,
-    isOff: option?.isOff ?? false,
-    isBudget: descriptor?.kind == ThinkingControlKind.tokenBudget || option?.budgetTokens != null,
-  );
 
   /// Budget annotation for an option: its exact declared token count when the
   /// descriptor declared one, otherwise a plain budget marker for a
@@ -627,113 +606,68 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       final selectTooltip = selectedBudgetAnnotation == null
           ? l10n.thinkingModeSelectTooltip
           : l10n.thinkingModeSelectBudgetTooltip(selectedBudgetAnnotation);
-      final brightness = Theme.of(context).brightness;
-      final levelColor = isLegacy
-          ? _levelColor(brightness, optionId: legacyCheckedId)
-          : _levelColor(brightness, optionId: selectedOption?.id, descriptor: descriptor, option: selectedOption);
 
       final menuEntries = _menuEntries(
         l10n: l10n,
-        brightness: brightness,
         selectorState: selectorState,
         descriptor: descriptor,
       );
 
-      content = PopupMenuButton<String>(
+      content = AppMenuButton<String>(
         key: const Key('route_thinking_mode_selector_button'),
         requestFocus: AppPlatform.isMobile ? false : null,
         onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
         // The icon-only chip hides the word, so the tooltip names the level.
         tooltip: [label, selectTooltip].join(' — '),
-        // Bounded width so a label plus its budget annotation stays readable
-        // instead of overflowing the menu row.
-        constraints: const BoxConstraints(minWidth: 240),
-        child: widget.chipBuilder(context, label, enabled: true, levelColor: levelColor),
-        itemBuilder: (context) {
-          final theme = Theme.of(context);
-          return menuEntries
-              .map(
-                (entry) {
-                  final isSelected = entry.optionId == checkedOptionId;
-                  final secondaryLabel = entry.secondaryLabel;
-                  // The native-default hint is a menu-only annotation below the
-                  // default's own option: it never reaches the chip, and a route
-                  // without a known native default shows no hint at all.
-                  final defaultHint = entry.isNativeDefault ? l10n.thinkingModeProviderDefaultHint : null;
-                  return PopupMenuItem<String>(
-                    key: Key('thinking_mode_option_${entry.optionId}'),
-                    value: entry.optionId,
-                    height: 40,
-                    padding: EdgeInsets.zero,
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 40),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                      color: isSelected ? theme.colorScheme.onSurface.withValues(alpha: 0.06) : null,
-                      child: Row(
-                        children: [
-                          Icon(
-                            Symbols.neurology,
-                            size: 19,
-                            color: entry.levelColor ?? theme.colorScheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  entry.label,
-                                  key: Key('thinking_mode_title_${entry.optionId}'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
-                                ),
-                                if (secondaryLabel != null)
-                                  Text(
-                                    secondaryLabel,
-                                    key: Key('thinking_mode_secondary_${entry.optionId}'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                if (defaultHint != null)
-                                  Text(
-                                    defaultHint,
-                                    key: Key('thinking_mode_default_hint_${entry.optionId}'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          if (isSelected)
-                            Icon(
-                              Icons.check,
-                              key: Key('thinking_mode_check_${entry.optionId}'),
-                              size: 17,
-                              color: theme.colorScheme.primary,
-                            )
-                          else
-                            const SizedBox(
-                              key: Key('thinking_mode_check_placeholder'),
-                              width: 17,
-                            ),
-                        ],
+        scope: (
+          widget.activeAgent?.id,
+          widget.sessionId,
+          widget.inputSlice.selectedWorkspace?.id,
+          widget.inputSlice.selectedWorkspace?.path,
+        ),
+        openAboveAnchorKey: AppMenuAnchorScope.maybeOf(context)?.anchorKey,
+        openAboveAlign: AppMenuAlign.buttonStart,
+        child: widget.chipBuilder(context, label, enabled: true),
+        menuBuilder: (context) {
+          return AppMenu<String>(
+            title: l10n.thinkingModeMenuTitle,
+            titleKey: const Key('thinking_mode_menu_title'),
+            width: 210,
+            showCheckSlot: true,
+            entries: [
+              for (final entry in menuEntries)
+                AppMenuItem<String>(
+                  key: Key('thinking_mode_option_${entry.optionId}'),
+                  value: entry.optionId,
+                  label: entry.label,
+                  labelKey: Key('thinking_mode_title_${entry.optionId}'),
+                  details: [
+                    // The secondary annotation is the budget disclosure and the
+                    // native-default hint is a menu-only note below that
+                    // default's own option: neither reaches the chip, and a
+                    // route without a known default shows no hint at all. The
+                    // rows carry no level colour and no repeated icon.
+                    if (entry.secondaryLabel != null)
+                      AppMenuDetail(
+                        entry.secondaryLabel!,
+                        key: Key('thinking_mode_secondary_${entry.optionId}'),
                       ),
-                    ),
-                  );
-                },
-              )
-              .toList(growable: false);
+                    if (entry.isNativeDefault)
+                      AppMenuDetail(
+                        l10n.thinkingModeProviderDefaultHint,
+                        key: Key('thinking_mode_default_hint_${entry.optionId}'),
+                      ),
+                  ],
+                  selected: entry.optionId == checkedOptionId,
+                  checkKey: entry.optionId == checkedOptionId
+                      ? Key('thinking_mode_check_${entry.optionId}')
+                      : null,
+                  checkPlaceholderKey: entry.optionId == checkedOptionId
+                      ? null
+                      : const Key('thinking_mode_check_placeholder'),
+                ),
+            ],
+          );
         },
         onSelected: (optionId) {
           // Every choice dispatches its exact declared option id; the route's
@@ -797,14 +731,10 @@ class _ThinkingMenuEntry {
   /// default, which carries the menu-only provider-default hint.
   final bool isNativeDefault;
 
-  /// Colour of the level this option names, or `null` for a neutral row.
-  final Color? levelColor;
-
   const _ThinkingMenuEntry({
     required this.optionId,
     required this.label,
     this.secondaryLabel,
     this.isNativeDefault = false,
-    this.levelColor,
   });
 }

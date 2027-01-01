@@ -27,7 +27,7 @@ so an older Agent shows no button and no error. The icon is a
 speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
 and the speaker again at the end. It is the first footer action, followed by
 Copy, at the leading edge in either text direction.
-Pressing the loading mark pauses too. Nothing is read without a press.
+Pressing the loading mark pauses too. Nothing is read without a press. A long press on the button in any state (touch, mouse or semantics) opens the same one read-aloud voice window as the Models page Change action (`showReadAloudChangeSheet`, cards 885/1434) for this conversation's device, with the same changed-device guard; a running reading goes on while it is open, and its Add provider row opens the same add-provider flow as from the Models page. The window opens on the choice `read_aloud.state_result` states at that moment (provider, model, voice, beside `available`), the cubit re-reads it after a pick so the next reading uses it, and an unanswered state marks nothing. It shows the last voice list and voices cached for the device in the first frame and re-reads quietly, as described under [Choosing the voice](#choosing-the-voice-on-the-models-page-and-the-read-aloud-button-cards-861-885-1434).
 
 `ReadAloudScope` wraps the open conversation and owns the one cubit, so a
 second answer replaces the first, and another conversation, another device,
@@ -185,11 +185,10 @@ only produces sentences; `ReadAloudCubit` hands them to the voice one by one.
 The Agent can turn a sentence into sound with the Egyptian voice (two voices,
 Egyptian Arabic with English words mixed in). The voice lives in a separate
 GPL-3.0 helper program; the Agent starts it as a child process and talks to it
-over stdin/stdout JSON lines. Read Aloud is released only for Clients connected
-directly to the local Agent, using the `read_aloud.*` commands. The package
-catalog and its installer exist in the Agent
-(`tts_voice_catalog.dart`, `tts_voice_store.dart`); the wire commands that drive
-the package installer and the Client voice list are later cards.
+over stdin/stdout JSON lines. The Agent owns the package catalog and installer.
+The `read_aloud.package` command works on both transports and only an explicit
+`install` action starts a download. The voice window's local row drives it
+(task 1447; see [Choosing the voice](#choosing-the-voice-on-the-models-page-and-the-read-aloud-button-cards-861-885-1434)).
 
 ### Layout
 
@@ -247,9 +246,17 @@ the package installer and the Client voice list are later cards.
   `macos-x64`, `windows-x64`, `linux-x64`, `linux-arm64`; Windows arm64 has no
   row because the Agent ships no build for it) carrying the package version,
   address, SHA-256, packed and unpacked size, and the members that must keep
-  the executable bit. Address and digest are empty until the package is hosted:
-  that is the `not_hosted` state, and `currentTtsVoicePackage()` answers null on
-  a target with no row (`unsupported_platform`).
+  the executable bit. Version 1.0.0 is published in the
+  `SanadAgent/sanad-egyptian-voice` repository's GitHub release `v1.0.0` at
+  `https://github.com/SanadAgent/sanad-egyptian-voice/releases/download/v1.0.0/eghelper-1.0.0-<target>.tar.gz`,
+  and all five rows carry that address, the archive's SHA-256, its packed
+  length and its unpacked length (sum of regular file sizes). A row without
+  an address or digest would be the `not_hosted` state, and
+  `currentTtsVoicePackage()` answers null on a target with no row
+  (`unsupported_platform`). A new version needs a new release in that
+  repository publishing all five target archives, then the five catalog rows
+  updated together: version, release URL, SHA-256, packed bytes and unpacked
+  bytes for every target.
 - `agent/lib/infrastructure/tts/tts_voice_store.dart` — `TtsVoiceStore` installs
   and deletes the package under `<sanadHome>/models/tts/eghelper/`: the archive
   downloads to `.partial/eghelper-<version>-<target>.tar.gz` through the shared
@@ -273,12 +280,12 @@ the package installer and the Client voice list are later cards.
   private `.staging/<target>` folder. The release archive wraps its members in
   one `eghelper/` folder (`tar -czf … -C dist eghelper`). The store unwraps it
   only when it is a real directory and the sole top-level entry; otherwise it
-  checks the entire unpack folder as a flat package. The result is checked: only files
-  and folders, a link must stay inside the folder (the macOS build carries one
-  internal link), the unpacked total may not exceed the declared unpacked size
-  plus 5 %, and every declared executable must exist (and keep its +x bit on
-  POSIX). A failure removes the staging folder (`extract_failed`); no listing
-  pass or tar parser of its own runs, because the digest already pins the
+  checks the entire unpack folder as a flat package. It allows regular files,
+  directories and links that stay inside the package (each macOS and Linux
+  archive carries one internal symlink). The unpacked total may not exceed the
+  declared unpacked size plus 5 %, and every declared executable must exist
+  (and keep its +x bit on POSIX). A failure removes the staging folder
+  (`extract_failed`); no listing pass or tar parser runs, because the digest pins the
   content. One change runs at a time per store: a second install of the same
   target joins the running one, any other install or a delete is refused with
   `busy`. The partial, the staging folder and the rollback folder are per
@@ -549,10 +556,12 @@ so no Gateway change is needed.
   (one row: `id: eghelper`, `name`, `installed`, `download_bytes` and its
   `default_voice` and `voices` with `id`, `name` and `gender`) and `providers`: every usable stored
   connection whose template has a cloud voice binding, with `provider_id`,
-  `name`, `models` (`id`, `name`), `default_model`, `default_voice` and `voice_count` (distinct voice IDs across
-  the fixed catalog's models, counted locally; for a provider whose voices are
-  listed from the account the count is unknown, `null`, because options never
-  asks the account). It reads disk and the provider runtime only, never the network.
+  `name`, `models` (`id`, `name`, `voice_count`), `default_model`, `default_voice` and
+  `voice_count` (distinct voice IDs across the fixed catalog's models, counted locally and
+  kept for older Clients; each model's `voice_count` is that model's own count; for a
+  provider whose voices are listed from the account both counts are unknown, `null`,
+  because options never asks the account). It reads disk and the provider runtime only,
+  never the network.
 - **`read_aloud.voices`** `{provider_id, model}` (`provider_id: local` or a
   connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`
   and `gender` only when the source states it. A fixed catalog answers locally
@@ -625,52 +634,111 @@ complete cache entry, the overlapping press ends with `sample_not_cached`
 without a second paid request. The local voice is never cached; it costs
 nothing to ask again.
 
-## Choosing the voice on the Models page (card 861)
+## Choosing the voice on the Models page and the read-aloud button (cards 861, 885, 1434)
 
 The Models and Providers page row for `read_aloud` is driven by the Agent's
 page task row (`voice`, `voice_name`, `model`, `model_name`,
 `provider_name`): a newer Agent is executable and the row reads
 `{voice} · {model}` from `{provider}`, or the localized Egyptian voice for
 the local choice. An older Agent without those fields keeps the row as it
-was (coming soon, no action). Change opens two sheets built on the shared
-Change-sheet shell (`models_read_aloud_change_sheet.dart`):
+was (coming soon, no action).
 
-- Sheet 1 asks `read_aloud.options` once: the local Egyptian row under
-  "On this device" (installed shows its packed size and, only when the
-  wire voices state both genders, the man-and-woman line; not installed
-  shows only the coming-soon state — download, progress and delete are
-  not built here), then every connected provider with its model count and
-  `voice_count`, or the account-voices line when the count is null, then
-  the existing Add provider flow.
-- Sheet 2 asks `read_aloud.voices` for the preselected model (the stored
-  choice's model, else the Agent's `default_model` and `default_voice`; older
-  Agents may omit defaults, in which case only the first model is opened
-  and no default voice is marked; the local
-  provider has one model and shows no model buttons). Gender is shown
-  only when the wire voice states it. Tapping a voice runs
-  `read_aloud.select` and the check mark moves only after its
-  confirmation; a refusal shows the localized code text and keeps the
-  stored mark.
-- A sample press runs one `read_aloud.sample` in the interface language
-  (`ar`/`en`) through the one app-scoped `ReadAloudCubit` and its one
-  `ReadAloudPlayer` — the conversation scope resolves that same cubit
-  from `AppProviders` instead of owning a second one. The sample rides
-  the reading machinery as a one-sentence reading: while a reply reading
-  is loading, playing, paused, or its sound is still buffered in the
-  player, `startSample` refuses locally with `reading_active` and the
-  button is disabled with that reason; the Agent's own `reading_active`
-  answer is the backstop. The sounding voice's button becomes stop;
-  another sample, leaving the sheet, or a phone interruption stops it.
-  Every refusal code (`missing_key`, `sign_in_invalid`, `limit`,
-  `sample_not_cached`, `provider_changed`, `reading_active`,
-  `not_installed`, `unsupported_language`, else the general failure)
-  renders short localized text, never the raw code or the Agent's
-  message. The cloud sample note names no price, because providers
-  differ; the local voice shows no cost note.
+Both Change on that row and a long press on the read-aloud button open one
+window (`models_read_aloud_change_sheet.dart` → `models_read_aloud_voice_window.dart`)
+built from the shared picker parts (`PickerWindow`, `SliverPickerGroup`,
+`PickerProviderHeader`, `PickerRow`) in the glass presentation, with the
+settings gear opening this device's provider settings. Change reloads the
+Models row after a pick; the long press re-reads `read_aloud.state_result`.
 
-Loading, offline (the client route is not live), and failed lists show
-the shared retry card. Options and voices are disk/account reads on the
-Agent; no network beyond the account voice list the Agent already makes.
+- **One list, no second sheet.** `read_aloud.options` supplies the local
+  Sanad provider and every usable connected cloud provider. Each provider is
+  a `SliverPickerGroup` with its coloured header (icon, name, model count, and
+  a check only when that provider is chosen), local first with the Sanad
+  mark. There are no section headings and no place chip (the old cloud chip is
+  deliberately not in this window).
+- **Local Sanad row.** Installed: the Egyptian voice model row opens its two
+  voices (male/female, titled by the localized man/woman label, line
+  `Egyptian`), with the play button and check like every other voice, and a
+  delete icon on the model row. Selecting a voice stores `provider_id: local`
+  with that voice id. Local voices come from `local_models[0].voices` in
+  `options`, so no `read_aloud.voices` call is made for the local provider.
+  Not installed, the row carries the package states of the dictation model
+  rows (task 1447):
+  - ready: the packed size and voice count on the second line and a download icon
+    button at the row's end, no play
+    button and no voice rows;
+  - running: the real percent and size, the determinate bar under the row
+    and Cancel. The window follows the daemon-owned install through the
+    device's package progress/status events, so closing and reopening the
+    window mid-download rebuilds the bar from `local_models[0].install` in
+    `options` and keeps following; a tick addressed to another device never
+    moves this device's row. Cancel answers at once while the install
+    settles; its ending re-reads the catalogue as not installed, and the
+    kept partial makes the next Download resume it;
+  - failed: one localized sentence per code (`download_failed` no
+    connection, `storage_full` no space, `checksum_mismatch`/
+    `extract_failed` a damaged file, `busy`, and the generic failure) with
+    a Try again button. `unsupported_platform`/`not_hosted` — and a device
+    whose options state no packed size, which has no catalog row — show
+    the not-available reason and no button;
+  - an older Agent that never answers a package action keeps the
+    coming-soon row it had before.
+  Delete asks once, naming the freed size; when the Egyptian voice is the
+  chosen one the confirmation also says replies will not be read aloud
+  until it is downloaded again or another voice is chosen, because deleting
+  never changes the stored choice and never falls back.
+- **Model rows.** Multi-voice models show an expand arrow. A chosen model's
+  row reads `voice: {voice} · {count}` with the voice name in an LTR isolate so
+  it keeps its order inside Arabic; other models read `{count} voices`, or the
+  account-voices line when the model's `voice_count` is null and the provider's is too;
+  an older Agent that states no per-model count shows its provider count only for a
+  single-model provider and no number for a multi-model one. A model with a single voice
+  shows that voice's play button in its row, no arrow and no nested voice row,
+  and tapping the row selects that voice. Voices not loaded yet show a loading
+  or localized error/retry row inside the group.
+- **Voice rows.** Nested under their model (`inset`), each voice row has its
+  play/sample button, title (wire name; local stays the localized man/woman
+  label), a second line with the gender only when the wire states it plus any
+  stated language/accent (and `Egyptian` for local), and a check when it is the
+  stored voice. `Kore · 30 voices` keeps its order in Arabic.
+- **Two checks at most.** The chosen provider header carries one check; the
+  other sits on the chosen voice row or, while its model is collapsed or its
+  voices are not loaded yet, on the chosen model row — never both. Tapping a
+  voice (or a single-voice row) runs `read_aloud.select` and the checks move
+  only after its confirmation. A refusal shows the localized code text and
+  keeps the stored mark; a mismatched confirmation shows the
+  provider-changed text and keeps the window open.
+- **Reveal and search.** The chosen model's group opens at the start and the
+  chosen row is revealed once after the first list lays out (a lazily built
+  sliver scrolls forward until the row exists); quiet re-reads never reveal
+  again and never reset the scroll offset. The search field filters providers,
+  models and voices by name or id (and localized local voice title); a
+  voice-only match opens its model to show only the matching voices, and no
+  match shows the localized empty text.
+- **List-first cache per device.** The shared `ReadAloudClient` owns the last
+  `ReadAloudCatalogue` and the per-model voices for each `device.id`
+  (`catalogueFor`/`rememberCatalogue`, `voicesFor`/`rememberVoices`;
+  `client/lib/features/read_aloud/domain/read_aloud_catalogue.dart` parses the
+  wire rows leniently, including optional voice `language`/`languages`).
+  The device inventory drops those answers with the other picker caches on
+  device removal or sign-out. The Models page opens the window immediately
+  and reads `read_aloud.state` for its checks; a cached layout hint may open
+  a group but cannot mark an unanswered choice.
+  Opening the window paints the cached catalogue and voices in the first frame
+  while it quietly re-reads `options` under `PickerWindow.isUpdating` (the
+  2 px line; no spinner); the answer replaces rows in place and keeps the
+  scroll offset, open groups and typed search. A failed quiet re-read keeps
+  the list with no error shown. The spinner shows only when nothing was ever
+  read this run; with no list to show, offline (the client route is not live)
+  and failed reads show the shared retry card with localized text.
+- **Notes and samples.** The cloud note (no price; omitted when there is no
+  cloud provider), the sample cost and the blocked reason stay pinned under the
+  list, and select/sample action errors pin there too so they are never hidden
+  off-screen. Sample rules stay as above: one `read_aloud.sample` in the
+  interface language through the one app-scoped `ReadAloudCubit` and
+  `ReadAloudPlayer`; busy microphone and live reading refusals are localized;
+  one press plays one sample; another sample, closing the window or leaving
+  stops it; the local provider shows no cost note.
 
 ## Voice package commands (task 1397)
 
@@ -679,7 +747,9 @@ Agent; no network beyond the account voice list the Agent already makes.
 device through `TtsVoiceStore`, driven by the same `SttInstallControl`
 dictation uses: coalesced progress, a repeated install joins the running one,
 and only an explicit `cancel` stops it. The handler is the daemon-scoped
-owner on both transports; there is no Gateway change.
+owner on both transports; there is no Gateway change. Clients targeting the
+same Agent observe the same install, and either can explicitly cancel it.
+An Agent on a different device needs its own install.
 
 - **Progress**: `read_aloud.package_progress` `{package_id, received_bytes,
   total_bytes, phase, bytes_per_second}` with `phase` one of `downloading`,
@@ -689,7 +759,7 @@ owner on both transports; there is no Gateway change.
   follows the ticks.
 - **Exactly one ending per command**: a refused command (unknown action,
   `unsupported_platform` — no catalog row for this device or no store wired,
-  `not_hosted` — the row's address and digest are still empty, `busy` — a
+  `not_hosted` — the row has no pinned address or digest, `busy` — a
   delete during an install or an install during a delete) answers one `error`
   and nothing else. A failed install or delete likewise ends with one `error`.
   A successful or cancelled install ends with one

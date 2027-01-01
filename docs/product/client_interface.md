@@ -489,7 +489,13 @@ highlights the present sentence. The icon then pauses, and resumes from the
 start of the paused sentence. Only one answer is read at a time, and changing
 the conversation or the device, losing the connection, or starting a voice call
 stops the reading; the speaker is hidden while offline or during a call.
-Nothing is read without a press. Details: [Read Aloud](../technical/read_aloud.md).
+Nothing is read without a press. A long press on the speaker opens the same one
+voice window as the read-aloud Change action on the Models page: the local
+Sanad voice and every connected provider in one glass list, with its search
+field, sample play buttons and one mark for the chosen provider and voice. It
+shows the last list read for this device at once, with a thin progress line
+while the list quietly refreshes in place. Details:
+[Read Aloud](../technical/read_aloud.md).
 
 ## Questions and permissions
 
@@ -528,6 +534,126 @@ gets no answer (a brief disconnect after saving) never restarts the steps:
 the finished step stays and asks again after the reconnect or when its Done
 button is pressed.
 
+### Picker windows: the shared parts
+
+Every picker window (chat model, read-aloud voice, transcription, search,
+image generation) is built from one set of shared parts in
+`client/lib/shared/widgets/picker/`, so all windows share one glass surface,
+one sticky provider header, one group box and one row:
+
+- `showPickerWindow(context, builder: (context, isSheet) => …)` owns only
+  the presentation (glass, bottom sheet on a phone or centred dialog on a
+  wide screen, insets); `PickerWindow` is the content frame it hosts —
+  title, optional refresh and gear buttons, close, an optional search
+  field with a text callback, an optional `scrollController` for its list
+  (used to reveal the chosen row once), and a body of slivers; `isUpdating`
+  shows a 2 px progress line in a constant-height slot under the search
+  field while the list refreshes underneath, moving nothing. Because the
+  content comes from the builder, a window whose state changes (loading,
+  refreshing, progress) rebuilds in place. On mobile `showPickerWindow`
+  opens without taking focus, and composer openers dismiss the keyboard
+  first so closing the picker does not reopen it.
+- `PickerProviderHeader` (+ `PickerProviderHeaderDelegate` for the sticky
+  sliver form) — the coloured see-through provider tint: icon slot, name,
+  a check only when something in the group is chosen, an error-sign slot,
+  the usage slot, and the count anchored at the far edge (mirrored in RTL).
+  Its tinted header band is clipped to the group's rounded top corners,
+  including while pinned. While stuck it turns opaque
+  so rows beneath stay unreadable; a name too long for the row ellipsizes
+  but stays fully readable in its tooltip.
+- `PickerGroup` — one rounded box holding a header and its rows with thin
+  dividers, plus the optional "show more / show less" row, for a group
+  that does not scroll. `SliverPickerGroup` is its scrolling form for a
+  window body: one rounded, clipped, see-through box whose header sticks
+  only while its own group scrolls (leaving as the next group arrives),
+  with its tinted band clipped to the rounded corners in both the resting
+  and pinned states,
+  with lazily built rows (a 300-row list builds only what is near the
+  viewport), dividers, the expand row, and the body's side padding and
+  inter-group gap.
+- `PickerRow` — one choice row: leading and trailing sign slots, title
+  (with an optional `titleKey` for key-driven tests), optional second
+  line, an optional `details` slot under it for badges, a description,
+  facts or inline install progress, chosen tint and check,
+  disabled/progress states, optional inset for a row nested under its
+  parent (a voice under its model), expand arrow, keyboard highlight and
+  semantics (the label is read once — by the texts, or by a custom
+  `semanticsLabel` alone). Rows are at least 44 high; long titles wrap
+  rather than being cut, and Latin names keep their order inside Arabic
+  text.
+- `PickerUsageRing` — the usage ring, orange from 70% used and red from
+  90%, with tap-to-reveal details.
+
+Use these parts for any new picker window; do not build a private frame,
+header or row for one surface. The image generation and web search windows
+(`models_image_generation_change_sheet.dart`,
+`models_search_change_sheet.dart`) are built on these parts: one group per
+image provider (brand header with its usage ring only when the provider
+reports usage, error sign when not ready, then the model row with its
+paid-or-free line — subscription, your key, or the unavailable reason; a
+provider with no model is one plain row with its icon), and one plain row
+per search provider (DuckDuckGo free without a key, Serper with its
+key-saved or needs-key line, the inline Serper key editor under its row,
+and the managed-externally state disabling entry). Both windows open at
+once on the last answer read for that device in this run — held by
+`DeviceSettingsClient`/`ProviderPageClient` per device, never by the
+widget, and dropped when its device leaves the inventory or the account
+signs out — and re-read quietly behind the 2 px progress line
+(`PickerWindow.isUpdating`), keeping rows, scroll and any typed search;
+a failed quiet read keeps the list, and a spinner or retry card appears
+only when nothing was ever read for that device. The gear of both
+windows leads to the Models and Providers page of this device, and opened
+from that page itself it only closes the window. The read-aloud voice
+window also uses these parts: one glass window with search, provider
+groups, model rows and nested voice rows, showing the last list read for
+the device before the quiet refresh. Remaining windows keep their existing
+code paths until their own tasks switch them over.
+
+### The chat model window
+
+One chat model window (`ModelPickerDialog`, built from the shared picker
+parts) opens from the composer chip, the provider notice, turn retry actions,
+and Settings → Models and Providers → chat **Change**. On a phone it is the
+bottom sheet, fitting short content and scrolling at its height cap; on a
+wide screen it is the centred dialog. It lists recently
+used models first (up to five, `provider / model`, the chosen one tinted
+without a second check), then each usable provider with its brand mark before
+the header and before every model row, its usage ring, its error sign when it
+is not runtime-ready, and the count of shown models (`shown of total` while a
+group is folded, the total once all are shown). Each group shows five models
+then **Load more** (**Show less** to fold); models are ordered by recent use,
+search filters by model name and lists every match with no folding, arrow keys
+move the highlight, Enter picks it, and a model row's trailing sign slot
+carries the picture badge (a small square frame with a picture glyph) when
+the Agent answered that the model accepts images — in the provider group and
+in the recently-used rows, before the check, nothing for no or unknown; its
+meaning is the localized "Supports pictures" line on hover, long press, and
+for a screen reader. Exactly one check appears in the window: on the
+chosen provider and its chosen model. The chosen provider comes first in the
+Settings chat window without reordering the others, and the chosen model row
+keeps the **Used now** line.
+
+The window is **list first** and **one window is one device**: it opens for
+the device it was opened for and closes when that device changes or leaves the
+inventory, instead of retargeting or swapping its catalog or save recipient.
+An inventory refresh or brief disconnect alone does not close it. Saves and
+recent writes always name the bound device. It opens at once with
+the last catalog answer read for that device (kept per device by
+`ProviderSetupClient`, never by a widget) and shows the thin 2 px updating line
+under the search field while it reads again; reopening during a slow refresh
+joins the same read, the loading spinner appears only when nothing has been
+read for that device yet in this run, and a known empty catalog stays empty
+even when the quiet read fails offline instead of turning into a retry
+surface. A fresh answer replaces the rows in place, keeping the open groups,
+the typed search and the scroll offset, and a failed quiet read keeps the
+remembered list. Removed devices lose their kept answers and sign-out clears
+every kept answer, including a retained local inventory, rejecting late reads. The Settings chat window keeps its own established
+keys (`models_change_sheet_chat`, `models_change_close`,
+`models_change_search_field`, `models_change_retry`, `models_change_error`,
+`models_change_no_providers`, `ModelsChangeKeys.option` / `.group`), and the
+conversation window keeps `model_picker_*`, `model_option_*`,
+`recent_model_option_*` and `model_picker_load_more_*`.
+
 Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
 allowances and reset times through this interface.
@@ -549,16 +675,32 @@ Change/Choose opens that task's dedicated change sheet (chat, transcription,
 or web search). The chat sheet notes that a new conversation starts with the
 last-used model (including the one saved during setup), and that this choice
 sets the Agent's default for implicit model routing.
-The transcription sheet lists the Sanad models first (audio
-never leaves the device) and then, on an Agent that can choose the source,
-a **With your key** section: every connected provider usable for
-transcription with how the text arrives and a **Connected** mark, the check
-and highlighted row on the one in use, and the note that the sound goes to
-the chosen company at the user's cost there; Groq without a connection
-offers **Add key** into the Add provider flow at Groq. Pressing a provider
-row chooses it and closes the sheet; pressing a Sanad model goes back to
-the internal model. The built-in Sanad row's **Models** action opens the
-Sanad models page. **Providers** lists the built-in Sanad row
+Transcription uses one shared glass picker window — opened by a mic
+long-press, a first-use press, transcription **Change**, or the built-in
+Sanad row's **Models** action. It lists the local Sanad models under a
+Sanad provider heading (audio never leaves the device) and, on an Agent
+that can choose the source, a **With your key** section: one provider
+heading with its icon and count per connected provider usable for
+transcription, each row showing how the text arrives (batch or while
+speaking), and the check on the chosen provider heading and row. No
+cloud chip, place label, or brand icon before a model appears; Sanad is
+a provider heading like the others. Groq or Deepgram without a connection
+offer **Add key** into the Add provider flow for that provider. Pressing
+a provider row chooses it and closes on confirmation; pressing a Sanad
+model goes back to the internal model. A first-use press that confirms a
+choice continues straight into recording. The window re-reads on open and
+refresh behind a 2 px updating line, renders the last answer cached for
+that device immediately, replaces the list in place when the new answer
+arrives, and shows a full loading view or an empty catalog sentence only
+when no answer for that device exists yet in this run; a failed quiet
+read keeps the list. A blocked or preparing state shows its localized
+reason with repair or refresh cadence, a failed load or save shows its
+localized reason with Retry, and install rows keep download progress,
+percentage, remaining time or phase and Cancel; installed models keep
+**Use**, and hosted installed models not in use offer **Delete** after
+confirmation. Gear opens provider settings, Refresh re-reads, and Close
+dismisses. The old Sanad models page is gone; its list and delete action
+live in this window. **Providers** lists the built-in Sanad row
 first (installed-model count, transcription chip, not removable) then stored
 instances in repository order. Each row shows the name with its **Default**
 mark when it is the chat default (and, on wide layouts, its **Local server**
@@ -585,9 +727,15 @@ ready, or cloud. Usage loads after the list itself through the shared usage
 owner — one request per supported provider per page opening, whether or not
 another page covers the list, a cached snapshot shown at once, and no silent
 retry of an already failed row when returning from Manage — so returning
-from Manage after a relink or a delete shows the new state. **Manage**
-opens the provider manage page for that instance, **Models** the built-in
-Sanad models page, **Relink** a sign-in that needs auth, and **Complete** an
+from Manage after a relink or a delete shows the new state. Returning from
+Manage, the transcription picker, a Change sheet or Add provider re-reads the
+list quietly: the content on screen, the scroll position and the active
+filter stay while the answer arrives, and the new answer replaces them in
+place (a failed quiet read keeps the on-screen content; the full loading
+view appears only before the first answer for a device or on a device
+change). **Manage**
+opens the provider manage page for that instance, **Models** opens the
+transcription picker, **Relink** a sign-in that needs auth, and **Complete** an
 unfinished setup: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here). When an account's usage reports that sign-in is required, its connection card shows red **Sign-in ended** with **Relink** and no green Connected mark, even if the stored instance is ready. A stored state of `needs_auth` on its own still shows **Sign in required**, and API-key connections never show **Sign-in ended**; the usage panel then keeps its message without a second reconnect button, a confirmed relink returns the card to **Connected**, and displaying the ended sign-in never changes the stored instance status; the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice, where a failed test shows as one short amber line carrying the reason alone in place of the green success line; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**
 opens the three-step Add provider surface even when instances exist: a bottom
 sheet on phone and a small centered window on desktop. Step 1 searches and
@@ -735,13 +883,16 @@ Primary actions provide semantic labels and tooltips. Narrow layouts retain
 touch-friendly targets, and the composer grows for multiline input without
 hiding send, stop, permission, provider, model, or thinking controls. The
 composer card is one 8 pt frame from the conversation edges with a 26 pt top
-radius and a bottom radius of `max(26, displayCorner - 8)`; with the keyboard
-closed its bottom gap is 8 pt plus the bottom safe-area inset, and with the
-keyboard open it sits 8 pt above the keyboard. The text field and controls share
-one composer surface border. Its bottom row is a single fixed 48 pt-tall row in
-every state and through every animation frame, with 5 pt gaps and no wrapping:
-add, optional permission chip, thinking control, flexible model/provider chip,
-optional dictation control, and send/stop. Entering or leaving dictation never
+radius and a bottom radius of `max(26, displayCorner - bottomGap)`; its bottom
+gap follows the real inset: 8 pt with no inset, 28 pt for a 34 pt inset, and
+otherwise at least the full inset so system controls stay clear. The keyboard
+retains the previous remaining inset plus 8 pt during its transition and
+leaves 8 pt when fully open. The text
+field and controls share one composer surface border. Its bottom row is a
+single fixed 48 pt-tall row in every state and through every animation frame,
+with 5 pt gaps and no wrapping: add, optional permission chip, free space, the
+thinking control directly beside the fixed model/provider chip, optional
+dictation control, and send/stop (mirrored in RTL). Entering or leaving dictation never
 changes the row height: the add button rotates into an x (which aborts the
 session and keeps the typed text), the typing chips stay mounted while they
 fade, sink and scale out in place, and the live dictation meter grows in the
@@ -758,12 +909,18 @@ While the conversation status bar shows above the composer (activity, a waiting
 indicator, or more than one drafted attachment), the bar and composer frame
 share one width and one continuous outline: the bar rounds the top corners, the
 composer squares its top corners and drops its top seam edge, and the outer
-outline runs unbroken around both. The model/provider chip
-stays flexible, shows the model over the provider when both lines fit at the
-system text size, and keeps the model name LTR with end ellipsis. At larger
-sizes the chip gives its space to the model; the full model and provider remain
-in the chip tooltip. Usage fill follows the inner chip edge, not the label
-inset. The schedule editor retains its own chip layout. Phones are
+outline runs unbroken around both. The model/provider chip has a fixed width (168 pt on compact phone rows, 240 pt
+on wide desktop rows) and shrinks only when a narrow phone row has no room; it
+never changes width with the model name. It measures with the real text scaler:
+when both fit it shows one LTR line `provider | model` with a thin dim vertical
+divider; otherwise it stacks the model over the smaller provider. A long model
+ellipsizes at the end, and at large text scale the fixed 36 pt chip keeps one
+ellipsized model line. The full route name remains in the chip tooltip and
+semantic label. Usage fill follows the inner chip edge, not the label
+inset. Permission and thinking icons and the non-recording mic use the
+default-permission neutral grey; Full Access switches to the warning amber
+(`ColorScheme.warningColor`, #FBBF24 on dark and golden amber #996B00 on light).
+The schedule editor retains its own chip layout. Phones are
 portrait only, on iPhone and Android alike; iPad and Android 16+ tablets keep
 every orientation, while Android before 16 also locks tablets to portrait.
 

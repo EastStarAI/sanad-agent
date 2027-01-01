@@ -1,7 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
@@ -222,13 +225,14 @@ void main() {
     await tester.tap(find.byKey(ModelsPageKeys.providerAction('sanad')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
     dictation.transport.controller.add(_sttStatus());
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('decisions row appears only when used and never has an action', (
@@ -311,7 +315,7 @@ void main() {
     await tester.tap(find.byKey(ModelsPageKeys.filter('read_aloud')));
     await tester.pump();
     expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
-    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsOneWidget);
     await tester.tap(find.byKey(ModelsPageKeys.filter('all')));
     await tester.pump();
     expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsOneWidget);
@@ -320,6 +324,57 @@ void main() {
       ProviderPageClient.includePageField: true,
     });
     expect(result.settings.updates, isEmpty);
+  });
+
+  testWidgets('Sanad row read-aloud chip follows the Agent abilities list', (tester) async {
+    Finder sanadChip(String ability) => find.descendant(
+      of: find.byKey(ModelsPageKeys.providerRow('sanad')),
+      matching: find.byKey(Key('models_provider_ability_$ability')),
+    );
+
+    // The Agent states read aloud on Sanad's row and a cloud voice is
+    // chosen: the capability is Sanad's, so the chip stays beside
+    // transcription (no search chip), and the filter finds Sanad.
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(
+        page: pageJson(
+          readAloudTask: const {
+            'ability': 'read_aloud',
+            'state': 'chosen',
+            'executable': true,
+            'provider_instance_id': 'openai',
+            'provider_name': 'OpenAI',
+            'model': 'tts-1',
+            'voice': 'alloy',
+            'ready': true,
+          },
+        ),
+      ),
+    );
+    final l10n = l10nOf(tester);
+    expect(sanadChip('read_aloud'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.descendant(of: sanadChip('read_aloud'), matching: find.byType(Text))).data,
+      l10n.modelsAbilitySpeech,
+    );
+    expect(sanadChip('search'), findsNothing);
+    await tester.tap(find.byKey(ModelsPageKeys.filter('read_aloud')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
+
+    // An older Agent states no read aloud on Sanad's row: no chip, and
+    // the filter does not find Sanad under read aloud.
+    await pumpModelsPage(
+      tester,
+      payload: modelsPayload(page: pageJson(sanadReadAloudAbility: false)),
+    );
+    expect(sanadChip('read_aloud'), findsNothing);
+    await tester.tap(find.byKey(ModelsPageKeys.filter('read_aloud')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
   });
 
   testWidgets('older Agent answer renders chat-only from old instances', (
@@ -420,7 +475,7 @@ void main() {
     expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
     expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
     expect(find.byKey(ModelsChangeKeys.searchOptionSerper), findsOneWidget);
-    await tester.tap(find.byKey(const Key('models_change_close')));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
 
@@ -453,7 +508,32 @@ void main() {
     tester,
   ) async {
     final dictation = modelsDictation();
-    await pumpModelsPage(tester, dictation: dictation.cubit);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1400, 2200);
+    addTearDown(tester.view.reset);
+    final router = GoRouter(routes: [
+      GoRoute(
+        path: '/',
+        builder: (context, state) => Scaffold(
+          body: ProvidersPage(
+            device: modelsPageDevice,
+            pageClient: ProviderPageClient(FakeModelsCommands(response: modelsPayload(page: pageJson()))),
+            settingsClient: FakeModelsSettings(),
+          ),
+        ),
+      ),
+      GoRoute(path: AppRoutes.settings, builder: (context, state) => const Text('Unexpected settings route')),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(BlocProvider.value(
+      value: dictation.cubit,
+      child: MaterialApp.router(
+        routerConfig: router,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+      ),
+    ));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(ModelsPageKeys.taskAction('transcription')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -461,20 +541,23 @@ void main() {
     dictation.transport.controller.add(_sttStatus());
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byKey(const Key('models_change_close')));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump();
+    await tester.tap(find.byKey(const Key('picker_window_settings_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+    expect(find.byType(ProvidersPage), findsOneWidget);
+    expect(find.text('Unexpected settings route'), findsNothing);
 
     await tester.tap(find.byKey(ModelsPageKeys.providerAction('sanad')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
     dictation.transport.controller.add(_sttStatus());
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byKey(ModelsChangeKeys.sanadBack));
+    await tester.tap(find.byKey(const Key('picker_window_close_btn')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('chat Change opens the chat sheet; Add opens the add-provider picker; Manage opens the manage page', (
@@ -638,6 +721,135 @@ void main() {
     await tester.pump();
     expect(bTask, findsOneWidget);
     expect(find.text(l10nOf(tester).modelsNotChosenYet), findsNothing);
+  });
+
+  // Task 1426: returning from Manage re-reads the page quietly. While
+  // that read is in flight the on-screen content, the scroll offset and
+  // the active filter stay; only a device with no content yet (or a
+  // device change) shows the full loading view.
+  testWidgets('return from Manage keeps content, filter and scroll while re-reading', (
+    tester,
+  ) async {
+    final setup = FakeProviderSetup(templates: providerTemplates(), instances: instanceJsons());
+    final result = await pumpModelsPage(tester, setup: setup, size: const Size(1400, 900));
+    await tester.tap(find.byKey(ModelsPageKeys.filter('chat')));
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    await tester.ensureVisible(find.byKey(ModelsPageKeys.providerAction('go')));
+    await tester.pump();
+    final scrollable = find.descendant(of: find.byType(PageFrame), matching: find.byType(Scrollable));
+    double offset() => tester.state<ScrollableState>(scrollable.first).position.pixels;
+    final before = offset();
+    expect(before, greaterThan(0));
+
+    final gate = Completer<Map<String, dynamic>>();
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete(modelsPayload(page: pageJson()));
+    });
+    result.commands.gate = gate;
+    await tester.tap(find.byKey(ModelsPageKeys.providerAction('go')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ProviderManagePage), findsOneWidget);
+
+    await tester.tap(find.byKey(ProviderManageKeys.back));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump();
+    // The second read is still in flight: no loading view, same place.
+    expect(find.byKey(ModelsPageKeys.loading), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('go')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing, reason: 'the chat filter stays');
+    expect(offset(), closeTo(before, 0.5));
+
+    gate.complete(modelsPayload(page: pageJson()));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.loading), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('go')), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.providerRow('sanad')), findsNothing);
+    expect(offset(), closeTo(before, 0.5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a provider deleted in Manage disappears on return; a rename shows in place', (
+    tester,
+  ) async {
+    final result = await pumpModelsPage(
+      tester,
+      setup: FakeProviderSetup(templates: providerTemplates(), instances: instanceJsons()),
+    );
+    expect(find.byKey(ModelsPageKeys.providerRow('go')), findsOneWidget);
+    expect(find.text('Ollama'), findsOneWidget);
+
+    final page = pageJson();
+    final providers = (page['providers'] as List).cast<Map<String, dynamic>>();
+    providers.removeWhere((provider) => provider['id'] == 'go');
+    providers.firstWhere((provider) => provider['id'] == 'ollama')['name'] = 'Ollama Local';
+    result.commands.response = modelsPayload(page: page);
+
+    await tester.tap(find.byKey(ModelsPageKeys.providerAction('go')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ProviderManagePage), findsOneWidget);
+    await tester.tap(find.byKey(ProviderManageKeys.back));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.providerRow('go')), findsNothing);
+    expect(find.text('Ollama Local'), findsOneWidget);
+    expect(find.text('Ollama'), findsNothing);
+    expect(find.byKey(ModelsPageKeys.providerRow('openai')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('switching device shows the loading view while the new device reads', (
+    tester,
+  ) async {
+    final commands = FakeModelsCommands(response: modelsPayload(page: pageJson()));
+    tester.view.physicalSize = const Size(1400, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final deviceA = DeviceConfig(id: 'dev-a', name: 'Desk A');
+    final deviceB = DeviceConfig(id: 'dev-b', name: 'Desk B');
+    ProvidersPage pageFor(DeviceConfig device) => ProvidersPage(
+      key: const ValueKey('providers-page-device-switch'),
+      device: device,
+      pageClient: ProviderPageClient(commands),
+      settingsClient: FakeModelsSettings(),
+      providerSetupClient: FakeProviderSetup(instances: const []),
+    );
+    await pumpTestApp(tester, child: pageFor(deviceA));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.taskRow('chat')), findsOneWidget);
+
+    final gate = Completer<Map<String, dynamic>>();
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete(modelsPayload(page: pageJson()));
+    });
+    commands.gate = gate;
+    await pumpTestApp(tester, child: pageFor(deviceB));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.loading), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.taskRow('chat')), findsNothing);
+    expect(find.text(l10nOf(tester).modelsAndProvidersCaption('Desk B')), findsOneWidget);
+
+    gate.complete(modelsPayload(page: pageJson()));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ModelsPageKeys.loading), findsNothing);
+    expect(find.byKey(ModelsPageKeys.taskRow('chat')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Arabic locale renders the page copy in RTL', (tester) async {

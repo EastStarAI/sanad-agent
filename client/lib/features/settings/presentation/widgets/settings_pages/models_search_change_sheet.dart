@@ -3,40 +3,57 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_brand_icon.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import 'models_change_shell.dart';
 
-/// Opens the web search Change sheet and reports whether the choice changed.
+/// Opens the web search picker window and reports whether the choice
+/// changed. Each search provider has no model below it, so each is one
+/// plain row with its icon instead of an empty group. The window opens
+/// on the last answer read for this device (held by
+/// [DeviceSettingsClient]) and re-reads quietly behind the progress
+/// line; a failed quiet read keeps the rows on screen.
 Future<bool> showSearchChangeSheet(
   BuildContext context, {
   required DeviceConfig device,
   required DeviceSettingsClient client,
+  VoidCallback? onOpenDeviceSettings,
 }) async {
-  final changed = await showModelsChangeSurface<bool>(
+  final changed = await showPickerWindow<bool>(
     context,
-    kind: 'search',
-    builder: (sheetContext, isSheet) => _SearchChangeSheet(device: device, client: client, isSheet: isSheet),
+    builder: (sheetContext, isSheet) => KeyedSubtree(
+      key: ModelsChangeKeys.searchSheet,
+      child: _SearchPicker(
+        device: device,
+        client: client,
+        isSheet: isSheet,
+        onOpenDeviceSettings: onOpenDeviceSettings,
+      ),
+    ),
   );
   return changed ?? false;
 }
 
-class _SearchChangeSheet extends StatefulWidget {
-  const _SearchChangeSheet({
+class _SearchPicker extends StatefulWidget {
+  const _SearchPicker({
     required this.device,
     required this.client,
     required this.isSheet,
+    required this.onOpenDeviceSettings,
   });
 
   final DeviceConfig device;
   final DeviceSettingsClient client;
   final bool isSheet;
+  final VoidCallback? onOpenDeviceSettings;
 
   @override
-  State<_SearchChangeSheet> createState() => _SearchChangeSheetState();
+  State<_SearchPicker> createState() => _SearchPickerState();
 }
 
 /// A text controller whose diagnostics never carry the secret it holds.
@@ -51,10 +68,10 @@ class _SecretTextEditingController extends TextEditingController {
   String toString() => '_SecretTextEditingController(hidden)';
 }
 
-class _SearchChangeSheetState extends State<_SearchChangeSheet> {
+class _SearchPickerState extends State<_SearchPicker> {
   final _SecretTextEditingController _keyController = _SecretTextEditingController();
   DeviceSettingsSnapshot? _settings;
-  bool _loading = true;
+  bool _updating = false;
   bool _loadFailed = false;
   bool _saving = false;
   String? _error;
@@ -66,35 +83,35 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    _settings = widget.client.cachedSnapshotFor(widget.device);
+    unawaited(_reload());
   }
 
   @override
   void dispose() {
-    // The key lives only in this controller and is dropped with the sheet.
+    // The key lives only in this controller and is dropped with the window.
     _keyController.clear();
     _keyController.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _reload() async {
+    if (_updating) return;
     setState(() {
-      _loading = true;
+      _updating = true;
       _loadFailed = false;
     });
     try {
       final snapshot = await widget.client.load(widget.device);
       if (!mounted) return;
-      setState(() {
-        _settings = snapshot;
-        _loading = false;
-      });
+      setState(() => _settings = snapshot);
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _loadFailed = true;
-      });
+      // A failed quiet read keeps the rows; the retry card is only for a
+      // device whose answer was never read in this run.
+      setState(() => _loadFailed = _settings == null);
+    } finally {
+      if (mounted) setState(() => _updating = false);
     }
   }
 
@@ -118,6 +135,13 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
         _error = l10n.modelsChangeSaveFailed;
       });
     }
+  }
+
+  void _openDeviceSettings() {
+    Navigator.of(context).pop(false);
+    final callback = widget.onOpenDeviceSettings;
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => callback());
   }
 
   Future<void> _saveKey() async {
@@ -238,70 +262,86 @@ class _SearchChangeSheetState extends State<_SearchChangeSheet> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final settings = _settings;
-    final Widget body;
-    if (_loading && settings == null) {
-      body = const ModelsChangeLoading();
-    } else if (_loadFailed && settings == null) {
-      body = ModelsChangeRetryCard(
-        message: l10n.modelsChangeLoadError,
-        onRetry: () => unawaited(_load()),
+    final List<Widget> slivers = [
+      if (_error != null)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: ModelsChangeErrorText(message: _error!),
+          ),
+        ),
+    ];
+    if (settings == null) {
+      slivers.add(
+        SliverToBoxAdapter(
+          child: _loadFailed
+              ? ModelsChangeRetryCard(
+                  message: l10n.modelsChangeLoadError,
+                  onRetry: () => unawaited(_reload()),
+                )
+              : const ModelsChangeLoading(),
+        ),
       );
-    } else if (settings == null) {
-      body = const ModelsChangeLoading();
     } else {
       final ddgSelected = settings.webSearchProvider == 'ddg';
       final serperSelected = settings.webSearchProvider == 'serper';
       final hasKey = settings.serperKeyAvailable;
-      body = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_error != null) ...[
-            ModelsChangeErrorText(message: _error!),
-            const SizedBox(height: 10),
-          ],
-          ModelsChangeBox(
-            children: [
-              ModelsChangeRow(
-                key: ModelsChangeKeys.searchOptionDdg,
-                title: l10n.deviceSearchDuckDuckGo,
-                subtitle: ddgSelected ? l10n.modelsChangeSearchDdgUsedNoKey : l10n.modelsChangeSearchDdgNoKey,
-                selected: ddgSelected,
-                trailing: ddgSelected ? const ModelsChangeCheckMark() : null,
-                onTap: _saving ? null : () => unawaited(_choose('ddg')),
-              ),
-              ModelsChangeRow(
-                key: ModelsChangeKeys.searchOptionSerper,
-                title: settings.serperConnectionName ?? l10n.deviceSearchSerper,
-                subtitle: hasKey ? l10n.modelsChangeSearchSerperHasKey : l10n.modelsChangeSearchSerperNeedsKey,
-                selected: serperSelected,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (serperSelected) ...[
-                      const ModelsChangeCheckMark(),
-                      if (!hasKey) const SizedBox(width: 8),
-                    ],
-                    if (!hasKey)
-                      ModelsChangeActionButton(
-                        key: ModelsChangeKeys.serperAddKey,
-                        label: l10n.modelsChangeSearchAddKey,
-                        onPressed: settings.serperKeyManagedExternally ? null : _toggleKeyEntry,
-                      ),
-                  ],
-                ),
-                onTap: _saving ? null : () => unawaited(_choose('serper')),
-              ),
-              if (_keyEntryOpen) _keyEditor(l10n, settings),
-            ],
+      slivers.addAll([
+        SliverPickerGroup(
+          itemCount: 1,
+          itemBuilder: (context, index) => PickerRow(
+            key: ModelsChangeKeys.searchOptionDdg,
+            title: l10n.deviceSearchDuckDuckGo,
+            subtitle: ddgSelected ? l10n.modelsChangeSearchDdgUsedNoKey : l10n.modelsChangeSearchDdgNoKey,
+            leading: ModelBrandIcon(
+              providerId: 'ddg',
+              displayName: l10n.deviceSearchDuckDuckGo,
+              size: 18,
+            ),
+            selected: ddgSelected,
+            onTap: _saving ? null : () => unawaited(_choose('ddg')),
           ),
-        ],
-      );
+        ),
+        SliverPickerGroup(
+          itemCount: _keyEntryOpen ? 2 : 1,
+          itemBuilder: (context, index) {
+            if (index == 1) return _keyEditor(l10n, settings);
+            return PickerRow(
+              key: ModelsChangeKeys.searchOptionSerper,
+              title: settings.serperConnectionName ?? l10n.deviceSearchSerper,
+              subtitle: hasKey ? l10n.modelsChangeSearchSerperHasKey : l10n.modelsChangeSearchSerperNeedsKey,
+              leading: ModelBrandIcon(
+                providerId: 'serper',
+                displayName: settings.serperConnectionName ?? l10n.deviceSearchSerper,
+                size: 18,
+              ),
+              selected: serperSelected,
+              trailing: hasKey
+                  ? null
+                  : ModelsChangeActionButton(
+                      key: ModelsChangeKeys.serperAddKey,
+                      label: l10n.modelsChangeSearchAddKey,
+                      onPressed: settings.serperKeyManagedExternally ? null : _toggleKeyEntry,
+                    ),
+              onTap: _saving ? null : () => unawaited(_choose('serper')),
+            );
+          },
+        ),
+      ]);
     }
 
-    return ModelsChangeLayout(
+    return PickerWindow(
+      title: Text(l10n.modelsTaskSearch),
       isSheet: widget.isSheet,
-      title: l10n.modelsTaskSearch,
-      children: [const SizedBox(height: 10), body],
+      fitContent: true,
+      isUpdating: settings != null && _updating,
+      onRefresh: () => unawaited(_reload()),
+      refreshTooltip: l10n.pickerRefresh,
+      // The gear opens the Models and Providers page of this device through
+      // the caller; opened from that page it only closes the window.
+      onSettings: _openDeviceSettings,
+      settingsTooltip: l10n.deviceSettings,
+      slivers: slivers,
     );
   }
 }

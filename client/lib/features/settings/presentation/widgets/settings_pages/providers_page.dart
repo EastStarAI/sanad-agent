@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
-import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
@@ -25,9 +24,10 @@ import 'models_page_widgets.dart';
 import 'models_image_generation_change_sheet.dart';
 import 'models_read_aloud_change_sheet.dart';
 import 'models_search_change_sheet.dart';
-import 'models_transcription_change_sheet.dart';
+import 'models_transcription_picker.dart';
+import 'models_transcription_picker_ownership.dart';
+import 'models_transcription_rows.dart';
 import 'provider_manage_page.dart';
-import 'sanad_models_page.dart';
 
 class ProvidersPage extends StatefulWidget {
   const ProvidersPage({
@@ -64,6 +64,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late final DeviceSettingsClient _settingsClient;
   late final ProviderUsageCubit? _usageCubit;
   late final bool _ownsUsageCubit;
+  late final ValueNotifier<DeviceConfig> _deviceScope;
   ProviderPageDto? _page;
   DeviceSettingsSnapshot? _settings;
   bool _loading = true;
@@ -74,12 +75,18 @@ class _ProvidersPageState extends State<ProvidersPage> {
   bool _savingFailover = false;
   String _activeFilter = 'all';
   int _loadGeneration = 0;
+  // The device whose page [_page] currently shows. A re-read for this
+  // device is quiet: the content on screen (and with it the scroll
+  // offset and the filter) stays while the new answer arrives.
+  String? _pageDeviceId;
+  TranscriptionPickerSession? _transcriptionSession;
 
   @override
   void initState() {
     super.initState();
     _pageClient = widget.pageClient ?? getIt<ProviderPageClient>();
     _settingsClient = widget.settingsClient ?? getIt<DeviceSettingsClient>();
+    _deviceScope = ValueNotifier<DeviceConfig>(widget.device);
     // One usage owner for this page and the Manage pages it opens, so a
     // cached snapshot shows at once and a relink/delete is seen on return.
     final supplied = widget.usageCubit;
@@ -104,14 +111,24 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   @override
   void dispose() {
+    _closeTranscriptionSession();
     if (_ownsUsageCubit) unawaited(_usageCubit!.close());
+    _deviceScope.dispose();
     super.dispose();
+  }
+
+  void _closeTranscriptionSession() {
+    final session = _transcriptionSession;
+    _transcriptionSession = null;
+    session?.close();
   }
 
   @override
   void didUpdateWidget(covariant ProvidersPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.device.id != widget.device.id) {
+      _closeTranscriptionSession();
+      _deviceScope.value = widget.device;
       _readAloudCubit?.stopSample();
       unawaited(_load());
     }
@@ -124,7 +141,15 @@ class _ProvidersPageState extends State<ProvidersPage> {
       } on ProviderNotFoundException {
         cubit = null;
       }
-      if (cubit != null) unawaited(cubit.refreshStatus(widget.device));
+      if (cubit != null) {
+        final device = widget.device;
+        unawaited(
+          cubit.refreshStatus(
+            device,
+            stillCurrent: () => mounted && widget.device.id == device.id,
+          ),
+        );
+      }
     }
   }
 
@@ -134,10 +159,16 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Future<void> _load() async {
     final generation = ++_loadGeneration;
     final device = widget.device;
+    // Quiet when this device already has content on screen: keep it
+    // mounted (scroll offset, filter and expanded parts survive) and
+    // swap the new answer in place. The full loading view is only for
+    // a device with no content yet or a device change.
+    final quiet = _page != null && _pageDeviceId == device.id;
     if (mounted) {
       setState(() {
-        _loading = true;
+        _loading = !quiet;
         _offline = false;
+        if (!quiet) _settings = null;
         _settingsLoading = true;
         _settingsError = false;
       });
@@ -148,10 +179,20 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (!_isCurrentLoad(generation, device)) return;
     setState(() {
       _loading = false;
-      _offline = snapshot == null;
-      _isOlderAgent = snapshot != null && snapshot.page == null;
-      _page = snapshot == null ? null : (snapshot.page ?? ProviderPageDto.chatOnlyFromInstances(snapshot.instances));
-      _activeFilter = 'all';
+      if (snapshot == null) {
+        // A failed quiet read keeps the content on screen; without
+        // content the existing offline place shows instead.
+        if (!quiet) {
+          _offline = true;
+          _page = null;
+        }
+      } else {
+        _offline = false;
+        _isOlderAgent = snapshot.page == null;
+        _page = snapshot.page ?? ProviderPageDto.chatOnlyFromInstances(snapshot.instances);
+        if (_pageDeviceId != device.id) _activeFilter = 'all';
+        _pageDeviceId = device.id;
+      }
     });
     // Usage loads after the page itself, through the cubit owner only:
     // one request per supported provider for this opening, covered or
@@ -312,41 +353,47 @@ class _ProvidersPageState extends State<ProvidersPage> {
       providers: _usableChatProviders(page),
       currentProviderId: chatTask?.providerInstanceId,
       currentModel: chatTask?.model,
+      usageCubit: _usageCubit,
+      deviceScope: _deviceScope,
     );
     if (changed && mounted) await _load();
   }
 
-  /// Providers the Agent can use for transcription through the user's key.
-  List<ProviderPageProviderDto> _transcriptionProviders(ProviderPageDto page) {
-    final usable = <ProviderPageProviderDto>[];
-    for (final provider in page.providers) {
-      if (!provider.isInstance) continue;
-      final transcription = provider.abilities.any(
-        (ability) => ability.ability == 'transcription' && ability.enabled && ability.executable,
-      );
-      if (transcription) usable.add(provider);
-    }
-    return usable;
-  }
-
   Future<void> _openTranscriptionChangeSheet() async {
+    if (_transcriptionSession != null) return;
+    final device = widget.device;
     final cubit = context.read<DictationCubit>();
     final page = _page;
-    final changed = await showTranscriptionChangeSheet(
+    late final TranscriptionPickerSession session;
+    session = TranscriptionPickerSession(
+      isStillCurrent: () => mounted && widget.device.id == device.id,
+    );
+    _transcriptionSession = session;
+    final changed = await showTranscriptionPicker(
       context,
-      device: widget.device,
+      device: device,
       cubit: cubit,
-      providers: page == null ? const [] : _transcriptionProviders(page),
-      showGroqAddKey: page != null && !page.providers.any((provider) => provider.templateId == 'groq'),
+      fromSettings: true,
+      pageClient: _pageClient,
+      session: session,
+      providers: page == null ? null : transcriptionProvidersForPage(page),
+      showGroqAddKey:
+          !_isOlderAgent &&
+          page != null &&
+          !page.providers.any((provider) => provider.templateId == 'groq'),
       onAddGroqKey: () => unawaited(
         _openAddProviderSheet(initialTemplateId: 'groq'),
       ),
-      showDeepgramAddKey: page != null && !page.providers.any((provider) => provider.templateId == 'deepgram'),
+      showDeepgramAddKey:
+          !_isOlderAgent &&
+          page != null &&
+          !page.providers.any((provider) => provider.templateId == 'deepgram'),
       onAddDeepgramKey: () => unawaited(
         _openAddProviderSheet(initialTemplateId: 'deepgram'),
       ),
     );
-    if (changed && mounted) await _load();
+    if (identical(_transcriptionSession, session)) _transcriptionSession = null;
+    if (changed && mounted && widget.device.id == device.id) await _load();
   }
 
   Future<void> _openSearchChangeSheet() async {
@@ -354,26 +401,25 @@ class _ProvidersPageState extends State<ProvidersPage> {
       context,
       device: widget.device,
       client: _settingsClient,
+      // The window is opened from the Models and Providers page itself, so
+      // its gear only closes it.
     );
     if (changed && mounted) await _load();
   }
 
   Future<void> _openImageGenerationChangeSheet() async {
     final page = _page;
-    final candidates = <ProviderPageImageCandidateDto>[];
-    if (page != null) {
-      for (final task in page.tasks) {
-        if (task.ability != 'image_generation') continue;
-        candidates.addAll(task.candidates ?? const []);
-        break;
-      }
-    }
+    final candidates = page?.imageCandidates ?? const <ProviderPageImageCandidateDto>[];
     final changed = await showImageGenerationChangeSheet(
       context,
       device: widget.device,
       client: _settingsClient,
       candidates: candidates,
+      pageClient: _pageClient,
+      usageCubit: _usageCubit ?? widget.usageCubit,
       onAddProvider: () => unawaited(_openAddProviderSheet()),
+      // The window is opened from the Models and Providers page itself, so
+      // its gear only closes it.
     );
     if (changed && mounted) await _load();
   }
@@ -383,7 +429,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Future<void> _openReadAloudChangeSheet() async {
     final page = _page;
     final task = page == null ? null : _taskFor(page, 'read_aloud');
-    final client = widget.readAloudClient ?? ReadAloudClient(getIt<DeviceConnectionCoordinator>());
+    final client = widget.readAloudClient ?? _readAloudCubit?.client ?? getIt<ReadAloudClient>();
     final device = widget.device;
     final changed = await showReadAloudChangeSheet(
       context,
@@ -391,18 +437,19 @@ class _ProvidersPageState extends State<ProvidersPage> {
       isCurrent: () => mounted && widget.device.id == device.id,
       client: client,
       cubit: _readAloudCubit,
-      currentProviderId: task?.providerInstanceId,
+      fromSettings: true,
+      // A layout hint for opening the cached group, never the check mark.
+      currentProviderId: task?.providerInstanceId ?? (task?.state == 'chosen' ? 'local' : ''),
       currentModel: task?.modelId ?? task?.model,
-      currentVoice: task?.voice,
       onAddProvider: () => unawaited(_openAddProviderSheet()),
     );
     if (changed && mounted && widget.device.id == device.id) await _load();
   }
 
   Future<void> _openSanadModelsPage() async {
-    final cubit = context.read<DictationCubit>();
-    await showSanadModelsPage(context, device: widget.device, cubit: cubit);
-    if (mounted) await _load();
+    // The Sanad provider's Models action opens the same one transcription
+    // picker window as the task row, where the local catalog is listed first.
+    await _openTranscriptionChangeSheet();
   }
 
   @override

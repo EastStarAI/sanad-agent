@@ -1,11 +1,11 @@
-import 'dart:async';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
-import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import 'models_change_shell.dart';
 
@@ -22,7 +22,12 @@ class ChatUsableProvider {
   final String? place;
 }
 
-/// Opens the chat model Change sheet and reports whether the choice changed.
+/// Opens the chat model Change window — the same picker window the conversation
+/// opens — and saves the choice as the Agent's chat default.
+///
+/// Reports whether the choice changed. The catalog owner ([runtimeCubit]) and
+/// the usage owner are the page's (or the app's), so reopening the window shows
+/// the rows it last knew at once.
 Future<bool> showChatChangeSheet(
   BuildContext context, {
   required DeviceConfig device,
@@ -30,16 +35,19 @@ Future<bool> showChatChangeSheet(
   required List<ChatUsableProvider> providers,
   String? currentProviderId,
   String? currentModel,
+  ProviderUsageCubit? usageCubit,
+  ValueListenable<DeviceConfig>? deviceScope,
 }) async {
-  final changed = await showModelsChangeSurface<bool>(
+  final changed = await showPickerWindow<bool>(
     context,
-    kind: 'chat',
     builder: (sheetContext, isSheet) => _ChatChangeSheet(
       device: device,
       client: client,
       providers: providers,
       currentProviderId: currentProviderId,
       currentModel: currentModel,
+      usageCubit: usageCubit,
+      deviceScope: deviceScope,
       isSheet: isSheet,
     ),
   );
@@ -53,6 +61,8 @@ class _ChatChangeSheet extends StatefulWidget {
     required this.providers,
     required this.currentProviderId,
     required this.currentModel,
+    required this.usageCubit,
+    required this.deviceScope,
     required this.isSheet,
   });
 
@@ -61,6 +71,8 @@ class _ChatChangeSheet extends StatefulWidget {
   final List<ChatUsableProvider> providers;
   final String? currentProviderId;
   final String? currentModel;
+  final ProviderUsageCubit? usageCubit;
+  final ValueListenable<DeviceConfig>? deviceScope;
   final bool isSheet;
 
   @override
@@ -68,46 +80,28 @@ class _ChatChangeSheet extends StatefulWidget {
 }
 
 class _ChatChangeSheetState extends State<_ChatChangeSheet> {
-  final TextEditingController _searchController = TextEditingController();
-  late final ProviderRuntimeCubit _runtime;
-  String _query = '';
   bool _saving = false;
   String? _error;
 
-  @override
-  void initState() {
-    super.initState();
-    _runtime = ProviderRuntimeCubit(
-      client: widget.client,
-      agent: widget.device,
-    );
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    unawaited(_runtime.close());
-    super.dispose();
-  }
-
-  Future<void> _select(String providerId, String model) async {
+  Future<bool> _select(String providerId, String model) async {
     // A pending save owns the sheet: a second tap never starts a second write.
-    if (_saving) return;
+    if (_saving) return false;
     final l10n = AppLocalizations.of(context)!;
+    final device = widget.device;
+    final client = widget.client;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await widget.client.setChatDefault(
+      await client.setChatDefault(
         providerInstanceId: providerId,
         defaultModel: model,
-        agent: widget.device,
+        agent: device,
       );
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
+      return true;
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _saving = false;
         _error = switch (error) {
@@ -116,149 +110,41 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
           _ => l10n.modelsChangeSaveFailed,
         };
       });
+      return false;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return BlocBuilder<ProviderRuntimeCubit, ProviderRuntimeState>(
-      bloc: _runtime,
-      builder: (context, state) {
-        final colors = ModelsChangeColors.of(context);
-        final query = _query.trim().toLowerCase();
-        final groups = <(ChatUsableProvider, List<String>)>[];
-        for (final provider in widget.providers) {
-          ProviderModelGroupLookup? lookup;
-          for (final group in state.groups) {
-            if (group.providerId == provider.id && group.runtimeReady) {
-              lookup = ProviderModelGroupLookup(group.models.models);
-              break;
-            }
-          }
-          if (lookup == null) continue;
-          final models = lookup.models
-              .where(
-                (model) => query.isEmpty || model.toLowerCase().contains(query),
-              )
-              .toList(growable: false);
-          if (models.isEmpty && query.isNotEmpty) continue;
-          if (provider.id == widget.currentProviderId) {
-            groups.insert(0, (provider, models));
-          } else {
-            groups.add((provider, models));
-          }
-        }
-
-        final Widget body;
-        if (widget.providers.isEmpty) {
-          body = Padding(
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            child: Text(
-              l10n.modelsChangeNoUsableProviders,
-              key: ModelsChangeKeys.noProviders,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: colors.muted,
-                fontSize: 13,
-              ),
-            ),
-          );
-        } else if (state.loading && state.groups.isEmpty) {
-          body = const ModelsChangeLoading();
-        } else if (state.error != null && state.groups.isEmpty) {
-          body = ModelsChangeRetryCard(
-            message: l10n.modelsChangeLoadError,
-            onRetry: () => unawaited(_runtime.refreshModels()),
-          );
-        } else if (groups.isEmpty) {
-          body = Padding(
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            child: Text(
-              query.isEmpty ? l10n.providerSetupNoModels : l10n.noModelsMatch(_query.trim()),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: colors.muted,
-                fontSize: 13,
-              ),
-            ),
-          );
-        } else {
-          body = Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (provider, models) in groups) ...[
-                ModelsChangeSectionHeader(
-                  title: Text(
-                    provider.name,
-                    key: ModelsChangeKeys.group(provider.id),
-                    style: TextStyle(
-                      color: colors.muted,
-                      fontSize: 12.5,
-                      height: 1.6,
-                    ),
-                  ),
-                  chip: provider.place == null ? null : ModelsChangePlaceChip(place: provider.place),
-                ),
-                ModelsChangeBox(
-                  children: [
-                    for (final model in models)
-                      ModelsChangeRow(
-                        key: ModelsChangeKeys.option(provider.id, model),
-                        title: model,
-                        subtitle: provider.id == widget.currentProviderId && model == widget.currentModel
-                            ? l10n.modelsChangeUsedNow
-                            : null,
-                        selected: provider.id == widget.currentProviderId && model == widget.currentModel,
-                        trailing: provider.id == widget.currentProviderId && model == widget.currentModel
-                            ? const ModelsChangeCheckMark()
-                            : null,
-                        onTap: _saving ? null : () => unawaited(_select(provider.id, model)),
-                      ),
-                  ],
-                ),
-              ],
-            ],
-          );
-        }
-
-        return ModelsChangeLayout(
-          isSheet: widget.isSheet,
-          title: l10n.modelsChangeChatTitle,
-          children: [
-            const SizedBox(height: 10),
-            ModelsChangeSearchField(
-              controller: _searchController,
-              hint: l10n.modelsChangeSearchHint,
-              onChanged: (value) => setState(() => _query = value),
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 10),
-              ModelsChangeErrorText(message: _error!),
-            ],
-            body,
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
-                l10n.modelsChangeChatNewConversationNote,
-                style: TextStyle(
-                  color: colors.muted,
-                  fontSize: 12.5,
-                  height: 1.7,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+    return ModelPickerDialog(
+      agent: widget.device,
+      client: widget.client,
+      usageCubit: widget.usageCubit,
+      deviceScope: widget.deviceScope,
+      isSheet: widget.isSheet,
+      openedFromProviderSettings: true,
+      activeProviderId: widget.currentProviderId,
+      activeModelId: widget.currentModel,
+      providerOrder: widget.providers.map((p) => p.id).toList(),
+      title: l10n.modelsChangeChatTitle,
+      searchHint: l10n.modelsChangeSearchHint,
+      chosenSubtitle: l10n.modelsChangeUsedNow,
+      note: l10n.modelsChangeChatNewConversationNote,
+      windowKey: ModelsChangeKeys.chatSheet,
+      keys: ModelPickerKeys(
+        closeKey: const Key('models_change_close'),
+        refreshKey: const Key('picker_window_refresh_btn'),
+        settingsKey: const Key('picker_window_settings_btn'),
+        searchFieldKey: ModelsChangeKeys.searchField,
+        retryKey: ModelsChangeKeys.retry,
+        errorKey: ModelsChangeKeys.error,
+        noProvidersKey: ModelsChangeKeys.noProviders,
+        optionKey: ModelsChangeKeys.option,
+        groupKey: ModelsChangeKeys.group,
+      ),
+      errorText: _error,
+      onSelected: _select,
     );
   }
-}
-
-/// Small holder so the group loop reads one field instead of a nullable group.
-class ProviderModelGroupLookup {
-  const ProviderModelGroupLookup(this.models);
-
-  final List<String> models;
 }

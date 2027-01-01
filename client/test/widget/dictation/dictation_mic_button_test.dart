@@ -265,6 +265,101 @@ void main() {
     expect(chatController.text, 'قبل السلام عليكم');
   });
 
+  testWidgets('long press while recording keeps the take and applies the choice next time', (
+    tester,
+  ) async {
+    await tester.pumpWidget(build());
+    final pending = cubit.refreshStatus(device);
+    await tester.pump();
+    transport.eventsController.add({
+      'event': 'stt_status',
+      'supported': true,
+      'selected': 'model-a',
+      'ready': true,
+      'models': [
+        {
+          'id': 'model-a',
+          'name': 'Model A',
+          'hosted': true,
+          'installed': true,
+        },
+        {
+          'id': 'model-b',
+          'name': 'Model B',
+          'hosted': true,
+          'installed': true,
+        },
+      ],
+    });
+    await tester.pump();
+    await pending;
+    await tester.pump();
+
+    await startSession(tester);
+    transport.eventsController.add({
+      'event': 'dictation_final',
+      'seq': 1,
+      'text': 'جاري التسجيل',
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(chatController.text, 'جاري التسجيل');
+    expect(cubit.state.isActive, isTrue);
+
+    transport.commands.clear();
+    await tester.longPress(find.byKey(const Key('dictation_mic_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byKey(const Key('dictation_model_sheet')), findsOneWidget);
+    expect(cubit.state.isActive, isTrue);
+    expect(transport.commands, isNot(contains('cancel')));
+    expect(chatController.text, 'جاري التسجيل');
+
+    await tester.tap(find.byKey(const Key('dictation_use_model-b')));
+    await tester.pump();
+    expect(transport.commands, contains('select'));
+    expect(cubit.state.isActive, isTrue);
+    expect(chatController.text, 'جاري التسجيل');
+
+    transport.eventsController.add({
+      'event': 'stt_status',
+      'supported': true,
+      'selected': 'model-b',
+      'ready': true,
+      'models': [
+        {
+          'id': 'model-a',
+          'name': 'Model A',
+          'hosted': true,
+          'installed': true,
+        },
+        {
+          'id': 'model-b',
+          'name': 'Model B',
+          'hosted': true,
+          'installed': true,
+        },
+      ],
+    });
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byKey(const Key('dictation_model_sheet')), findsNothing);
+    expect(cubit.state.model.selectedModelId, 'model-b');
+    expect(cubit.state.isActive, isTrue);
+    expect(chatController.text, 'جاري التسجيل');
+
+    await tester.tap(find.byKey(const Key('dictation_mic_btn')));
+    await settle(tester);
+    transport.eventsController.add({'event': 'dictation_done', 'segments': 0});
+    await settle(tester);
+    expect(cubit.state.status, DictationStatus.idle);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
   testWidgets('cancel returns the composer to its pre-session text', (tester) async {
     chatController.text = 'draft: ';
     chatController.selection = const TextSelection.collapsed(offset: 7);

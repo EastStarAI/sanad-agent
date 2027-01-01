@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// The composer's glass surface, shared by every card that must read as the
@@ -20,6 +21,7 @@ class ComposerSurface extends StatelessWidget {
     this.color,
     this.borderColor,
     this.joinedTop = false,
+    this.bottomGap = edgeGap,
   });
 
   /// Opacity of the surface over whatever is behind it.
@@ -37,19 +39,29 @@ class ComposerSurface extends StatelessWidget {
   /// Corner radius of the composer's top edge, shared by the activity bar.
   static const double topRadius = 26;
 
-  /// Gap between the composer card and the screen edge.
+  /// Gap between the composer card and the screen edge when the bottom inset
+  /// carries nothing.
   static const double edgeGap = 8;
+
+  /// Margin a gesture inset gives back: a 34 pt home-indicator inset keeps the
+  /// card 28 pt from the edge while the indicator itself stays free.
+  static const double _gestureInsetReclaim = 6;
+
+  /// Reclaim space only from the approved 34 pt inset; otherwise keep the
+  /// entire reported system area free, even on a shorter navigation bar.
+  static double bottomGapFor(double bottomInset) =>
+      bottomInset == 34 ? bottomInset - _gestureInsetReclaim : math.max(edgeGap, bottomInset);
 
   /// The card follows the display's own corner radius below the frame inset,
   /// so the corners stay concentric instead of cutting across the display curve.
   ///
   /// [joinedTop] squares the top corners when the status bar is attached as
   /// the same outline's upper half (design `b4`).
-  static BorderRadius radiusFor(BuildContext context, {bool joinedTop = false}) {
+  static BorderRadius radiusFor(BuildContext context, {bool joinedTop = false, double bottomGap = edgeGap}) {
     final corners = MediaQuery.maybeDisplayCornerRadiiOf(context);
     Radius bottom(Radius? corner) {
       final displayRadius = corner?.x ?? 0;
-      return Radius.circular(math.max(topRadius, displayRadius - edgeGap));
+      return Radius.circular(math.max(topRadius, displayRadius - bottomGap));
     }
 
     return BorderRadius.only(
@@ -63,6 +75,7 @@ class ComposerSurface extends StatelessWidget {
   final Widget child;
   final bool blur;
   final bool joinedTop;
+  final double bottomGap;
 
   /// Whether the fill is translucent; without a backdrop filter the composer
   /// keeps its solid surface.
@@ -101,7 +114,7 @@ class ComposerSurface extends StatelessWidget {
     final surface = Container(
       decoration: BoxDecoration(
         color: color ?? fill(scheme, translucent: translucent),
-        borderRadius: radiusFor(context, joinedTop: joinedTop),
+        borderRadius: radiusFor(context, joinedTop: joinedTop, bottomGap: bottomGap),
         // Joined to the status bar the outline is one continuous frame: the
         // bar owns the top edge, so no seam line crosses the join.
         border: Border(
@@ -113,10 +126,15 @@ class ComposerSurface extends StatelessWidget {
       ),
       child: child,
     );
-    if (!blur) return surface;
-    return GlassBackdropFilter(
-      filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-      child: surface,
+    // The surface box is what the thinking and permission menus anchor above:
+    // they open a fixed gap over it and never cover it.
+    return AppMenuAnchor(
+      child: blur
+          ? GlassBackdropFilter(
+              filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+              child: surface,
+            )
+          : surface,
     );
   }
 }

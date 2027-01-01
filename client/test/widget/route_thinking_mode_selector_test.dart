@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
@@ -42,65 +42,27 @@ class _NoopConnectSocket extends FakeSanadSocketService {
 List<String> thinkingMenuOptionIds(WidgetTester tester) {
   final finder = find.byKey(const Key('route_thinking_mode_selector_button'));
   expect(finder, findsOneWidget);
-  final button = tester.widget<PopupMenuButton<String>>(finder);
-  return button
-      .itemBuilder(tester.element(finder))
-      .map((item) => (item as PopupMenuItem<String>).value!)
+  final button = tester.widget<AppMenuButton<String>>(finder);
+  final menu = button.menuBuilder(tester.element(finder));
+  return menu.entries
+      .whereType<AppMenuItem<String>>()
+      .map((item) => item.value!)
       .toList(growable: false);
 }
 
 /// Reads the secondary annotation of one built menu entry, if any.
 String? thinkingMenuSecondaryLabel(WidgetTester tester, String optionId) {
   final finder = find.byKey(const Key('route_thinking_mode_selector_button'));
-  final button = tester.widget<PopupMenuButton<String>>(finder);
-  final items = button.itemBuilder(tester.element(finder)).cast<PopupMenuItem<String>>();
-  final entry = items.where((item) => item.value == optionId).firstOrNull;
+  final button = tester.widget<AppMenuButton<String>>(finder);
+  final menu = button.menuBuilder(tester.element(finder));
+  final entry = menu.entries
+      .whereType<AppMenuItem<String>>()
+      .where((item) => item.value == optionId)
+      .firstOrNull;
   if (entry == null) {
     return null;
   }
-  final texts = <String>[];
-  void collect(Widget? widget) {
-    if (widget == null) {
-      return;
-    }
-    if (widget is Text) {
-      final data = widget.data;
-      if (data != null) {
-        texts.add(data);
-      }
-      return;
-    }
-    if (widget is Container) {
-      collect(widget.child);
-      return;
-    }
-    if (widget is Row) {
-      widget.children.forEach(collect);
-      return;
-    }
-    if (widget is Column) {
-      widget.children.forEach(collect);
-      return;
-    }
-    if (widget is Flexible) {
-      collect(widget.child);
-      return;
-    }
-    if (widget is Expanded) {
-      collect(widget.child);
-      return;
-    }
-    if (widget is Padding) {
-      collect(widget.child);
-      return;
-    }
-    if (widget is Align) {
-      collect(widget.child);
-    }
-  }
-
-  collect(entry.child);
-  return texts.length > 1 ? texts[1] : null;
+  return entry.details.firstOrNull?.text;
 }
 
 /// Asserts the loading state is a fixed placeholder: the loading key exists,
@@ -159,7 +121,10 @@ class _TestRealProviderSetupClient extends ProviderSetupClientImpl {
   }
 }
 
-class _FakeProviderSetupClient extends Fake implements ProviderSetupClient {
+class _FakeProviderSetupClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   Completer<ModelCacheSnapshotDto>? pendingSnapshotCompleter;
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(
     instances: [],
@@ -396,11 +361,10 @@ void main() {
         capabilities: capabilities,
         inputSlice: inputSlice,
         activeAgent: activeAgent,
-        chipBuilder: (context, label, {required enabled, levelColor}) {
+        chipBuilder: (context, label, {required enabled}) {
           return Text(
             label,
             key: Key('chip_$label'),
-            style: TextStyle(color: levelColor),
           );
         },
       ),
@@ -433,10 +397,7 @@ void main() {
           );
   }
 
-  group('level colour', () {
-    const purple = Color(0xFF6D28D9);
-    const grey = Color(0xFF4B5563);
-
+  group('neutral thinking control', () {
     Future<void> pumpLevel(
       WidgetTester tester, {
       required ThinkingControlKind kind,
@@ -484,23 +445,14 @@ void main() {
       await tester.pump();
     }
 
-    Color? chipColor(WidgetTester tester, String label) =>
-        tester.widget<Text>(find.byKey(Key('chip_$label'))).style?.color;
-
-    Color? menuIconColor(WidgetTester tester, String id) => tester
-        .widget<Icon>(
-          find.descendant(
-            of: find.byKey(Key('thinking_mode_option_$id')),
-            matching: find.byIcon(Symbols.neurology),
-          ),
-        )
-        .color;
+    Color menuLabelColor(WidgetTester tester, String id) =>
+        tester.widget<Text>(find.byKey(Key('thinking_mode_title_$id'))).style!.color!;
 
     Color neutral(WidgetTester tester) => Theme.of(
       tester.element(find.byKey(const Key('thinking_mode_option_high'))),
-    ).colorScheme.onSurfaceVariant;
+    ).colorScheme.onSurface;
 
-    testWidgets('chip and menu show each level in its colour and the tooltip names it', (tester) async {
+    testWidgets('chip receives no level colour and every menu row stays neutral', (tester) async {
       await pumpLevel(
         tester,
         kind: ThinkingControlKind.effort,
@@ -511,17 +463,27 @@ void main() {
           ThinkingControlOptionDto(id: 'high', label: 'High'),
         ],
       );
-      expect(chipColor(tester, 'High'), purple);
+      expect(find.byKey(const Key('chip_High')), findsOneWidget);
       expect(find.byTooltip('High — Select Thinking Mode'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
       await tester.pumpAndSettle();
-      expect(menuIconColor(tester, 'high'), purple);
-      expect(menuIconColor(tester, 'disabled'), grey);
-      expect(menuIconColor(tester, 'vendor-special'), neutral(tester));
+      expect(find.byKey(const Key('thinking_mode_menu_title')), findsOneWidget);
+      // The shared small menu: no repeated glyph, no level colour in rows, and
+      // the chosen row carries the check at its end.
+      expect(
+        find.descendant(of: find.byType(AppMenuRow<String>), matching: find.byType(Icon)),
+        findsOneWidget,
+        reason: 'the only icon in the rows is the chosen row check',
+      );
+      expect(menuLabelColor(tester, 'high'), neutral(tester));
+      expect(menuLabelColor(tester, 'disabled'), neutral(tester));
+      expect(menuLabelColor(tester, 'vendor-special'), neutral(tester));
+      expect(find.byKey(const Key('thinking_mode_check_high')), findsOneWidget);
+      expect(find.byKey(const Key('thinking_mode_check_placeholder')), findsNWidgets(2));
     });
 
-    testWidgets('a budget preset named like a level stays neutral, its Off is grey', (tester) async {
+    testWidgets('a budget preset named like a level stays neutral too', (tester) async {
       await pumpLevel(
         tester,
         kind: ThinkingControlKind.tokenBudget,
@@ -531,15 +493,16 @@ void main() {
           ThinkingControlOptionDto(id: 'high', label: 'High', budgetTokens: 8192),
         ],
       );
-      expect(chipColor(tester, 'High'), isNull);
 
       await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
       await tester.pumpAndSettle();
-      expect(menuIconColor(tester, 'high'), neutral(tester));
-      expect(menuIconColor(tester, 'off'), grey);
+      expect(menuLabelColor(tester, 'high'), neutral(tester));
+      expect(menuLabelColor(tester, 'off'), neutral(tester));
+      expect(find.byKey(const Key('thinking_mode_check_high')), findsOneWidget);
+      expect(find.byKey(const Key('thinking_mode_check_placeholder')), findsNWidgets(1));
     });
 
-    testWidgets('theme switch only recolours; a large-font annotated row sends its exact id', (tester) async {
+    testWidgets('theme switch only rebuilds; a large-font annotated row sends its exact id', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(360, 800);
       tester.binding.platformDispatcher.textScaleFactorTestValue = 2;
@@ -561,11 +524,11 @@ void main() {
         themeMode: mode,
         inputCubit: input,
       );
-      expect(chipColor(tester, 'High'), purple);
+      expect(find.byKey(const Key('chip_High')), findsOneWidget);
       final reads = fakeClient.callCount;
       mode.value = ThemeMode.dark;
       await tester.pumpAndSettle();
-      expect(chipColor(tester, 'High'), const Color(0xFFA78BFA));
+      expect(find.byKey(const Key('chip_High')), findsOneWidget);
       expect(fakeClient.callCount, reads);
       expect(input.selectCount, 0);
 
@@ -588,11 +551,11 @@ void main() {
         selected: null,
         options: const [ThinkingControlOptionDto(id: 'high', label: 'High')],
       );
-      expect(chipColor(tester, 'Provider default'), isNull);
+      expect(find.byKey(const Key('chip_Provider default')), findsOneWidget);
     });
 
-    testWidgets('a legacy device list colours only the ids it knows', (tester) async {
-      for (final (mode, color) in [('high', purple), ('balanced', null)]) {
+    testWidgets('a legacy device list stays neutral for every id', (tester) async {
+      for (final mode in ['balanced', 'high']) {
         await tester.pumpWidget(
           createWidget(
             capabilities: const Capability(
@@ -603,7 +566,7 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(chipColor(tester, mode), color, reason: mode);
+        expect(find.byKey(Key('chip_$mode')), findsOneWidget, reason: mode);
       }
     });
 
@@ -613,18 +576,18 @@ void main() {
       await tester.pumpWidget(createWidget(inputSlice: slice));
       await tester.pump();
       expectLoadingPlaceholder(tester, label: 'Loading...');
-      expect(chipColor(tester, ''), isNull);
+      expect(find.byKey(const Key('chip_')), findsOneWidget);
 
       fakeClient.pendingSnapshotCompleter!.completeError(Exception('Network error'));
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const Key('route_thinking_mode_fetch_failure')), findsOneWidget);
-      expect(chipColor(tester, 'Retry'), isNull);
+      expect(find.byKey(const Key('chip_Retry')), findsOneWidget);
 
       await tester.pumpWidget(createWidget(capabilities: const Capability(), inputSlice: slice));
       await tester.pump();
       expect(find.byKey(const Key('route_thinking_mode_unavailable')), findsOneWidget);
-      expect(chipColor(tester, 'Unavailable'), isNull);
+      expect(find.byKey(const Key('chip_Unavailable')), findsOneWidget);
     });
   });
 
@@ -5685,7 +5648,7 @@ void main() {
           thinkingModeSource: ThinkingModeSource.model,
         );
 
-        Widget chip(context, label, {required enabled, levelColor}) => Text(label, key: Key('chip_$label'));
+        Widget chip(context, label, {required enabled}) => Text(label, key: Key('chip_$label'));
 
         await tester.pumpWidget(
           MaterialApp(

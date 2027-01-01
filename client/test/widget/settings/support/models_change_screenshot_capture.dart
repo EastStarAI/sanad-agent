@@ -97,7 +97,13 @@ Future<void> captureModelsChangeSurface(
     case 'chat':
       await tapFinder(find.byKey(ModelsPageKeys.taskAction('chat')));
       expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.option('go', _currentChatModel)),
+          matching: find.byIcon(Icons.check_circle),
+        ),
+        findsOneWidget,
+      );
     case 'transcription':
       await tapFinder(find.byKey(ModelsPageKeys.taskAction('transcription')));
       dictation.transport.controller.add(_captureSttStatus());
@@ -124,7 +130,13 @@ Future<void> captureModelsChangeSurface(
         find.byKey(ModelsChangeKeys.sheet('image_generation')),
         findsOneWidget,
       );
-      expect(find.byType(ModelsChangeCheckMark), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.imageOption('codex-1')),
+          matching: find.byIcon(Icons.check_circle),
+        ),
+        findsOneWidget,
+      );
     case 'image-row':
       await tester.ensureVisible(
         find.byKey(ModelsPageKeys.taskRow('image_generation')),
@@ -141,7 +153,7 @@ Future<void> captureModelsChangeSurface(
       );
       dictation.transport.controller.add(_captureSttStatus());
       await _pumpFixed(tester);
-      expect(find.byKey(ModelsChangeKeys.sanadModelsPage), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsOneWidget);
   }
 
   final boundary = tester.renderObject<RenderRepaintBoundary>(

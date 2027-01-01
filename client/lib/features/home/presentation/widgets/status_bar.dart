@@ -10,6 +10,8 @@ import 'package:sanad_client/features/devices/domain/models/gateway_connection_s
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/widgets/local_agent_lifecycle_notice.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 class DesktopOnlyStatusBar extends StatelessWidget {
@@ -216,56 +218,55 @@ class _GatewayStatusButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Dynamically calculate popup height to offset it perfectly above the status bar
-    // 16dp padding + 2 items of 28dp each + (1 divider of 8dp) + (n actions * 28dp each)
-    final double menuHeight = 16.0 + 56.0 + (status.actions.isNotEmpty ? 8.0 : 0.0) + (status.actions.length * 28.0);
-
-    return PopupMenuButton<GatewayConnectionAction>(
+    return AppMenuButton<GatewayConnectionAction>(
       tooltip: AppLocalizations.of(context)!.gatewayConnectionActions,
       onSelected: (action) => _handleAction(context, action),
-      offset: Offset(0, -menuHeight), // Perfectly aligned above the status bar
-      constraints: const BoxConstraints(
-        minWidth: 200,
-        maxWidth: 240,
-      ),
-      itemBuilder: (context) => [
-        PopupMenuItem<GatewayConnectionAction>(
-          enabled: false,
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: _GatewayStatusRow(
-            label: AppLocalizations.of(context)!.localGatewayFull,
-            value: status.localGateway.displayLabel,
-            connected: status.localGateway == LocalGatewayStatus.connected,
-          ),
-        ),
-        PopupMenuItem<GatewayConnectionAction>(
-          enabled: false,
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: _GatewayStatusRow(
-            label: AppLocalizations.of(context)!.sanadCloudGateway,
-            value: status.sanadGateway.displayLabel,
-            connected:
-                status.sanadGateway == SanadGatewayStatus.connected ||
-                status.sanadGateway == SanadGatewayStatus.authenticatedWithDevices,
-          ),
-        ),
-        if (status.actions.isNotEmpty) ...[
-          const PopupMenuDivider(height: 8),
-          ...status.actions.map(
-            (action) => PopupMenuItem<GatewayConnectionAction>(
-              value: action,
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                action.label,
-                style: const TextStyle(fontSize: 11),
+      openAboveSelf: true,
+      openAboveGap: 0,
+      menuBuilder: (context) {
+        final l10n = AppLocalizations.of(context)!;
+        final scheme = Theme.of(context).colorScheme;
+        final muted = AppGlass.mutedInk(context);
+        return AppMenu<GatewayConnectionAction>(
+          width: 220,
+          entries: [
+            AppMenuItem<GatewayConnectionAction>(
+              enabled: false,
+              label: l10n.localGatewayFull,
+              details: [AppMenuDetail(status.localGateway.displayLabel)],
+              leading: Icon(
+                status.localGateway == LocalGatewayStatus.connected
+                    ? Icons.check_circle
+                    : Icons.radio_button_unchecked,
+                size: 20,
+                color: status.localGateway == LocalGatewayStatus.connected ? scheme.primary : muted,
               ),
             ),
-          ),
-        ],
-      ],
+            AppMenuItem<GatewayConnectionAction>(
+              enabled: false,
+              label: l10n.sanadCloudGateway,
+              details: [AppMenuDetail(status.sanadGateway.displayLabel)],
+              leading: Icon(
+                status.sanadGateway == SanadGatewayStatus.connected ||
+                        status.sanadGateway == SanadGatewayStatus.authenticatedWithDevices
+                    ? Icons.check_circle
+                    : Icons.radio_button_unchecked,
+                size: 20,
+                color:
+                    status.sanadGateway == SanadGatewayStatus.connected ||
+                        status.sanadGateway == SanadGatewayStatus.authenticatedWithDevices
+                    ? scheme.primary
+                    : muted,
+              ),
+            ),
+            if (status.actions.isNotEmpty) ...[
+              const AppMenuDivider<GatewayConnectionAction>(),
+              for (final action in status.actions)
+                AppMenuItem<GatewayConnectionAction>(value: action, label: action.label),
+            ],
+          ],
+        );
+      },
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: Container(
@@ -327,50 +328,6 @@ class _GatewayStatusButton extends StatelessWidget {
       case GatewayConnectionAction.addDevice:
         unawaited(context.push(AppRoutes.addAgent));
     }
-  }
-}
-
-class _GatewayStatusRow extends StatelessWidget {
-  final String label;
-  final String value;
-  final bool connected;
-
-  const _GatewayStatusRow({
-    required this.label,
-    required this.value,
-    required this.connected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      children: [
-        Icon(
-          connected ? Icons.check_circle : Icons.radio_button_unchecked,
-          size: 13,
-          color: connected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            label,
-            style: TextStyle(
-              color: theme.colorScheme.onSurface,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-        Text(
-          value,
-          style: TextStyle(
-            color: theme.colorScheme.onSurfaceVariant,
-            fontSize: 10,
-          ),
-        ),
-      ],
-    );
   }
 }
 
