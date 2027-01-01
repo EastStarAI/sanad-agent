@@ -600,6 +600,27 @@ class ModelsChangeRow extends StatelessWidget {
   }
 }
 
+/// The built-in Sanad mark on its small light tile: the one provider
+/// header icon for the local group in every picker window.
+class SanadProviderIcon extends StatelessWidget {
+  const SanadProviderIcon({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = ModelsChangeColors.of(context);
+    return Container(
+      width: 20,
+      height: 20,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: colors.text,
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Image.asset('assets/sanad_mark.png', fit: BoxFit.contain),
+    );
+  }
+}
+
 class ModelsChangeCheckMark extends StatelessWidget {
   const ModelsChangeCheckMark({super.key});
 

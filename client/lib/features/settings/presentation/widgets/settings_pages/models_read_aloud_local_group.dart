@@ -75,7 +75,7 @@ class ReadAloudLocalGroup {
     return SliverPickerGroup(
       key: ModelsChangeKeys.readAloudProvider('local'),
       headerName: l10n.modelsProviderSanad,
-      headerIcon: const _LocalProviderIcon(),
+      headerIcon: const SanadProviderIcon(),
       headerSelected: local.installed && selected,
       headerCountLabel: '${local.models.length}',
       itemCount: 1 + (local.installed && expanded ? matching.length : 0),
@@ -151,34 +151,15 @@ class ReadAloudLocalGroup {
     return PickerRow(
       key: ModelsChangeKeys.readAloudLocalRow,
       title: l10n.modelsReadAloudEgyptianVoice,
-      subtitle: size,
-      trailing: ModelsChangeActionButton(
+      subtitle: [?size, l10n.modelsReadAloudVoiceCount(local.voices.length)].join(' · '),
+      trailing: IconButton(
         key: ModelsChangeKeys.readAloudLocalDownload,
-        label: l10n.dictationDownload,
-        icon: Symbols.download,
+        tooltip: l10n.dictationDownload,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
         onPressed: onDownload,
+        icon: const Icon(Symbols.download, size: 20),
       ),
-    );
-  }
-}
-
-/// The built-in Sanad mark on its small light tile, as the provider header
-/// icon of the other picker windows.
-class _LocalProviderIcon extends StatelessWidget {
-  const _LocalProviderIcon();
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = ModelsChangeColors.of(context);
-    return Container(
-      width: 20,
-      height: 20,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: colors.text,
-        borderRadius: BorderRadius.circular(5),
-      ),
-      child: Image.asset('assets/sanad_mark.png', fit: BoxFit.contain),
     );
   }
 }

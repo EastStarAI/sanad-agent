@@ -556,10 +556,12 @@ so no Gateway change is needed.
   (one row: `id: eghelper`, `name`, `installed`, `download_bytes` and its
   `default_voice` and `voices` with `id`, `name` and `gender`) and `providers`: every usable stored
   connection whose template has a cloud voice binding, with `provider_id`,
-  `name`, `models` (`id`, `name`), `default_model`, `default_voice` and `voice_count` (distinct voice IDs across
-  the fixed catalog's models, counted locally; for a provider whose voices are
-  listed from the account the count is unknown, `null`, because options never
-  asks the account). It reads disk and the provider runtime only, never the network.
+  `name`, `models` (`id`, `name`, `voice_count`), `default_model`, `default_voice` and
+  `voice_count` (distinct voice IDs across the fixed catalog's models, counted locally and
+  kept for older Clients; each model's `voice_count` is that model's own count; for a
+  provider whose voices are listed from the account both counts are unknown, `null`,
+  because options never asks the account). It reads disk and the provider runtime only,
+  never the network.
 - **`read_aloud.voices`** `{provider_id, model}` (`provider_id: local` or a
   connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`
   and `gender` only when the source states it. A fixed catalog answers locally
@@ -662,7 +664,8 @@ Models row after a pick; the long press re-reads `read_aloud.state_result`.
   `options`, so no `read_aloud.voices` call is made for the local provider.
   Not installed, the row carries the package states of the dictation model
   rows (task 1447):
-  - ready: the packed size and a Download button at the row's end, no play
+  - ready: the packed size and voice count on the second line and a download icon
+    button at the row's end, no play
     button and no voice rows;
   - running: the real percent and size, the determinate bar under the row
     and Cancel. The window follows the daemon-owned install through the
@@ -687,7 +690,9 @@ Models row after a pick; the long press re-reads `read_aloud.state_result`.
 - **Model rows.** Multi-voice models show an expand arrow. A chosen model's
   row reads `voice: {voice} · {count}` with the voice name in an LTR isolate so
   it keeps its order inside Arabic; other models read `{count} voices`, or the
-  account-voices line when `voice_count` is null. A model with a single voice
+  account-voices line when the model's `voice_count` is null and the provider's is too;
+  an older Agent that states no per-model count shows its provider count only for a
+  single-model provider and no number for a multi-model one. A model with a single voice
   shows that voice's play button in its row, no arrow and no nested voice row,
   and tapping the row selects that voice. Voices not loaded yet show a loading
   or localized error/retry row inside the group.

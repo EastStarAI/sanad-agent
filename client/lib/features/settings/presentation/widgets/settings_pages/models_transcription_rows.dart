@@ -95,14 +95,7 @@ class TranscriptionProviderIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (local) {
-      return Image.asset(
-        'assets/sanad_mark.png',
-        width: 16,
-        height: 16,
-        fit: BoxFit.contain,
-      );
-    }
+    if (local) return const SanadProviderIcon();
     final template = providerId.toLowerCase();
     if (template == 'deepgram' || displayName.toLowerCase().contains('deepgram')) {
       return Icon(
