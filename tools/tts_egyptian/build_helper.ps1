@@ -96,6 +96,22 @@ foreach ($tool in @('tar', 'cmake', 'git')) {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "missing required tool: $tool" }
 }
 
+# The CMake generator must name an installed Visual Studio; 17 2022 stays the
+# first choice so a host that has it (the CI runner) builds exactly as before.
+function Get-VsGenerator {
+  $names = @{ '17' = 'Visual Studio 17 2022'; '18' = 'Visual Studio 18 2026' }
+  $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+  $vswhere = if ($pf86) { Join-Path $pf86 'Microsoft Visual Studio\Installer\vswhere.exe' } else { '' }
+  if ($vswhere -and (Test-Path -LiteralPath $vswhere)) {
+    $majors = @(& $vswhere -all -products * -property installationVersion | ForEach-Object { ($_ -split '\.')[0] })
+    foreach ($major in @('17', '18')) {
+      if ($majors -contains $major) { return $names[$major] }
+    }
+  }
+  return $names['17']
+}
+$Generator = Get-VsGenerator
+
 Write-Host "target $Target (work $Work)"
 $staleNames = @('src', 'venv', 'espeak-build', 'stage', 'cache', 'dist', 'pyi')
 $marker = Join-Path $Work '.eghelper-build-work'
@@ -155,7 +171,7 @@ $Esrc = Join-Path $Work 'src\espeak-src'
 New-Item -ItemType Directory -Force -Path $Esrc | Out-Null
 Invoke-Exe 'tar' @('-xzf', (Join-Path $Dl 'hf\espeak-ng-arz.tar.gz'), '-C', $Esrc)
 $Ebuild = Join-Path $Work 'espeak-build'
-Invoke-Exe 'cmake' @('-S', $Esrc, '-B', $Ebuild, '-G', 'Visual Studio 17 2022', '-A', 'x64',
+Invoke-Exe 'cmake' @('-S', $Esrc, '-B', $Ebuild, '-G', $Generator, '-A', 'x64',
   '-DCMAKE_BUILD_TYPE=Release', '-DUSE_LIBPCAUDIO=OFF', '-DUSE_LIBSONIC=OFF',
   '-DUSE_MBROLA=OFF', '-DENABLE_TESTS=OFF') (Join-Path $Work 'espeak-cmake.log')
 Invoke-Exe 'cmake' @('--build', $Ebuild, '--config', 'Release', '--target', 'data') (Join-Path $Work 'espeak-build.log')

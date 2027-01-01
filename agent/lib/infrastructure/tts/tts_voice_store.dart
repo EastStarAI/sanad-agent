@@ -231,10 +231,10 @@ class TtsVoiceStore {
     await stageRoot.create(recursive: true);
     try {
       final staging = await stageRoot.createTemp('unpack-');
-      await _extract(package, partial, staging);
+      final unpacked = await _extract(package, partial, staging);
       _checkCancelled(isCancelled);
       onPhase?.call(TtsVoiceInstallPhase.activating);
-      await _activate(staging, target, rollback, isCancelled);
+      await _activate(unpacked, target, rollback, isCancelled);
     } finally {
       await stageRoot.delete(recursive: true);
     }
@@ -299,7 +299,11 @@ class TtsVoiceStore {
   }
 
   /// Unpacks [archive] into the private [into] folder and verifies the result.
-  Future<void> _extract(
+  ///
+  /// Returns the folder that holds the package: the release archive wraps its
+  /// members in one `eghelper/` folder (the build writes `tar -czf ... -C dist
+  /// eghelper`), so unwrap only a sole, real `eghelper/` directory.
+  Future<Directory> _extract(
     TtsVoicePackage package,
     File archive,
     Directory into,
@@ -326,7 +330,15 @@ class TtsVoiceStore {
         'could not extract the voice package archive',
       );
     }
-    await _verifyExtracted(package, into);
+    final members = await into.list(followLinks: false).take(2).toList();
+    final root =
+        members.length == 1 &&
+            members.single is Directory &&
+            p.basename(members.single.path) == TtsVoicePackage.id
+        ? members.single as Directory
+        : into;
+    await _verifyExtracted(package, root);
+    return root;
   }
 
   /// Checks the unpacked tree: only files and folders, no link leaving the

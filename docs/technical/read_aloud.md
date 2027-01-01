@@ -261,7 +261,10 @@ the package installer and the Client voice list are later cards.
   path on github.com and `*.githubusercontent.com` (a loopback fixture only to
   loopback), so a redirect cannot move the request to another host or downgrade
   it; dictation keeps its automatic redirects. The archive is unpacked into a
-  private `.staging/<target>` folder and the result is then checked: only files
+  private `.staging/<target>` folder. The release archive wraps its members in
+  one `eghelper/` folder (`tar -czf … -C dist eghelper`). The store unwraps it
+  only when it is a real directory and the sole top-level entry; otherwise it
+  checks the entire unpack folder as a flat package. The result is checked: only files
   and folders, a link must stay inside the folder (the macOS build carries one
   internal link), the unpacked total may not exceed the declared unpacked size
   plus 5 %, and every declared executable must exist (and keep its +x bit on
@@ -395,7 +398,11 @@ before the first inference session), so a sandboxed helper with network and
 file writes denied leaves stderr empty and reports no telemetry line.
 The prebuilt lexicon cache (`tags-9-9e33178ba7db0eee.tsv.gz`) is required: when
 it is missing the helper answers `lexicon_missing` and never attempts to build
-it.
+it. The native espeak-ng build reads its data path through the Windows ANSI
+code page, so on Windows the helper hands espeak the ASCII 8.3 short path of its
+own `espeak/` folder when available for a non-ASCII path. If the original path
+cannot round-trip through the ANSI code page and there is no usable alias,
+the helper answers `lexicon_missing` with an 8.3 path diagnostic.
 
 ### Licence border
 
