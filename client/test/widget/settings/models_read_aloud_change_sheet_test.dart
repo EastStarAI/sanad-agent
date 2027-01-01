@@ -118,6 +118,8 @@ Map<String, dynamic> _optionsPayload({required bool installed}) => {
     {
       'provider_id': 'gemini-1',
       'name': 'Gemini',
+      'default_model': 'flash',
+      'default_voice': 'Zephyr',
       'models': [
         {'id': 'flash-lite', 'name': 'Flash-Lite'},
         {'id': 'flash', 'name': 'Flash'},
@@ -201,6 +203,7 @@ Future<_Harness> _pumpPage(
   Size size = const Size(402, 900),
   _FakeReadAloudClient? client,
   DeviceConfig? device,
+  bool Function()? microphoneBusy,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -212,6 +215,7 @@ Future<_Harness> _pumpPage(
     client: fakeClient,
     player: player,
     now: () => tester.binding.clock.now(),
+    microphoneBusy: microphoneBusy,
   );
   addTearDown(cubit.close);
   await pumpTestApp(
@@ -370,6 +374,7 @@ void main() {
       await _pumpPage(tester, client: client);
       await _openReadAloud(tester);
       expect(find.byKey(ModelsChangeKeys.retry), findsOneWidget);
+      expect(find.text('Could not load voices.'), findsOneWidget);
       expect(find.textContaining('timed out'), findsNothing);
       client.optionsError = null;
       await tester.tap(find.byKey(ModelsChangeKeys.retry));
@@ -396,6 +401,25 @@ void main() {
   });
 
   group('second sheet', () {
+    testWidgets('preselects the Agent default for another provider', (tester) async {
+      final h = await _pumpPage(
+        tester,
+        task: {
+          ..._cloudTask,
+          'provider_instance_id': 'different-provider',
+        },
+      );
+      await _openReadAloud(tester);
+      await _openGemini(tester);
+      expect(h.client.voicesCalls, ['gemini-1|flash']);
+      expect(
+        find.descendant(
+          of: find.byKey(ModelsChangeKeys.readAloudVoice('Zephyr')),
+          matching: find.byType(ModelsChangeCheckMark),
+        ),
+        findsOneWidget,
+      );
+    });
     testWidgets('wide layout preselects stored model and voice, stated genders only', (
       tester,
     ) async {
@@ -457,6 +481,18 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.sheet('read_aloud_voices')), findsNothing);
     });
 
+    testWidgets('a confirmation for another model does not close the sheet', (tester) async {
+      final h = await _pumpPage(tester);
+      h.client.selectGate = Completer();
+      await _openReadAloud(tester);
+      await _openGemini(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudVoice('Puck')));
+      h.client.selectGate!.complete({'provider_id': 'gemini-1', 'model': 'flash', 'voice': 'Puck'});
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.sheet('read_aloud_voices')), findsOneWidget);
+      expect(find.text(_l10n(tester).modelsReadAloudErrorProviderChanged), findsOneWidget);
+    });
+
     testWidgets('a select refusal shows localized text and keeps the mark', (
       tester,
     ) async {
@@ -498,6 +534,26 @@ void main() {
   });
 
   group('sample', () {
+    testWidgets('a busy microphone cannot start a paid sample', (tester) async {
+      final h = await _pumpPage(tester, microphoneBusy: () => true);
+      await _openReadAloud(tester);
+      await _openGemini(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample('Kore')));
+      await _frames(tester);
+      expect(h.client.socket.capturedCommands.where((c) => c['command'] == 'read_aloud.sample'), isEmpty);
+      expect(find.text(_l10n(tester).modelsReadAloudMicrophoneBusy), findsOneWidget);
+    });
+    testWidgets('double tap before rebuilding sends only one sample', (tester) async {
+      final h = await _pumpPage(tester);
+      await _openReadAloud(tester);
+      await _openGemini(tester);
+      final play = find.byKey(ModelsChangeKeys.readAloudSample('Kore'));
+      await tester.tap(play);
+      await tester.tap(play);
+      await _frames(tester);
+      expect(h.client.socket.capturedCommands.where((c) => c['command'] == 'read_aloud.sample'), hasLength(1));
+      expect(h.cubit.state.sampleVoice, isNull);
+    });
     testWidgets('one press plays one sample in the interface language, tap stops', (
       tester,
     ) async {
@@ -566,10 +622,13 @@ void main() {
       expect(find.textContaining('sample_not_cached'), findsNothing);
     });
 
-    testWidgets('while a reading plays the sample button is off with a reason', (
+    testWidgets('a long list shows sample cost and the blocked reason without scrolling', (
       tester,
     ) async {
       final h = await _pumpPage(tester);
+      h.client.voicesByModel['gemini-1|flash-lite']!.addAll([
+        for (var i = 0; i < 28; i++) {'id': 'voice-$i', 'name': 'Voice $i'},
+      ]);
       // A reply is being read on the one cubit that owns the one player.
       h.cubit.setDevice(modelsPageDevice, capable: true);
       h.cubit.start('a1', [
@@ -589,7 +648,9 @@ void main() {
       );
       await _openReadAloud(tester);
       await _openGemini(tester);
-      expect(find.text(_l10n(tester).modelsReadAloudReadingActive), findsOneWidget);
+      final l10n = _l10n(tester);
+      expect(find.text(l10n.modelsReadAloudReadingActive).hitTestable(), findsOneWidget);
+      expect(find.text(l10n.modelsReadAloudSampleCost).hitTestable(), findsOneWidget);
       final button = tester.widget<IconButton>(
         find.byKey(ModelsChangeKeys.readAloudSample('Kore')),
       );

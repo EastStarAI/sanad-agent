@@ -248,11 +248,13 @@ class ModelsChangeLayout extends StatelessWidget {
     required this.title,
     required this.children,
     this.header,
+    this.footer,
   });
 
   final bool isSheet;
   final String title;
   final Widget? header;
+  final Widget? footer;
   final List<Widget> children;
 
   @override
@@ -324,7 +326,7 @@ class ModelsChangeLayout extends StatelessWidget {
               horizontal,
               0,
               horizontal,
-              isSheet ? 28 : 18,
+              footer == null ? (isSheet ? 28 : 18) : 0,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -332,6 +334,11 @@ class ModelsChangeLayout extends StatelessWidget {
             ),
           ),
         ),
+        if (footer != null)
+          Padding(
+            padding: EdgeInsets.fromLTRB(horizontal + 4, 10, horizontal + 4, isSheet ? 28 : 18),
+            child: footer,
+          ),
       ],
     );
   }
@@ -416,7 +423,7 @@ class ModelsChangeSectionHeader extends StatelessWidget {
   }
 }
 
-enum ModelsChangeChipKind { insideSanad, local, neutral }
+enum ModelsChangeChipKind { insideSanad, local, cloud, neutral }
 
 class ModelsChangeChip extends StatelessWidget {
   const ModelsChangeChip({super.key, required this.label, required this.kind});
@@ -436,6 +443,7 @@ class ModelsChangeChip extends StatelessWidget {
         colors.localBackground,
         colors.localForeground,
       ),
+      ModelsChangeChipKind.cloud => (colors.primary.withValues(alpha: 0.22), colors.primary),
       ModelsChangeChipKind.neutral => (
         colors.neutralBackground,
         colors.neutralForeground,

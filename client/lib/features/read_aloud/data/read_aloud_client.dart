@@ -40,6 +40,34 @@ class ReadAloudClient {
     return (device.id, endpoint.protocolDeviceId, _coordinator.transportGenerationFor(endpoint));
   }
 
+  /// Catalogue replies belong to the exact transport that sent the command.
+  Future<Map<String, dynamic>> _catalogue(
+    DeviceConfig device,
+    String command,
+    String expectedEvent,
+    Duration timeout, [
+    Map<String, dynamic> payload = const {},
+  ]) async {
+    final endpoint = _coordinator.resolve(device);
+    final generation = _coordinator.transportGenerationFor(endpoint);
+    final answer = await _commands.requestViaEndpoint(
+      endpoint: endpoint,
+      device: device,
+      command: command,
+      expectedEvent: expectedEvent,
+      timeout: timeout,
+      payload: payload,
+    );
+    final current = _coordinator.resolve(device);
+    if (!isLive(device) ||
+        current.scope != endpoint.scope ||
+        current.protocolDeviceId != endpoint.protocolDeviceId ||
+        _coordinator.transportGenerationFor(current) != generation) {
+      throw DeviceCommandException('Connection changed.', code: 'provider_changed');
+    }
+    return answer;
+  }
+
   /// The open connection goes through the cloud relay.
   bool get isCloudConnected => _endpoint?.scope == ConnectionScope.cloud;
 
@@ -99,11 +127,11 @@ class ReadAloudClient {
   /// The voice catalogue of [device]: the local Egyptian row and every
   /// connected cloud provider with its models and voice count (null when
   /// the provider keeps its voices on the account).
-  Future<Map<String, dynamic>> options(DeviceConfig device) => _commands.request(
-    device: device,
-    command: 'read_aloud.options',
-    expectedEvent: 'read_aloud.options_result',
-    timeout: const Duration(seconds: 5),
+  Future<Map<String, dynamic>> options(DeviceConfig device) => _catalogue(
+    device,
+    'read_aloud.options',
+    'read_aloud.options_result',
+    const Duration(seconds: 5),
   );
 
   /// The voices of one [model] of one provider (`local` for the Egyptian
@@ -112,12 +140,12 @@ class ReadAloudClient {
     DeviceConfig device,
     String providerId,
     String model,
-  ) => _commands.request(
-    device: device,
-    command: 'read_aloud.voices',
-    expectedEvent: 'read_aloud.voices_result',
-    timeout: const Duration(seconds: 15),
-    payload: {'provider_id': providerId, 'model': model},
+  ) => _catalogue(
+    device,
+    'read_aloud.voices',
+    'read_aloud.voices_result',
+    const Duration(seconds: 15),
+    {'provider_id': providerId, 'model': model},
   );
 
   /// Stores the chosen voice; resolves only with the Agent's confirmation
@@ -127,12 +155,12 @@ class ReadAloudClient {
     required String providerId,
     required String model,
     required String voice,
-  }) => _commands.request(
-    device: device,
-    command: 'read_aloud.select',
-    expectedEvent: 'read_aloud.select_result',
-    timeout: const Duration(seconds: 15),
-    payload: {'provider_id': providerId, 'model': model, 'voice': voice},
+  }) => _catalogue(
+    device,
+    'read_aloud.select',
+    'read_aloud.select_result',
+    const Duration(seconds: 15),
+    {'provider_id': providerId, 'model': model, 'voice': voice},
   );
 
   /// Asks for the fixed sample sentence of one voice; the sound arrives

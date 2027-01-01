@@ -112,6 +112,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
   void didUpdateWidget(covariant ProvidersPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.device.id != widget.device.id) {
+      _readAloudCubit?.stopSample();
       unawaited(_load());
     }
     if (!oldWidget.device.isOnline && widget.device.isOnline) {
@@ -377,29 +378,25 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (changed && mounted) await _load();
   }
 
+  ReadAloudCubit? get _readAloudCubit => widget.readAloudCubit ?? context.read<ReadAloudCubit?>();
+
   Future<void> _openReadAloudChangeSheet() async {
     final page = _page;
     final task = page == null ? null : _taskFor(page, 'read_aloud');
-    ReadAloudCubit? cubit = widget.readAloudCubit;
-    if (cubit == null) {
-      try {
-        cubit = context.read<ReadAloudCubit>();
-      } on ProviderNotFoundException {
-        cubit = null;
-      }
-    }
     final client = widget.readAloudClient ?? ReadAloudClient(getIt<DeviceConnectionCoordinator>());
+    final device = widget.device;
     final changed = await showReadAloudChangeSheet(
       context,
-      device: widget.device,
+      device: device,
+      isCurrent: () => mounted && widget.device.id == device.id,
       client: client,
-      cubit: cubit,
+      cubit: _readAloudCubit,
       currentProviderId: task?.providerInstanceId,
       currentModel: task?.modelId ?? task?.model,
       currentVoice: task?.voice,
       onAddProvider: () => unawaited(_openAddProviderSheet()),
     );
-    if (changed && mounted) await _load();
+    if (changed && mounted && widget.device.id == device.id) await _load();
   }
 
   Future<void> _openSanadModelsPage() async {

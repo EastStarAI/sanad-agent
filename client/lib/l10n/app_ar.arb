@@ -1758,10 +1758,12 @@
     }
   },
   "modelsReadAloudVoice": "الصوت",
-  "modelsReadAloudSampleCost": "▶ يقرأ جملة قصيرة بهذا الصوت. أول سماع يُحسب على مفتاحك، وبعده يُحفظ على جهازك.",
+  "modelsReadAloudSampleCost": "يقرأ جملة قصيرة بهذا الصوت. أول سماع يُحسب على مفتاحك، وبعده يُحفظ على جهازك.",
   "modelsReadAloudMan": "رجل",
   "modelsReadAloudWoman": "امرأة",
   "modelsReadAloudReadingActive": "يُقرأ ردٌ الآن، فلا يمكن تشغيل النموذج.",
+  "modelsReadAloudMicrophoneBusy": "أنه المكالمة أو الإملاء قبل تشغيل عينة.",
+  "modelsReadAloudListFailed": "تعذّر تحميل الأصوات.",
   "modelsReadAloudOffline": "الوكيل غير متصل.",
   "modelsReadAloudErrorMissingKey": "لا مفتاح محفوظًا لهذا المزود.",
   "modelsReadAloudErrorSignInInvalid": "تسجيل دخول المزود لم يعد صالحًا.",

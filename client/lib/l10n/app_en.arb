@@ -3155,10 +3155,12 @@
     }
   },
   "modelsReadAloudVoice": "Voice",
-  "modelsReadAloudSampleCost": "▶ Plays a short sentence in this voice. The first time is charged to your key, then it is saved on your device.",
+  "modelsReadAloudSampleCost": "Plays a short sentence in this voice. The first time is charged to your key, then it is saved on your device.",
   "modelsReadAloudMan": "Man",
   "modelsReadAloudWoman": "Woman",
   "modelsReadAloudReadingActive": "A reply is being read right now, so the sample can't play.",
+  "modelsReadAloudMicrophoneBusy": "Finish the call or dictation before playing a sample.",
+  "modelsReadAloudListFailed": "Could not load voices.",
   "modelsReadAloudOffline": "The Agent is offline.",
   "modelsReadAloudErrorMissingKey": "The provider has no key saved.",
   "modelsReadAloudErrorSignInInvalid": "The provider sign-in is no longer valid.",

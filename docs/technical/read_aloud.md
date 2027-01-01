@@ -444,14 +444,19 @@ each provider wire lives in its own part file (`gemini_tts_binding.dart`,
 `elevenlabs_tts_binding.dart`, `cartesia_tts_binding.dart`,
 `openrouter_tts_binding.dart`, `groq_tts_binding.dart`,
 `deepgram_tts_binding.dart`), so adding a provider does not reopen the
-others. A binding describes one provider only:
+others. Gemini's generation page does not state gender. The
+[Google Cloud Chirp 3: HD voice-options table](https://cloud.google.com/text-to-speech/docs/chirp3-hd#voice_options)
+identifies the same 30 named voices; both the Gemini binding and OpenRouter's
+Gemini entries use that table for gender only. It does not supply languages
+for these bindings, and no gender is inferred for other voices.
+
+A binding describes one provider only:
 its pinned HTTPS origin,
 one POST request per sentence or part (relative path, query, every header with the
 credential included, JSON body) and a decoder that turns the answer bytes into
 24 kHz mono 16-bit little-endian PCM, plus a default model and voice, the
 models it offers, its voices (id, name, provider-stated language/accent tokens
-in `languages`, and gender only when the official page states it — the Gemini
-prebuilt voice table states none), the largest text one request carries (2000
+in `languages`, and gender only when a source states it), the largest text one request carries (2000
 for the read-aloud sentence bound, 200 for Groq's official request limit), and
 `acceptsLanguage`, which refuses a text a voice cannot read before any request
 (Deepgram's Arabic refusal). Voices are asked with the asynchronous
@@ -537,9 +542,9 @@ so no Gateway change is needed.
 
 - **`read_aloud.options`** answers `read_aloud.options_result`: `local_models`
   (one row: `id: eghelper`, `name`, `installed`, `download_bytes` and its
-  `voices` with `id`, `name` and `gender`) and `providers`: every usable stored
+  `default_voice` and `voices` with `id`, `name` and `gender`) and `providers`: every usable stored
   connection whose template has a cloud voice binding, with `provider_id`,
-  `name`, `models` (`id`, `name`) and `voice_count` (distinct voice IDs across
+  `name`, `models` (`id`, `name`), `default_model`, `default_voice` and `voice_count` (distinct voice IDs across
   the fixed catalog's models, counted locally; for a provider whose voices are
   listed from the account the count is unknown, `null`, because options never
   asks the account). It reads disk and the provider runtime only, never the network.
@@ -633,7 +638,9 @@ Change-sheet shell (`models_read_aloud_change_sheet.dart`):
   `voice_count`, or the account-voices line when the count is null, then
   the existing Add provider flow.
 - Sheet 2 asks `read_aloud.voices` for the preselected model (the stored
-  choice's model, else the provider's first offered model; the local
+  choice's model, else the Agent's `default_model` and `default_voice`; older
+  Agents may omit defaults, in which case only the first model is opened
+  and no default voice is marked; the local
   provider has one model and shows no model buttons). Gender is shown
   only when the wire voice states it. Tapping a voice runs
   `read_aloud.select` and the check mark moves only after its

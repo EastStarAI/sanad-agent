@@ -97,7 +97,11 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
   void dispose() {
     unawaited(_connectionChanges.cancel());
     unawaited(_capabilityRefreshes?.cancel());
-    if (_ownsCubit) unawaited(_cubit.close());
+    if (_ownsCubit) {
+      unawaited(_cubit.close());
+    } else if (_cubit.state.sampleVoice == null && !_cubit.isClosed) {
+      _cubit.stop();
+    }
     super.dispose();
   }
 

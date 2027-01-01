@@ -18,12 +18,15 @@ typedef _RaLocal = ({
   int? downloadBytes,
   List<_RaModel> models,
   List<_RaVoice> voices,
+  String? defaultVoice,
 });
 typedef _RaProvider = ({
   String id,
   String name,
   List<_RaModel> models,
   int? voiceCount,
+  String? defaultModel,
+  String? defaultVoice,
 });
 
 const _localProviderId = 'local';
@@ -36,6 +39,8 @@ String readAloudCodeLabel(AppLocalizations l10n, String? code) => switch (code) 
   'limit' => l10n.modelsReadAloudErrorLimit,
   'sample_not_cached' => l10n.modelsReadAloudErrorSampleNotCached,
   'provider_changed' => l10n.modelsReadAloudErrorProviderChanged,
+  'offline' => l10n.modelsReadAloudOffline,
+  'microphone_busy' => l10n.modelsReadAloudMicrophoneBusy,
   'reading_active' => l10n.modelsReadAloudReadingActive,
   'not_installed' => l10n.readAloudNotInstalled,
   'unsupported_language' => l10n.readAloudUnsupportedLanguage,
@@ -77,7 +82,7 @@ Text _sectionTitle(BuildContext context, String label) => Text(
 );
 
 Widget _chevron(BuildContext context) => Icon(
-  Directionality.of(context) == TextDirection.rtl ? Symbols.arrow_back_ios : Symbols.arrow_forward_ios,
+  Symbols.arrow_forward_ios,
   size: 16,
   color: ModelsChangeColors.of(context).muted,
 );
@@ -88,6 +93,7 @@ Future<bool> showReadAloudChangeSheet(
   BuildContext context, {
   required DeviceConfig device,
   required ReadAloudClient client,
+  required bool Function() isCurrent,
   ReadAloudCubit? cubit,
   String? currentProviderId,
   String? currentModel,
@@ -100,6 +106,7 @@ Future<bool> showReadAloudChangeSheet(
     builder: (sheetContext, isSheet) => _ReadAloudChangeSheet(
       device: device,
       client: client,
+      isCurrent: isCurrent,
       cubit: cubit,
       isSheet: isSheet,
       currentProviderId: currentProviderId,
@@ -115,6 +122,7 @@ class _ReadAloudChangeSheet extends StatefulWidget {
   const _ReadAloudChangeSheet({
     required this.device,
     required this.client,
+    required this.isCurrent,
     required this.cubit,
     required this.isSheet,
     required this.currentProviderId,
@@ -124,6 +132,7 @@ class _ReadAloudChangeSheet extends StatefulWidget {
   });
   final DeviceConfig device;
   final ReadAloudClient client;
+  final bool Function() isCurrent;
   final ReadAloudCubit? cubit;
   final bool isSheet;
   final String? currentProviderId;
@@ -175,6 +184,7 @@ class _ReadAloudChangeSheetState extends State<_ReadAloudChangeSheet> {
             {'id': row['id'] ?? 'eghelper', 'name': row['name'] ?? ''},
           ]),
           voices: _voicesOf(row['voices']),
+          defaultVoice: _text(row['default_voice']),
         );
       }
       final providers = <_RaProvider>[];
@@ -189,6 +199,8 @@ class _ReadAloudChangeSheetState extends State<_ReadAloudChangeSheet> {
             id: id,
             name: _text(row['name']) ?? id,
             models: _modelsOf(row['models']),
+            defaultModel: _text(row['default_model']),
+            defaultVoice: _text(row['default_voice']),
             voiceCount: row['voice_count'] is int ? row['voice_count'] as int : null,
           ));
         }
@@ -210,6 +222,7 @@ class _ReadAloudChangeSheetState extends State<_ReadAloudChangeSheet> {
   bool get _localSelected => widget.currentProviderId == null || widget.currentProviderId == _localProviderId;
 
   Future<void> _openVoices(_RaProvider provider, {required bool isLocal}) async {
+    if (!widget.isCurrent()) return;
     final storedHere = isLocal ? _localSelected : widget.currentProviderId == provider.id;
     final result = await showModelsChangeSurface<String>(
       context,
@@ -217,6 +230,7 @@ class _ReadAloudChangeSheetState extends State<_ReadAloudChangeSheet> {
       builder: (sheetContext, isSheet) => _ReadAloudVoicesSheet(
         device: widget.device,
         client: widget.client,
+        isCurrent: widget.isCurrent,
         cubit: widget.cubit,
         isSheet: isSheet,
         providerId: provider.id,
@@ -225,6 +239,8 @@ class _ReadAloudChangeSheetState extends State<_ReadAloudChangeSheet> {
         isLocal: isLocal,
         storedModel: storedHere ? widget.currentModel : null,
         storedVoice: storedHere ? widget.currentVoice : null,
+        defaultModel: provider.defaultModel,
+        defaultVoice: provider.defaultVoice,
       ),
     );
     if (!mounted) return;
@@ -258,7 +274,7 @@ class _ReadAloudChangeSheetState extends State<_ReadAloudChangeSheet> {
       body = const ModelsChangeLoading();
     } else if (_offline || _errorCode != null) {
       body = ModelsChangeRetryCard(
-        message: _offline ? l10n.modelsReadAloudOffline : readAloudCodeLabel(l10n, _errorCode),
+        message: _offline ? l10n.modelsReadAloudOffline : l10n.modelsReadAloudListFailed,
         onRetry: () => unawaited(_load()),
       );
     } else {
@@ -303,6 +319,8 @@ class _ReadAloudChangeSheetState extends State<_ReadAloudChangeSheet> {
                               name: l10n.modelsReadAloudEgyptianVoice,
                               models: local.models,
                               voiceCount: null,
+                              defaultModel: local.models.single.id,
+                              defaultVoice: local.defaultVoice,
                             ),
                             isLocal: true,
                           ),
@@ -315,7 +333,7 @@ class _ReadAloudChangeSheetState extends State<_ReadAloudChangeSheet> {
             title: _sectionTitle(context, l10n.modelsReadAloudConnectedProviders),
             chip: ModelsChangeChip(
               label: l10n.deviceRouteCloud,
-              kind: ModelsChangeChipKind.neutral,
+              kind: ModelsChangeChipKind.cloud,
             ),
           ),
           ModelsChangeBox(
@@ -367,6 +385,7 @@ class _ReadAloudVoicesSheet extends StatefulWidget {
   const _ReadAloudVoicesSheet({
     required this.device,
     required this.client,
+    required this.isCurrent,
     required this.cubit,
     required this.isSheet,
     required this.providerId,
@@ -375,9 +394,12 @@ class _ReadAloudVoicesSheet extends StatefulWidget {
     required this.isLocal,
     required this.storedModel,
     required this.storedVoice,
+    required this.defaultModel,
+    required this.defaultVoice,
   });
   final DeviceConfig device;
   final ReadAloudClient client;
+  final bool Function() isCurrent;
   final ReadAloudCubit? cubit;
   final bool isSheet;
   final String providerId;
@@ -386,6 +408,8 @@ class _ReadAloudVoicesSheet extends StatefulWidget {
   final bool isLocal;
   final String? storedModel;
   final String? storedVoice;
+  final String? defaultModel;
+  final String? defaultVoice;
   @override
   State<_ReadAloudVoicesSheet> createState() => _ReadAloudVoicesSheetState();
 }
@@ -404,17 +428,21 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
     super.initState();
     _model = widget.models.any((m) => m.id == widget.storedModel)
         ? widget.storedModel!
-        : (widget.models.firstOrNull?.id ?? '');
+        : (widget.defaultModel ?? widget.models.firstOrNull?.id ?? '');
     unawaited(_loadVoices());
   }
 
   @override
   void dispose() {
+    _stopSample();
+    super.dispose();
+  }
+
+  void _stopSample() {
     final cubit = widget.cubit;
     if (cubit != null && (cubit.state.sampleVoice?.startsWith('${widget.providerId}|') ?? false)) {
       cubit.stopSample();
     }
-    super.dispose();
   }
 
   Future<void> _loadVoices() async {
@@ -465,19 +493,22 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
   }
 
   Future<void> _selectVoice(_RaVoice voice) async {
-    if (_selectingVoice != null) return;
+    if (_selectingVoice != null || !widget.isCurrent()) return;
     setState(() {
       _selectingVoice = voice.id;
       _errorCode = null;
     });
     try {
-      await widget.client.select(
+      final answer = await widget.client.select(
         widget.device,
         providerId: widget.providerId,
         model: _model,
         voice: voice.id,
       );
-      if (!mounted) return;
+      if (!mounted || !widget.isCurrent() || ModalRoute.of(context)?.isCurrent != true) return;
+      if (answer['provider_id'] != widget.providerId || answer['model'] != _model || answer['voice'] != voice.id) {
+        throw DeviceCommandException('Selection did not match.', code: 'provider_changed');
+      }
       Navigator.of(context).pop('selected');
     } on Object catch (error) {
       if (!mounted) return;
@@ -490,7 +521,7 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
 
   void _toggleSample(_RaVoice voice) {
     final cubit = widget.cubit;
-    if (cubit == null) return;
+    if (cubit == null || !widget.isCurrent()) return;
     if (cubit.state.sampleVoice == '${widget.providerId}|$_model|${voice.id}') {
       cubit.stopSample();
       return;
@@ -564,7 +595,11 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
   ) {
     final colors = ModelsChangeColors.of(context);
     final playing = cubitState?.sampleVoice == '${widget.providerId}|$_model|${voice.id}';
-    final stored = widget.storedModel == _model && widget.storedVoice == voice.id;
+    // Defaults are suggested in the picker; only select writes the choice.
+    final hasStoredVoice = widget.storedModel != null && widget.storedVoice != null;
+    final stored = hasStoredVoice
+        ? widget.storedModel == _model && widget.storedVoice == voice.id
+        : _model == widget.defaultModel && widget.defaultVoice == voice.id;
     final genderLabel = voice.gender == 'male'
         ? l10n.modelsReadAloudMan
         : voice.gender == 'female'
@@ -607,7 +642,11 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
         voicesBody = const ModelsChangeLoading();
       } else if (_offline || _errorCode != null && _voices.isEmpty && _selectingVoice == null) {
         voicesBody = ModelsChangeRetryCard(
-          message: _offline ? l10n.modelsReadAloudOffline : readAloudCodeLabel(l10n, _errorCode),
+          message: _offline
+              ? l10n.modelsReadAloudOffline
+              : _errorCode == 'failed' || _errorCode == 'timeout'
+              ? l10n.modelsReadAloudListFailed
+              : readAloudCodeLabel(l10n, _errorCode),
           onRetry: () => unawaited(_loadVoices()),
         );
       } else if (_voices.isEmpty) {
@@ -636,7 +675,7 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
               constraints: const BoxConstraints.tightFor(width: 32, height: 32),
               onPressed: () => Navigator.of(context).pop(),
               icon: Icon(
-                Directionality.of(context) == TextDirection.rtl ? Symbols.arrow_forward : Symbols.arrow_back,
+                Icons.arrow_back,
                 size: 20,
                 color: colors.muted,
               ),
@@ -676,36 +715,36 @@ class _ReadAloudVoicesSheetState extends State<_ReadAloudVoicesSheet> {
           _sectionTitle(context, l10n.modelsReadAloudVoice),
           const SizedBox(height: 6),
           voicesBody,
-          if (blocked) ...[
-            const SizedBox(height: 10),
-            Text(
-              l10n.modelsReadAloudReadingActive,
-              style: TextStyle(color: colors.error, fontSize: 12.5),
-            ),
-          ],
-          if (!widget.isLocal) ...[
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
-                l10n.modelsReadAloudSampleCost,
-                style: TextStyle(color: colors.muted, fontSize: 12.5, height: 1.7),
-              ),
-            ),
-          ],
         ],
+        footer: !blocked && widget.isLocal
+            ? null
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (blocked)
+                    Text(l10n.modelsReadAloudReadingActive, style: TextStyle(color: colors.error, fontSize: 12.5)),
+                  if (!widget.isLocal)
+                    Text(
+                      l10n.modelsReadAloudSampleCost,
+                      style: TextStyle(color: colors.muted, fontSize: 12.5, height: 1.7),
+                    ),
+                ],
+              ),
       );
     }
 
     if (cubit == null) return content(null);
-    return BlocListener<ReadAloudCubit, ReadAloudState>(
-      bloc: cubit,
-      listenWhen: (previous, current) => current.sampleError != null && current.sampleError != previous.sampleError,
-      listener: (context, state) {
-        if (mounted) setState(() => _errorCode = state.sampleError);
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _stopSample();
       },
-      child: BlocBuilder<ReadAloudCubit, ReadAloudState>(
+      child: BlocConsumer<ReadAloudCubit, ReadAloudState>(
         bloc: cubit,
+        listenWhen: (previous, current) => current.sampleError != null && current.sampleError != previous.sampleError,
+        listener: (context, state) {
+          if (mounted) setState(() => _errorCode = state.sampleError);
+        },
         builder: (context, state) => content(state),
       ),
     );
