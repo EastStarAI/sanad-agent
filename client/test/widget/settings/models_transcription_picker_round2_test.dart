@@ -197,6 +197,16 @@ void main() {
 
     dictation.transport.controller.add(
       _status(
+        models: [_model(id: 'whisper-ar', name: 'Whisper Arabic')],
+        source: _internalSource,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.byIcon(Icons.check_circle), findsNothing);
+
+    dictation.transport.controller.add(
+      _status(
         selected: 'whisper-ar',
         models: [_model(id: 'whisper-ar', name: 'Whisper Arabic')],
         source: _internalSource,

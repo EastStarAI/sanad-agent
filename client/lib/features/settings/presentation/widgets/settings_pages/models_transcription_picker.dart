@@ -662,7 +662,8 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
           itemCount: options.length,
           headerName: l10n.modelsProviderSanad,
           headerIcon: const TranscriptionProviderIcon(local: true),
-          headerSelected: localActive,
+          headerSelected: localActive &&
+              options.any((option) => option.id == model.selectedModelId),
           headerCountLabel: '${options.length}',
           itemBuilder: (context, index) {
             final option = options[index];
