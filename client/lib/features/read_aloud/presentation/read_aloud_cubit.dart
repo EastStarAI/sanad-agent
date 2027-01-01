@@ -21,6 +21,8 @@ class ReadAloudState {
     this.blockTexts = const [],
     this.sentence,
     this.error,
+    this.sampleVoice,
+    this.sampleError,
   });
 
   /// The connected Agent declared that it can read aloud.
@@ -34,6 +36,14 @@ class ReadAloudState {
 
   /// Wire error code, present only in the state that reports the failure.
   final String? error;
+
+  /// `providerId|model|voice` of the sample sounding now, else null. A
+  /// sample rides the reading machinery on this cubit's one player, so
+  /// its status transitions reuse the reading ones.
+  final String? sampleVoice;
+
+  /// Wire error code of a failed sample, present only in its last state.
+  final String? sampleError;
 }
 
 class _Request {
@@ -85,6 +95,8 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   int _index = 0;
   _Request? _current;
   _Request? _next;
+  String? _sampleKey;
+  ({String providerId, String model, String voice, String language})? _sample;
   DateTime? _soundEndsAt;
   int _playGeneration = 0;
   bool _playing = false;
@@ -108,7 +120,15 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
     final available = capable && device != null && _client.isLive(device);
     if (device?.id != _device?.id || (state.available && !available)) stop();
     _device = device;
-    if (available != state.available) emit(ReadAloudState(available: available));
+    if (available != state.available) {
+      emit(
+        ReadAloudState(
+          available: available,
+          sampleVoice: state.sampleVoice,
+          sampleError: state.sampleError,
+        ),
+      );
+    }
   }
 
   /// Reads [blocks], the parsed blocks the renderer drew for [answerId].
@@ -125,7 +145,69 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
     _begin(0);
   }
 
+  /// Whether a sample must wait: a reading is loading, playing or paused,
+  /// or its sound is still buffered in the player (`_soundEndsAt` ahead
+  /// of now on a live request). A sounding sample never blocks itself.
+  bool get sampleBlocked =>
+      _sampleKey == null &&
+      (state.status != ReadAloudStatus.idle ||
+          (_current != null && _soundEndsAt != null && _soundEndsAt!.isAfter(_now())));
+
+  /// Plays the fixed sample sentence of one voice through the reading
+  /// machinery (one sentence, the shared player, ordinary endings).
+  /// Returns `reading_active` when a reply reading owns the player, null
+  /// once the sample is asked. A sample already sounding is stopped
+  /// first, so one press never stacks a second sound.
+  String? startSample({
+    required DeviceConfig device,
+    required String providerId,
+    required String model,
+    required String voice,
+    required String language,
+  }) {
+    if (sampleBlocked) return 'reading_active';
+    stopSample();
+    if (!_client.open(device, onEvent: _onEvent, onLost: stopSample)) {
+      return 'failed';
+    }
+    _client.beginReading();
+    _sampleKey = '$providerId|$model|$voice';
+    _sample = (
+      providerId: providerId,
+      model: model,
+      voice: voice,
+      language: language,
+    );
+    _sentences = [SpokenSentence(0, 0, 1, '', false)];
+    _answerId = null;
+    _blockTexts = const [];
+    _index = 0;
+    _soundEndsAt = null;
+    _begin(0);
+    return null;
+  }
+
+  /// Silences the sounding sample and cancels its request; a no-op when
+  /// no sample is sounding.
+  void stopSample() {
+    if (_sampleKey == null) return;
+    _silence();
+    _client.close();
+    _sampleKey = null;
+    _sample = null;
+    if (!isClosed) emit(ReadAloudState(available: state.available));
+  }
+
+  void _failSample(String code) {
+    _silence();
+    _client.close();
+    _sampleKey = null;
+    _sample = null;
+    emit(ReadAloudState(available: state.available, sampleError: code));
+  }
+
   void pause() {
+    if (_sampleKey != null) return stopSample();
     if (_current == null) return;
     _silence();
     _emit(ReadAloudStatus.paused);
@@ -141,10 +223,15 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   void stop() {
     _silence();
     _client.close();
-    if (state.status != ReadAloudStatus.idle) emit(ReadAloudState(available: state.available));
+    _sampleKey = null;
+    _sample = null;
+    if (state.status != ReadAloudStatus.idle || state.sampleVoice != null) {
+      emit(ReadAloudState(available: state.available));
+    }
   }
 
   void _fail(String code) {
+    if (_sampleKey != null) return _failSample(code);
     stop();
     emit(ReadAloudState(available: state.available, error: code));
   }
@@ -165,6 +252,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
     ReadAloudState(
       available: state.available,
       status: status,
+      sampleVoice: _sampleKey,
       answerId: _answerId,
       blockTexts: _blockTexts,
       sentence: switch (status) {
@@ -177,7 +265,18 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   _Request _ask(int index) {
     final request = _Request();
-    _client.speak(request.id, _sentences[index].text);
+    final sample = _sample;
+    if (sample != null) {
+      _client.sample(
+        request.id,
+        providerId: sample.providerId,
+        model: sample.model,
+        voice: sample.voice,
+        language: sample.language,
+      );
+    } else {
+      _client.speak(request.id, _sentences[index].text);
+    }
     return request;
   }
 

@@ -615,6 +615,51 @@ complete cache entry, the overlapping press ends with `sample_not_cached`
 without a second paid request. The local voice is never cached; it costs
 nothing to ask again.
 
+## Choosing the voice on the Models page (card 861)
+
+The Models and Providers page row for `read_aloud` is driven by the Agent's
+page task row (`voice`, `voice_name`, `model`, `model_name`,
+`provider_name`): a newer Agent is executable and the row reads
+`{voice} · {model}` from `{provider}`, or the localized Egyptian voice for
+the local choice. An older Agent without those fields keeps the row as it
+was (coming soon, no action). Change opens two sheets built on the shared
+Change-sheet shell (`models_read_aloud_change_sheet.dart`):
+
+- Sheet 1 asks `read_aloud.options` once: the local Egyptian row under
+  "On this device" (installed shows its packed size and, only when the
+  wire voices state both genders, the man-and-woman line; not installed
+  shows only the coming-soon state — download, progress and delete are
+  not built here), then every connected provider with its model count and
+  `voice_count`, or the account-voices line when the count is null, then
+  the existing Add provider flow.
+- Sheet 2 asks `read_aloud.voices` for the preselected model (the stored
+  choice's model, else the provider's first offered model; the local
+  provider has one model and shows no model buttons). Gender is shown
+  only when the wire voice states it. Tapping a voice runs
+  `read_aloud.select` and the check mark moves only after its
+  confirmation; a refusal shows the localized code text and keeps the
+  stored mark.
+- A sample press runs one `read_aloud.sample` in the interface language
+  (`ar`/`en`) through the one app-scoped `ReadAloudCubit` and its one
+  `ReadAloudPlayer` — the conversation scope resolves that same cubit
+  from `AppProviders` instead of owning a second one. The sample rides
+  the reading machinery as a one-sentence reading: while a reply reading
+  is loading, playing, paused, or its sound is still buffered in the
+  player, `startSample` refuses locally with `reading_active` and the
+  button is disabled with that reason; the Agent's own `reading_active`
+  answer is the backstop. The sounding voice's button becomes stop;
+  another sample, leaving the sheet, or a phone interruption stops it.
+  Every refusal code (`missing_key`, `sign_in_invalid`, `limit`,
+  `sample_not_cached`, `provider_changed`, `reading_active`,
+  `not_installed`, `unsupported_language`, else the general failure)
+  renders short localized text, never the raw code or the Agent's
+  message. The cloud sample note names no price, because providers
+  differ; the local voice shows no cost note.
+
+Loading, offline (the client route is not live), and failed lists show
+the shared retry card. Options and voices are disk/account reads on the
+Agent; no network beyond the account voice list the Agent already makes.
+
 ## Voice package commands (task 1397)
 
 `read_aloud.package` `{request_id, action}` with `action` one of `install`,

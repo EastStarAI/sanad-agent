@@ -35,6 +35,9 @@ import 'package:sanad_client/features/notifications/data/notification_preference
 import 'package:sanad_client/features/notifications/domain/models/notification_platform_adapter.dart';
 import 'package:sanad_client/features/notifications/presentation/bloc/notification_settings_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_player.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
 import 'package:sanad_client/features/client_cli/presentation/bloc/client_cli_cubit.dart';
 import 'package:sanad_client/features/client_cli/domain/client_cli_platform.dart';
 import 'package:sanad_client/features/client_cli/data/client_cli_approval_coordinator.dart';
@@ -182,6 +185,22 @@ class AppProviders extends StatelessWidget {
         ),
         BlocProvider(
           create: (_) => getIt<ProviderUsageCubit>(),
+        ),
+        // One app-scoped read-aloud owner: the conversation scope drives
+        // readings through it and the Models page samples voices through
+        // the same cubit and player, so a sample can never open a second
+        // output beside a reply being read.
+        BlocProvider(
+          create: (_) {
+            final session = PhoneReadAloudSession();
+            late final ReadAloudCubit cubit;
+            cubit = ReadAloudCubit(
+              client: ReadAloudClient(getIt<DeviceConnectionCoordinator>()),
+              player: ReadAloudPlayer(session: session, onHandoff: () => cubit.stop()),
+              session: session,
+            );
+            return cubit;
+          },
         ),
         // Client CLI is desktop-only; remote-only platforms never resolve its
         // host, so they must not mount its settings cubit either.

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
@@ -12,6 +13,8 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
+import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
+import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -20,6 +23,7 @@ import '../settings_widgets.dart';
 import 'models_chat_change_sheet.dart';
 import 'models_page_widgets.dart';
 import 'models_image_generation_change_sheet.dart';
+import 'models_read_aloud_change_sheet.dart';
 import 'models_search_change_sheet.dart';
 import 'models_transcription_change_sheet.dart';
 import 'provider_manage_page.dart';
@@ -33,6 +37,8 @@ class ProvidersPage extends StatefulWidget {
     this.settingsClient,
     this.providerSetupClient,
     this.usageCubit,
+    this.readAloudClient,
+    this.readAloudCubit,
   });
 
   final DeviceConfig device;
@@ -40,6 +46,14 @@ class ProvidersPage extends StatefulWidget {
   final DeviceSettingsClient? settingsClient;
   final ProviderSetupClient? providerSetupClient;
   final ProviderUsageCubit? usageCubit;
+
+  /// Voice catalogue/sample transport for the read-aloud sheet; defaults
+  /// to a client over the app connection coordinator.
+  final ReadAloudClient? readAloudClient;
+
+  /// The one app-scoped read-aloud owner for voice samples; defaults to
+  /// the ambient provider when present.
+  final ReadAloudCubit? readAloudCubit;
 
   @override
   State<ProvidersPage> createState() => _ProvidersPageState();
@@ -363,6 +377,31 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (changed && mounted) await _load();
   }
 
+  Future<void> _openReadAloudChangeSheet() async {
+    final page = _page;
+    final task = page == null ? null : _taskFor(page, 'read_aloud');
+    ReadAloudCubit? cubit = widget.readAloudCubit;
+    if (cubit == null) {
+      try {
+        cubit = context.read<ReadAloudCubit>();
+      } on ProviderNotFoundException {
+        cubit = null;
+      }
+    }
+    final client = widget.readAloudClient ?? ReadAloudClient(getIt<DeviceConnectionCoordinator>());
+    final changed = await showReadAloudChangeSheet(
+      context,
+      device: widget.device,
+      client: client,
+      cubit: cubit,
+      currentProviderId: task?.providerInstanceId,
+      currentModel: task?.modelId ?? task?.model,
+      currentVoice: task?.voice,
+      onAddProvider: () => unawaited(_openAddProviderSheet()),
+    );
+    if (changed && mounted) await _load();
+  }
+
   Future<void> _openSanadModelsPage() async {
     final cubit = context.read<DictationCubit>();
     await showSanadModelsPage(context, device: widget.device, cubit: cubit);
@@ -443,6 +482,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       onOpenTranscription: () => unawaited(_openTranscriptionChangeSheet()),
       onOpenSearch: () => unawaited(_openSearchChangeSheet()),
       onOpenImageGeneration: () => unawaited(_openImageGenerationChangeSheet()),
+      onOpenReadAloud: () => unawaited(_openReadAloudChangeSheet()),
     );
     DictationCubit? cubit;
     try {

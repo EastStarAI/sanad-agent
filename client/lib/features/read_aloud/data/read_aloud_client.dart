@@ -96,6 +96,62 @@ class ReadAloudClient {
     _commandNumber = 0;
   }
 
+  /// The voice catalogue of [device]: the local Egyptian row and every
+  /// connected cloud provider with its models and voice count (null when
+  /// the provider keeps its voices on the account).
+  Future<Map<String, dynamic>> options(DeviceConfig device) => _commands.request(
+    device: device,
+    command: 'read_aloud.options',
+    expectedEvent: 'read_aloud.options_result',
+    timeout: const Duration(seconds: 5),
+  );
+
+  /// The voices of one [model] of one provider (`local` for the Egyptian
+  /// voice). An account provider's list is asked from the account.
+  Future<Map<String, dynamic>> voices(
+    DeviceConfig device,
+    String providerId,
+    String model,
+  ) => _commands.request(
+    device: device,
+    command: 'read_aloud.voices',
+    expectedEvent: 'read_aloud.voices_result',
+    timeout: const Duration(seconds: 15),
+    payload: {'provider_id': providerId, 'model': model},
+  );
+
+  /// Stores the chosen voice; resolves only with the Agent's confirmation
+  /// payload, so a mark may move only after this completes.
+  Future<Map<String, dynamic>> select(
+    DeviceConfig device, {
+    required String providerId,
+    required String model,
+    required String voice,
+  }) => _commands.request(
+    device: device,
+    command: 'read_aloud.select',
+    expectedEvent: 'read_aloud.select_result',
+    timeout: const Duration(seconds: 15),
+    payload: {'provider_id': providerId, 'model': model, 'voice': voice},
+  );
+
+  /// Asks for the fixed sample sentence of one voice; the sound arrives
+  /// as ordinary `read_aloud.audio` events for [requestId] on the open
+  /// connection, and `cancel` stops it.
+  void sample(
+    String requestId, {
+    required String providerId,
+    required String model,
+    required String voice,
+    required String language,
+  }) => _send('read_aloud.sample', {
+    'request_id': requestId,
+    'provider_id': providerId,
+    'model': model,
+    'voice': voice,
+    'language': language,
+  });
+
   void speak(String requestId, String text) =>
       _send('read_aloud.speak', {'request_id': requestId, 'text': text, 'voice': _voice});
 
