@@ -256,8 +256,14 @@ Invoke-Exe $Vp @('-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', (J
 $entry = Join-Path $Work 'dist\eghelper\eghelper.exe'
 if (-not (Test-Path $entry)) { throw 'eghelper.exe missing after PyInstaller' }
 
-# 8. Package and check.
+# 8. Package and check. The helper's own licence and notice go in the top
+# folder beside manifest.json, before the manifest (and its file count).
 $dist = Join-Path $Work 'dist\eghelper'
+foreach ($name in @('LICENSE', 'NOTICE')) {
+  $source = Join-Path $Here $name
+  if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "missing $name beside the build script" }
+  Copy-Item -Force -LiteralPath $source -Destination (Join-Path $dist $name)
+}
 $checker = Join-Path $Here 'check_helper.py'
 Invoke-Exe $Vp @($checker, 'manifest', '--dir', $dist, '--target', $Target, '--version', $Version)
 $archive = Join-Path $Out "eghelper-$Version-$Target.tar.gz"

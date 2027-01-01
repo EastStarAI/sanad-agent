@@ -200,9 +200,12 @@ the package installer and the Client voice list are later cards.
   repository files at Hugging Face commit `608ae276…`) by SHA-256;
   `build_helper.sh` (macos-arm64, macos-x64, linux-x64, linux-arm64) and
   `build_helper.ps1` (windows-x64) build one target each and write
-  `eghelper-1.0.0-<target>.tar.gz` with `manifest.json` inside. Both apply
+  `eghelper-1.0.0-<target>.tar.gz` with `manifest.json`, `LICENSE` and
+  `NOTICE` in its top folder. Both apply
   `windows_frontend.patch` to the verified frontend to select `espeak-ng.exe`
   on Windows and use UTF-8 for espeak; the helper's JSON pipes also use UTF-8.
+  On Windows the CMake generator falls back from Visual Studio 17 2022 to
+  Visual Studio 18 2026 when only the newer compiler is installed.
   `check_helper.py` writes that manifest and compares the archived copy with
   the verified folder (digests, sizes, executable bits, the lowest macOS
   version of each target Mach-O slice — 14.0 for arm64 from onnxruntime

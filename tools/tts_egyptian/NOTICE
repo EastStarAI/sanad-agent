@@ -48,3 +48,8 @@ folder and the frozen program it builds are GPL-3.0. The helper source here is
 a modified work (the protocol front end and the driver); it carries this
 notice and the GPL-3.0 licence text, and its Corresponding Source is this
 folder together with the upstream sources named above.
+
+Corresponding Source location: the public repository
+https://github.com/SanadAgent/sanad-egyptian-voice will carry this folder
+(with the Windows patches) and the pinned upstream sources beside the
+packages of the same version.

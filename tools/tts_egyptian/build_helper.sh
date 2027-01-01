@@ -227,7 +227,12 @@ APP_DIR="$WORK/src/app" STAGE_DIR="$WORK/stage" CACHE_DIR="$WORK/cache" \
   "$HERE/eghelper.spec" > "$WORK/pyinstaller.log" 2>&1 || { tail -20 "$WORK/pyinstaller.log" >&2; die "PyInstaller failed"; }
 [ -x "$WORK/dist/eghelper/eghelper" ] || die "eghelper binary missing after PyInstaller"
 
-# 8. Package and check.
+# 8. Package and check. The helper's own licence and notice go in the top
+# folder beside manifest.json, before the manifest (and its file count).
+for name in LICENSE NOTICE; do
+  [ -f "$HERE/$name" ] || die "missing $name beside the build script"
+  cp "$HERE/$name" "$WORK/dist/eghelper/$name" || die "cannot stage $name"
+done
 "$VP" "$HERE/check_helper.py" manifest --dir "$WORK/dist/eghelper" --target "$TARGET" --version "$VERSION"
 ARCHIVE="$OUT/eghelper-$VERSION-$TARGET.tar.gz"
 rm -f "$ARCHIVE"
