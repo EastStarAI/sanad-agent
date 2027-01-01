@@ -224,6 +224,11 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   late final DeviceConfig? _boundAgent;
   late final String _deviceKey;
   ValueListenable<DeviceConfig?>? _scopeListened;
+  // The window's own route, kept while this context is still live: a scope
+  // change can land while the tree is being torn down (the chip that owns
+  // the scope disposes and nulls it), when looking the route up from a
+  // deactivated context throws.
+  ModalRoute<dynamic>? _route;
   DeviceCubit? _deviceCubit;
   StreamSubscription<DeviceState>? _deviceStates;
   bool _wasActive = false;
@@ -261,6 +266,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _route ??= ModalRoute.of(context);
     _attachDeviceWatch();
   }
 
@@ -316,10 +322,16 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   void _closeForScopeChange() {
     if (_closing) return;
     _closing = true;
-    final route = ModalRoute.of(context);
+    // Close from the kept route after this frame, never by looking it up
+    // now: the caller may be inside teardown (a disposed scope owner, or
+    // the whole page going away), where this context is already deactivated.
+    // Only this window's route is touched, and only while it is still
+    // mounted and active.
+    final route = _route;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || route == null || !route.isActive) return;
-      final navigator = route.navigator!;
+      final navigator = route.navigator;
+      if (navigator == null) return;
       if (route.isCurrent) {
         navigator.pop();
       } else {

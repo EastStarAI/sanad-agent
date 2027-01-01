@@ -183,6 +183,29 @@ void main() {
     expect(client.recentAgents, [agentB]);
   });
 
+  testWidgets('removing the chip while the picker is open closes it without an exception', (tester) async {
+    await tester.pumpWidget(chip(onModelSelected: (_, _) {}));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('model_selector_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ModelPickerDialog), findsOneWidget);
+
+    // The button goes away (its dispose nulls the device scope the open
+    // window listens to) while the window is still on screen.
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(body: SizedBox.shrink()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ModelPickerDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('provider usage progress and display name follow the caller provider id', (tester) async {
     client.usage = ProviderUsageResultDto(
       status: 'available',
