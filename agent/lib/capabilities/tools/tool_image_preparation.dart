@@ -14,6 +14,7 @@ Future<ImagePreparationResult> prepareToolImageBytes({
   required Uint8List bytes,
   required ToolImageDetail detail,
   ToolContext? context,
+  bool preserveBytes = false,
 }) async {
   final scope = context?.cancellationScope;
   final cancellation = ImageProcessingCancellation();
@@ -33,11 +34,13 @@ Future<ImagePreparationResult> prepareToolImageBytes({
     if (cancellation.isCancelled) {
       throw const ImageProcessingCancelled();
     }
-    return await preparation.prepareBytes(
-      bytes,
-      detail: detail,
-      cancellation: cancellation,
-    );
+    return await (preserveBytes
+        ? preparation.prepareSourceBytes(bytes, cancellation: cancellation)
+        : preparation.prepareBytes(
+            bytes,
+            detail: detail,
+            cancellation: cancellation,
+          ));
   } finally {
     registration?.release();
   }

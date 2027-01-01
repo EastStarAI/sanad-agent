@@ -311,6 +311,27 @@ class LocalRuntimeCatalog {
           binding: imageGenerationBinding,
           permissionManager: _permissionManager,
           mediaStore: _toolResultMediaStore,
+          pathResolver: _pathResolver,
+          workspacePath: workspacePath,
+          admittedAttachmentPaths: admittedAttachmentPaths,
+          authorizeExternal:
+              workspacePath == null
+                  ? null
+                  : (canonicalPath, originalArguments, toolContext) =>
+                      authorizeExternalWorkspacePath(
+                        pathResolver: _pathResolver,
+                        permissionManager: _permissionManager,
+                        toolName: 'generate_image',
+                        arguments: {
+                          ...originalArguments,
+                          'path': canonicalPath,
+                        },
+                        context: toolContext,
+                        request: request,
+                        workspacePath: workspacePath,
+                        permissionNote:
+                            'Local picture read only; it is not sent to a provider by this approval.',
+                      ),
           // The registry is read again for every model step, so registering
           // here offers the read tools in the same turn as the first picture.
           onPictureStored: (path) {

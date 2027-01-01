@@ -14,10 +14,12 @@ Agent page task row, and provider-scoped permission wording. Task 1386 (card
 843) adds a Gemini API-key binding and an xAI API-key binding as further
 candidates in the same stored choice. Task 1395 (card 844) adds an OpenRouter
 API-key binding and an OpenCode Zen API-key binding as further candidates in
-the same choice. This Agent part
+the same choice. Task 1422 (card 877) adds one optional source picture
+(`image_path`) to `generate_image`: the OpenAI API-key and Codex bindings send
+it to their provider's image edit endpoint, and the other four bindings answer
+no (card 878 adds them). This Agent part
 does not add Client UI (the models-page change sheet and its strings are the
-Client remainder); the trial switch, image editing, a hosted relay, and a
-declared executable `image_generation` provider ability are unchanged.
+Client remainder); masks, variations, and a hosted relay are unchanged.
 
 `Config.imageGenerationTrial` reads `IMAGE_GENERATION_TRIAL` and defaults to
 `false`. The setting is a trial switch, not a user feature flag. While it is
@@ -46,13 +48,15 @@ disabled trial adds no image tool to the turn.
 ## Codex image binding
 
 `agent/lib/core/provider_runtime/image_generation/` owns the provider-neutral
-types and the Codex implementation. One call is one image, with no input image,
-mask, variation, or multiple-image output.
+types and the Codex implementation. One call is one image; an optional source
+picture makes it one edit request (see [Source picture (image editing)](#source-picture-image-editing)).
+With no source picture there is no input image, mask, variation, or
+multiple-image output.
 
 | Field | Value |
 |---|---|
-| endpoint | `POST https://chatgpt.com/backend-api/codex/images/generations` |
-| body | `{prompt, model: "gpt-image-2", n: 1, quality, size, background: "opaque"}` |
+| endpoint | `POST https://chatgpt.com/backend-api/codex/images/generations` (generation); `POST https://chatgpt.com/backend-api/codex/images/edits` when a source picture is sent |
+| body | `{prompt, model: "gpt-image-2", n: 1, quality, size, background: "opaque"}`, plus `images: [{image_url: data URL}]` for an edit |
 | quality | `low`, `medium`, `high` (tool default `low`) |
 | size | `square` → `1024x1024`, `portrait` → `1024x1536`, `landscape` → `1536x1024` (tool default `square`) |
 | read timeout | 300 seconds for the image POST; the tool execution timeout is 330 seconds |
@@ -324,6 +328,52 @@ writes the device setting `image_generation_provider`; a not-ready candidate
 cannot be chosen. Without `candidates` (an older Agent) the row keeps its
 value with no button, and trial off stays Coming soon.
 
+## Source picture (image editing)
+
+The official OpenAI pages and the open Codex source were read on 2027-01-01.
+
+**OpenAI Images edits** (`developers.openai.com/api/reference/resources/images/methods/edit`,
+`.md` form; guide `developers.openai.com/api/docs/guides/image-generation`,
+"Edit Images" and "Continue an edit with Zero Data Retention"):
+
+| Fact | Value |
+|---|---|
+| address | `POST https://api.openai.com/v1/images/edits` |
+| body form | `Content type: application/json`; `images` is an array of 1–16 `{file_id, image_url}` objects (`minItems: 1`, `maxItems: 16`) |
+| one source picture | `images: [{image_url: "data:image/png;base64,<base64>"}]` with `prompt`, `model`, `n: 1`, `quality`, `size` |
+| formats | PNG, JPEG, or WebP (the guide lists these for one image per turn and as the required raster input for edits) |
+| size | `image_url` max length 20,971,520 characters; the OpenAI binding declares this data-URL ceiling and sends the original source bytes unchanged |
+| model | `gpt-image-2.6-flare` is listed for this endpoint (the reference's default for a new edit is `gpt-image-2.6-sunburst`) |
+| quality, size | `low|medium|high` (the reference also accepts `auto`); `auto|1024x1024|1536x1024|1024x1536` |
+
+**Codex image service** (`agent/lib/core/provider_runtime/image_generation/codex_image_binding.dart`
+sends generation to `https://chatgpt.com/backend-api/codex/images/generations`;
+the open source is `github.com/openai/codex`):
+
+| Fact | Value |
+|---|---|
+| address | `codex-rs/codex-api/src/endpoint/images.rs`: `ImagesClient.edit` posts JSON to `images/edits` under the active provider base URL; `codex-rs/model-provider-info/src/lib.rs` sets `CHATGPT_CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex"` → `POST https://chatgpt.com/backend-api/codex/images/edits` |
+| body form | `codex-rs/codex-api/src/images.rs`: `ImageEditRequest { images: Vec<ImageReference>, prompt, model, n?, quality?, size?, background?, output? }`, sent as JSON; `codex-rs/protocol/src/models.rs` defines untagged `ImageReference` as `{image_url}` or `{file_id}` |
+| one source picture | `codex-rs/ext/image-generation/src/tool.rs`: the tool reads each referenced picture locally, prepares it with `load_for_prompt_bytes(..., PromptImageMode::Original)`, and sends `ImageReference::Inline { image_url: "data:<mime>;base64,<...>" }` |
+| formats | the shared Sanad admission and preparation accept PNG, JPEG, and WebP (the same content check as `view_image`/`show_image`) |
+| size | the binding declares the data-URL ceiling computed from the shared 20 MiB raw input limit (`ImagePolicy.maxInputBytes`) plus the `data:image/webp;base64,` prefix; the Codex tool allows at most 5 referenced pictures (`MAX_EDIT_IMAGES = 5`) |
+
+The binding interface carries `acceptsSourcePicture`, `sourcePictureLimits`
+(nullable; null means the binding does not take a source picture), and the
+request carries an optional `ImageGenerationSourcePicture` (`dataUri`). Each
+binding states its own upload limits as `ImageGenerationSourcePictureLimits`
+(accepted MIME types and maximum encoded data-URL characters): `OpenAiImageBinding`
+takes PNG, JPEG, and WebP up to 20,971,520 data-URL characters and
+`CodexImageBinding` takes the same formats up to the data-URL length of the
+shared 20 MiB raw input ceiling. `OpenAiImageBinding` and `CodexImageBinding`
+return true and send one JSON POST to the edit address above with
+`images: [{image_url: <dataUri>}]` added to their existing body;
+`GeminiImageBinding`, `XaiImageBinding`, `OpenRouterImageBinding`, and
+`OpenCodeZenImageBinding` inherit `false` and the shared transport refuses a
+source picture with `invalidRequest` before preparing or sending (card 878
+adds them). Redirects, one-POST, header-only keys, response reading,
+unknown-outcome handling, and media storage are unchanged.
+
 ## `generate_image` tool contract
 
 `generate_image` is built by
@@ -332,29 +382,72 @@ executed by
 `agent/lib/capabilities/runtime/workspace_tools/generate_image_handler.dart`.
 Its schema accepts only `prompt` (required, non-blank), `quality`
 (`low|medium|high`, default `low`), and `size` (`square|portrait|landscape`,
-default `square`); unknown keys are rejected. The source is `builtin_local`
+default `square`), plus optional `image_path` only when the chosen binding
+reports `acceptsSourcePicture` and non-null `sourcePictureLimits`; unknown keys
+are rejected. The source is `builtin_local`
 `sanad-agent.image_generation`, the permission class is the existing
 `image_generation` ability wire value, workspace is not required, approval is
 `{mode: default, sensitive: true, scope: once}`, the execution target is
 `local_runtime`, and it is not restart-replay-safe.
 
 Validation runs before permission. A blank prompt, unknown argument, invalid
-quality or size, or pre-cancelled call returns a typed invalid-input or
-execution failure without asking or sending. In `default` mode the call asks
-once through `PermissionManager` with display arguments containing the prompt,
-quality, size, and a note; a real provider binding adds `provider`, `model`, and `place`
+quality or size, a source picture for a binding that does not accept one, or a
+pre-cancelled call returns a typed invalid-input or execution failure without
+asking or sending. `image_path` is a picture of this conversation (attached,
+generated, or shown) or of the workspace; it passes through the one shared
+source-picture owner in
+`agent/lib/capabilities/runtime/workspace_tools/view_image_handler.dart`
+(`loadAdmittedSourcePicture`) that also serves `view_image` and `show_image`, so
+local-link decoding, admitted-attachment matching, workspace scope,
+external-path approval (`authorizeExternalWorkspacePath` for `generate_image`),
+one-file check, the 20 MiB input limit, and the prepared content check are
+identical. Path and content checks run first; a refused source returns a typed
+failure and asks nothing. Edit input also rejects UNC/network-share spellings
+before any file lookup; this additional check does not change the view or file
+read tools. For a source picture, the original verified bytes are
+sent unchanged: the 4 MiB prompt base64 ceiling does not apply, no shrinking or
+re-encoding happens, and the shared local decode safety limits (20 MiB file,
+edge, pixel, and frame bounds) still apply. After content sniffing and before
+decoding or the paid permission question, the shared owner checks the binding's
+format and data-URL limits and refuses with a clear reason (for example
+`The selected image provider does not accept <mime> pictures.` or `The source
+picture is too large for the selected image provider.`). The external-path read
+approval carries the read-only note `Local picture read only; it is not sent to
+a provider by this approval.`, propagates the call's cancellation scope, and the
+cancellation state is checked again right before the bytes are read. In
+`default` mode the paid call then asks once through
+`PermissionManager` with display arguments containing the prompt, quality,
+size, and a note; a real provider binding adds `provider`, `model`, and `place`
 and words the note for the spend: `One paid image on your API key.` for the
-paid OpenAI API-key binding, `One paid image.` for the ChatGPT binding. A
-binding that does not carry provider facts keeps the provider-neutral ask.
+paid OpenAI API-key binding, `One paid image.` for the ChatGPT binding. When a
+source picture is sent the note adds `Your picture is sent to <provider name>.`
+(or `the image provider` without provider facts), so the user sees that their
+picture leaves the device. A binding that does not carry provider facts keeps
+the provider-neutral ask.
 Denial returns `permissionDenied` without sending. `full_access` runs without
 asking. The non-secret `providerIdentity` is bound into the approval key
-(`generate_image::<providerIdentity>`) and the permission call identity, so an
-approval for one provider never covers the other. Restart recovery replays the
+(`generate_image::<providerIdentity>` for text-only generation;
+`generate_image_edit::<providerIdentity>` for uploads) and the permission call
+identity, so a remembered generation approval never approves an upload and an
+approval for one provider never covers another. Restart recovery replays the
 original tool arguments without the permission-only identity.
 
 The handler marks the attempt through the existing execution-progress callback
-(`request_sent: true`) immediately before the single POST. On success it
-normalizes the verified bytes through the shared `ImagePreparation` owner,
+(`request_sent: true`) immediately before the single POST. One paid request is
+sent at most once, after the permission: a timeout, cancel after send,
+transport failure, or unclear end reports the unknown outcome and never
+repeats, redirects are never followed, and the key stays only in its header.
+The stored picture is the provider's result; the source file is only read and
+is never changed or replaced. History, retry after restart, and the Client need
+no change: the tool result and media identity are unchanged, `image_path` is
+ordinary tool input that survives restart with the other arguments, the
+approval/resume path replays the same arguments, and the Client already reads
+`generate_image` from its prompt and typed result. Diagnostic request dumps
+(`LLMPayloadSanitizer`) redact `image_path` to `[path redacted]` in both
+structured argument maps and serialized JSON argument strings, while the live
+call and continuation checkpoint keep the real path.
+
+On success it normalizes the verified bytes through the shared `ImagePreparation` owner,
 stores them best-effort through `ToolResultMediaStore` under the existing
 view-image identity (`session_id`, `tool_call_id`, block index 1), and returns a
 typed text-then-image result. The text states dimensions, MIME, requested
@@ -444,8 +537,8 @@ for reliable result pairing.
 - Generated-picture timeline placement (another branch).
 - The provider ability execution declaration for `image_generation` and any
   further image provider.
-- Image editing (`images/edits`), masks, variations, or multiple images.
-- Editing an existing image (`images/edits`), masks, variations, multiple images.
+- Image editing beyond one source picture: masks, variations, multiple images,
+  or image editing for Gemini, xAI, OpenRouter, and OpenCode Zen (card 878).
 - Hosted relay changes or a new media route.
 
 ## Owner live trial
