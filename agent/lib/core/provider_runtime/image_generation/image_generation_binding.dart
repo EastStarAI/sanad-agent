@@ -65,10 +65,15 @@ class ImageGenerationSourcePictureLimits {
   const ImageGenerationSourcePictureLimits({
     required this.mimeTypes,
     required this.maxEncodedDataUrlChars,
+    this.requestDataUrlBudget,
   });
 
   final Set<String> mimeTypes;
   final int maxEncodedDataUrlChars;
+
+  /// Budget after accounting for the prompt and the provider's wire envelope.
+  final int Function(String prompt, ImageGenerationSize size)?
+  requestDataUrlBudget;
 }
 
 /// Closed provider-neutral failure categories for image generation.
@@ -81,9 +86,11 @@ enum ImageGenerationFailureKind {
   rateLimited,
   redirectRefused,
   upstreamError,
+
   /// The provider documented a refusal of the subject. Only set when the
   /// provider's own answer carries that documented signal.
   contentRefused,
+
   /// The provider reported the image request as failed or incomplete.
   providerFailed,
   emptyData,

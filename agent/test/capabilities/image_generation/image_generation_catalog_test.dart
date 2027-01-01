@@ -294,6 +294,35 @@ void main() {
     });
   });
 
+  test('a provider change removes image_path on the next turn', () async {
+    if (getIt.isRegistered<Config>()) getIt.unregister<Config>();
+    getIt.registerSingleton<Config>(
+      Config(environment: const {'IMAGE_GENERATION_TRIAL': 'true'}),
+    );
+    ImageGenerationBinding selected = _RecordingSourceBinding();
+    final runtimeCatalog = catalog(
+      imageGenerationBindingResolver: () => selected,
+    );
+
+    Future<Map<String, dynamic>> properties() async {
+      final registry = ToolsRegistry();
+      registry.registerTools(
+        await runtimeCatalog.buildTools(
+          registry: registry,
+          request: AgentTurnRequest(sessionId: 'same-session', message: 'draw'),
+        ),
+      );
+      final spec = registry.payloadSpecs.singleWhere(
+        (spec) => spec.name == 'generate_image',
+      );
+      return Map<String, dynamic>.from(spec.inputSchema['properties'] as Map);
+    }
+
+    expect(await properties(), contains('image_path'));
+    selected = _UnusedImageBinding();
+    expect(await properties(), isNot(contains('image_path')));
+  });
+
   test('a generated picture is read by its link in this conversation only', () async {
     if (getIt.isRegistered<Config>()) getIt.unregister<Config>();
     getIt.registerSingleton<Config>(
