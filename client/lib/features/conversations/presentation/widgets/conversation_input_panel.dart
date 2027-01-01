@@ -855,11 +855,11 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     );
 
     final isBlurEnabled = widget.showBlur;
-    // Scaffold consumed the inset (and shrank the safe area) in the body MediaQuery; read both from the view.
+    final remaining = MediaQuery.paddingOf(context).bottom; // rebuilds this panel as the inset moves
     final view = View.of(context);
     final scale = view.devicePixelRatio > 0 ? view.devicePixelRatio : 1.0;
     final bottomGap = ComposerSurface.bottomGapForKeyboard(
-        keyboardInset: view.viewInsets.bottom / scale, bottomSafeArea: view.viewPadding.bottom / scale);
+        remainingPadding: remaining, bottomSafeArea: view.viewPadding.bottom / scale);
 
     final borderCard = DropTarget(
       onDragEntered: (details) {

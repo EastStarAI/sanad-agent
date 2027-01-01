@@ -14,7 +14,10 @@ void main() {
   test('closing the keyboard settles in one motion onto the rest gap', () {
     double distanceFor(double keyboardInset) =>
         keyboardInset +
-        ComposerSurface.bottomGapForKeyboard(keyboardInset: keyboardInset, bottomSafeArea: 34);
+        ComposerSurface.bottomGapForKeyboard(
+          remainingPadding: keyboardInset < 34 ? 34 - keyboardInset : 0,
+          bottomSafeArea: 34,
+        );
     var previousInset = 336.0;
     var previousDistance = distanceFor(previousInset);
     for (var inset = 335.0; inset >= 0; inset -= 1) {
@@ -29,6 +32,11 @@ void main() {
       previousDistance = distance;
     }
     expect(previousDistance, ComposerSurface.bottomGapFor(34));
+    // An ancestor that already consumed the padding leaves the edge gap.
+    expect(
+      ComposerSurface.bottomGapForKeyboard(remainingPadding: 0, bottomSafeArea: 34),
+      ComposerSurface.edgeGap,
+    );
   });
 
   testWidgets('surface corners are 26 on top and concentric at the bottom', (tester) async {

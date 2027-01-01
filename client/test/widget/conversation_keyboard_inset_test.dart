@@ -481,6 +481,54 @@ void main() {
     expect(distances.last, closeTo(28, 0.01));
     expect(distances[distances.length - 2] - distances.last, lessThanOrEqualTo(1.01), reason: 'no jump at inset 0');
   });
+
+  testWidgets('cached panel follows the inset steps without a rebuilding parent (dpr 3)', (tester) async {
+    _configureTestView(tester);
+    const dpr = 3.0;
+    const logicalHeight = 844.0;
+    const safeArea = 34.0;
+    tester.view.devicePixelRatio = dpr;
+    tester.view.physicalSize = const Size(390 * dpr, logicalHeight * dpr);
+    tester.view.viewPadding = const FakeViewPadding(bottom: safeArea * dpr);
+    tester.view.padding = const FakeViewPadding(bottom: safeArea * dpr);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    // One cached widget instance below the Scaffold, with no LayoutBuilder or
+    // MediaQuery-reading ancestor: only the panel's own dependencies can
+    // rebuild it while the inset steps through opening and closing.
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      child: Stack(
+        children: [
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
+          ),
+        ],
+      ),
+    );
+    await _pumpFrames(tester, 3);
+    final surface = find.byKey(const Key('composer_surface'));
+    expect(surface, findsOneWidget);
+
+    for (final inset in [0.0, 60, 300, 336, 100, 34, 20, 10, 1, 0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset * dpr);
+      tester.view.padding = FakeViewPadding(bottom: (safeArea - inset > 0 ? safeArea - inset : 0) * dpr);
+      await _pumpFrames(tester, 8);
+      expect(tester.takeException(), isNull);
+      expect(
+        logicalHeight - tester.getRect(surface).bottom,
+        closeTo(inset > 20 ? inset + 8 : 28, 0.01),
+        reason: 'cached panel at inset $inset',
+      );
+    }
+  });
 }
 
 void _configureTestView(WidgetTester tester) {
