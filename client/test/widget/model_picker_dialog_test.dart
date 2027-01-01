@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/auth_session_dto.dart';
@@ -23,6 +26,14 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/shared/widgets/picker/picker.dart';
+
+class _PickerDeviceCubit extends Cubit<DeviceState> implements DeviceCubit {
+  _PickerDeviceCubit(super.initialState);
+  void update(DeviceState state) => emit(state);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _FakeProviderSetupClient extends ProviderSetupClient {
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
@@ -190,9 +201,11 @@ Future<void> _openPicker(
   ProviderSetupClient? client,
   List<String>? providerOrder,
   bool settle = true,
+  DeviceCubit? devices,
+  Locale locale = const Locale('en'),
 }) async {
-  await tester.pumpWidget(
-    MaterialApp(
+  final app = MaterialApp(
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
@@ -219,8 +232,8 @@ Future<void> _openPicker(
           },
         ),
       ),
-    ),
   );
+  await tester.pumpWidget(devices == null ? app : BlocProvider<DeviceCubit>.value(value: devices, child: app));
   await tester.tap(find.text('Open'));
   if (settle) {
     await tester.pumpAndSettle();
@@ -404,7 +417,8 @@ void main() {
     expect(find.textContaining('Show less'), findsNothing);
   });
 
-  testWidgets('formats usage tooltip with remaining percentage and relative reset time', (tester) async {
+  for (final locale in const [Locale('en'), Locale('ar')]) {
+    testWidgets('formats the ${locale.languageCode} usage tooltip from the typed window', (tester) async {
     final models = [const ModelCacheModelDto(id: 'model-1')];
     fakeClient.snapshotResult = ModelCacheSnapshotDto(
       instances: [
@@ -432,8 +446,8 @@ void main() {
         fetchedAt: now,
         windows: [
           ProviderUsageWindowDto(
-            type: 'requests',
-            label: 'Requests limit',
+            type: 'weekly',
+            label: 'Raw provider label',
             usedPercent: 30.0,
             resetAt: resetTime,
           ),
@@ -441,19 +455,15 @@ void main() {
       ),
     );
 
-    await _openPicker(tester, onSelected: (_, __) async => true);
+    await _openPicker(tester, locale: locale, onSelected: (_, __) async => true);
 
     await usageCubit.onInstancesLoaded(instanceIds: ['provider-1'], agent: null);
     await tester.pumpAndSettle();
 
-    final tooltipFinder = find.byWidgetPredicate(
-      (w) => w is Tooltip && w.message != null && w.message!.contains('Requests limit'),
-    );
-    expect(tooltipFinder, findsOneWidget);
-
-    final tooltip = tester.widget<Tooltip>(tooltipFinder);
-    expect(tooltip.message, contains('Requests limit: 70% remaining (resets in '));
-  });
+    final expected = locale.languageCode == 'ar' ? 'الأسبوع: 70% متبقٍ (إعادة الضبط بعد' : 'Weekly: 70% remaining (resets in ';
+    expect(find.byWidgetPredicate((w) => w is Tooltip && w.message?.contains(expected) == true), findsOneWidget);
+    });
+  }
 
   test('getProviderIconData correctly identifies various providers and model names', () {
     expect(
@@ -906,6 +916,48 @@ void main() {
 
     expect(find.byKey(const Key('model_picker_loading')), findsNothing);
     expect(find.text('first-model'), findsOneWidget);
+  });
+
+  testWidgets('phone picker fits short content and caps long content', (tester) async {
+    tester.view.physicalSize = const Size(402, 840);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _openPicker(tester, onSelected: (_, _) async => true);
+    expect(tester.getSize(find.byType(PickerWindow)).height, lessThan(400));
+    await tester.tap(find.byKey(const Key('model_picker_close_btn')));
+    await tester.pumpAndSettle();
+    fakeClient.snapshotResult = ModelCacheSnapshotDto(
+      instances: List.generate(8, (i) => ModelCacheInstanceDto(
+        id: 'provider-$i', displayName: 'Provider $i', status: 'ready',
+        isDefault: false, cacheStatus: 'fetched', models: [ModelCacheModelDto(id: 'model-$i')],
+      )),
+      recent: const [],
+    );
+    await _openPicker(tester, onSelected: (_, _) async => true);
+    expect(tester.getSize(find.byType(PickerWindow)).height, closeTo(756, 1));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(_scrollOffsetOfPicker(tester), greaterThan(0));
+  });
+
+  testWidgets('inventory refresh and a brief disconnect keep the bound picker open', (tester) async {
+    final device = DeviceConfig(id: 'dev-a', name: 'Device A', isOnline: true);
+    final devices = _PickerDeviceCubit(DeviceActive(activeAgent: device, agents: [device]));
+    addTearDown(devices.close);
+    await _openPicker(tester, agent: device, devices: devices, onSelected: (_, _) async => true);
+    for (final state in <DeviceState>[
+      DeviceNoActive(agents: [device], isLoadingFromBackend: true),
+      DeviceNoActive(agents: [device], errorMessage: 'offline'),
+      DeviceActive(activeAgent: device.copyWith(isOnline: false), agents: [device]),
+      DeviceActive(activeAgent: device, agents: [device]),
+    ]) {
+      devices.update(state);
+      await tester.pumpAndSettle();
+      expect(find.byType(ModelPickerDialog), findsOneWidget, reason: state.runtimeType.toString());
+    }
+    devices.update(const DeviceNoActive());
+    await tester.pumpAndSettle();
+    expect(find.byType(ModelPickerDialog), findsNothing);
   });
 
   testWidgets('changing the bound device closes the window; a late old answer and a tap do nothing', (

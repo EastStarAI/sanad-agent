@@ -78,7 +78,12 @@ class ModelPickerProviderUsage extends StatelessWidget {
 
           if (entry.result?.snapshot?.windows != null) {
             for (final window in entry.result!.snapshot!.windows) {
-              final label = window.label;
+              final label = switch (window.type) {
+                'session' => l10n.providerUsageWindowSession,
+                'weekly' => l10n.providerUsageWindowWeekly,
+                'monthly' => l10n.providerUsageWindowMonthly,
+                _ => window.label,
+              };
               final remaining = window.remainingPercent;
               final used = window.usedPercent;
               final double? remainingVal =

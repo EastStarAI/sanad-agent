@@ -300,15 +300,13 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     final bound = _boundAgent;
     if (bound == null) return;
     final active = state is DeviceActive ? state.activeAgent : null;
-    final activeIsBound = active != null && _represents(active, bound);
-    if (_wasActive && !activeIsBound) {
-      _closeForScopeChange();
+    if (active != null && _represents(active, bound)) {
+      _wasActive = true;
       return;
     }
-    if (activeIsBound) return;
     final agents = state.authoritativeAgents;
     if (agents == null) return;
-    if (!agents.any((agent) => _represents(agent, bound))) {
+    if ((_wasActive && active != null) || !agents.any((agent) => _represents(agent, bound))) {
       _closeForScopeChange();
     }
   }
@@ -316,10 +314,17 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   void _closeForScopeChange() {
     if (_closing) return;
     _closing = true;
+    final route = ModalRoute.of(context);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      Navigator.maybePop(context);
+      if (!mounted || route == null || !route.isActive) return;
+      final navigator = route.navigator!;
+      if (route.isCurrent) {
+        navigator.pop();
+      } else {
+        navigator.removeRoute(route);
+      }
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   @override
@@ -357,7 +362,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     });
     try {
       final close = await widget.onSelected(providerId, model);
-      if (!mounted) return;
+      if (!mounted || _closing) return;
       if (close) {
         Navigator.of(context).pop(true);
         return;
@@ -458,6 +463,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     return PickerWindow(
       key: ValueKey('model_picker_$_deviceKey'),
       isSheet: widget.isSheet,
+      fitContent: widget.isSheet,
       title: Text(
         widget.title ?? l10n.selectModel,
         style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onSurface),

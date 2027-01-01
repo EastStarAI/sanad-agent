@@ -25,6 +25,7 @@ class PickerWindow extends StatefulWidget {
     required this.title,
     this.slivers = const [],
     this.isSheet = false,
+    this.fitContent = false,
     this.onRefresh,
     this.isRefreshing = false,
     this.refreshTooltip,
@@ -51,6 +52,9 @@ class PickerWindow extends StatefulWidget {
 
   /// Phone presentation: shows the grab handle above the title row.
   final bool isSheet;
+
+  /// Let short content size the body instead of filling the height cap.
+  final bool fitContent;
 
   /// Refresh button next to the title; null hides it.
   final VoidCallback? onRefresh;
@@ -234,6 +238,7 @@ class _PickerWindowState extends State<PickerWindow> {
         Flexible(
           child: CustomScrollView(
             controller: widget.scrollController,
+            shrinkWrap: widget.fitContent,
             slivers: widget.slivers.isEmpty ? const [SliverToBoxAdapter(child: SizedBox.shrink())] : widget.slivers,
           ),
         ),

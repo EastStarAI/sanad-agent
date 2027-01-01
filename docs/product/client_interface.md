@@ -605,7 +605,8 @@ code paths until their own tasks switch them over.
 One chat model window (`ModelPickerDialog`, built from the shared picker
 parts) opens from the composer chip, the provider notice, turn retry actions,
 and Settings → Models and Providers → chat **Change**. On a phone it is the
-bottom sheet; on a wide screen it is the centred dialog. It lists recently
+bottom sheet, fitting short content and scrolling at its height cap; on a
+wide screen it is the centred dialog. It lists recently
 used models first (up to five, `provider / model`, the chosen one tinted
 without a second check), then each usable provider with its brand mark before
 the header and before every model row, its usage ring, its error sign when it
@@ -621,8 +622,9 @@ keeps the **Used now** line.
 
 The window is **list first** and **one window is one device**: it opens for
 the device it was opened for and closes when that device changes or leaves the
-inventory, instead of retargeting or swapping its catalog or save recipient;
-saves and recent writes always name the bound device. It opens at once with
+inventory, instead of retargeting or swapping its catalog or save recipient.
+An inventory refresh or brief disconnect alone does not close it. Saves and
+recent writes always name the bound device. It opens at once with
 the last catalog answer read for that device (kept per device by
 `ProviderSetupClient`, never by a widget) and shows the thin 2 px updating line
 under the search field while it reads again; reopening during a slow refresh
