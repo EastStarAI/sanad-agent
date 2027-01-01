@@ -620,6 +620,26 @@ void main() {
     expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
   });
 
+  testWidgets('a catalog default is not marked while the active selection is unknown', (tester) async {
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          defaultModel: 'model-1',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'model-1')],
+        ),
+      ],
+      recent: [],
+    );
+    await _openPicker(tester, onSelected: (_, _) async => true);
+    expect(find.byKey(const Key('model_option_model-1')), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle), findsNothing);
+  });
+
   testWidgets('reopening a device with a remembered answer shows the rows in the first frame behind the 2 px line', (
     tester,
   ) async {

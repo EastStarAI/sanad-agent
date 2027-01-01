@@ -199,6 +199,25 @@ AppLocalizations _l10n(WidgetTester tester) => AppLocalizations.of(tester.elemen
 
 void main() {
   group('chat Change sheet', () {
+    testWidgets('gear closes back to the current Models and Providers page', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        setup: FakeProviderSetup(
+          templates: providerTemplates(),
+          instances: instanceJsons(),
+          snapshot: _chatSnapshot(),
+        ),
+      );
+      await _openChat(tester);
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_settings_btn')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
+      expect(find.byType(ProvidersPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('phone opens bottom sheet, lists ready providers only, saves provider and model together', (
       tester,
     ) async {

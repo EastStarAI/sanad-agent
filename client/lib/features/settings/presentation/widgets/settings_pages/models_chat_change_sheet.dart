@@ -121,6 +121,7 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
       runtimeCubit: widget.runtimeCubit,
       usageCubit: widget.usageCubit,
       isSheet: widget.isSheet,
+      openedFromProviderSettings: true,
       activeProviderId: widget.currentProviderId,
       activeModelId: widget.currentModel,
       providerOrder: widget.providers.map((p) => p.id).toList(),

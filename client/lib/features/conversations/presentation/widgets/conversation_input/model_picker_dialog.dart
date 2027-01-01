@@ -92,6 +92,7 @@ class ModelPickerDialog extends StatefulWidget {
     this.activeProviderId,
     this.activeModelId,
     this.isSheet = false,
+    this.openedFromProviderSettings = false,
     this.client,
     this.runtimeCubit,
     this.usageCubit,
@@ -116,6 +117,7 @@ class ModelPickerDialog extends StatefulWidget {
 
   /// Phone presentation: shows the grab handle.
   final bool isSheet;
+  final bool openedFromProviderSettings;
 
   /// The catalog client; defaults to the app's setup client.
   final ProviderSetupClient? client;
@@ -322,9 +324,17 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   }
 
   void _openProviderSettings() {
-    final deviceId = widget.agent?.id ?? '';
+    if (widget.openedFromProviderSettings) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final router = GoRouter.of(context);
+    final location = Uri(path: AppRoutes.settings, queryParameters: {
+      'section': 'providers',
+      if (widget.agent case final agent?) 'device_id': agent.id,
+    });
     Navigator.of(context).pop();
-    unawaited(context.push('${AppRoutes.settings}?section=providers&device_id=$deviceId'));
+    unawaited(router.push(location.toString()));
   }
 
   @override
@@ -575,7 +585,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
             displayName: group.displayName,
             size: 18,
           ),
-          headerSelected: _isChosenProvider(group),
+          headerSelected: _isChosenProvider(group.providerId),
           headerErrorSlot: group.runtimeReady
               ? null
               : Icon(Icons.error_outline, size: 14, color: theme.colorScheme.error),
@@ -704,40 +714,17 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     return result;
   }
 
-  bool _isChosenModel(ProviderModelGroupDto group, String model) {
-    final activeProvider = widget.activeProviderId?.trim().toLowerCase();
-    final activeModel = widget.activeModelId?.trim().toLowerCase();
-
-    if (activeModel == null || activeModel.isEmpty) {
-      return model == group.models.selectedModel;
-    }
-
-    if (activeProvider != null && activeProvider.isNotEmpty) {
-      final cleanModel = activeModel.startsWith('$activeProvider/')
-          ? activeModel.substring(activeProvider.length + 1)
-          : activeModel;
-      return group.providerId.toLowerCase() == activeProvider && model.toLowerCase() == cleanModel;
-    }
-
-    return model.toLowerCase() == activeModel;
+  bool _isChosenModel(String providerId, String model) {
+    if (!_isChosenProvider(providerId)) return false;
+    final activeModel = widget.activeModelId!.trim().toLowerCase();
+    final prefix = '${providerId.toLowerCase()}/';
+    final cleanModel = activeModel.startsWith(prefix) ? activeModel.substring(prefix.length) : activeModel;
+    return model.toLowerCase() == cleanModel;
   }
 
-  bool _isChosenProvider(ProviderModelGroupDto group) {
-    final activeProvider = widget.activeProviderId?.trim().toLowerCase();
-    if (activeProvider != null && activeProvider.isNotEmpty) {
-      return group.providerId.toLowerCase() == activeProvider;
-    }
-    return group.models.models.any((m) => _isChosenModel(group, m));
-  }
-
-  bool _isChosenRecent(RecentModelDto recent) {
-    final activeProvider = widget.activeProviderId?.trim().toLowerCase();
-    final activeModel = widget.activeModelId?.trim().toLowerCase();
-    return activeProvider != null &&
-        activeModel != null &&
-        activeProvider == recent.instanceId.trim().toLowerCase() &&
-        activeModel == recent.modelId.trim().toLowerCase();
-  }
+  bool _isChosenProvider(String providerId) =>
+      widget.activeModelId?.trim().isNotEmpty == true &&
+      widget.activeProviderId?.trim().toLowerCase() == providerId.toLowerCase();
 
   bool _isFocused(String providerId, String model) =>
       _flatVisibleModels.isNotEmpty &&
@@ -783,7 +770,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
       ),
       // The recently used chosen row is only tinted; the one check stays on
       // the chosen model under its provider.
-      selected: _isChosenRecent(item),
+      selected: _isChosenModel(item.instanceId, item.modelId),
       showCheck: false,
       highlighted: _isFocused(item.instanceId, item.modelId),
       enabled: !_saving,
@@ -792,7 +779,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   }
 
   Widget _buildModelRow(BuildContext context, ProviderModelGroupDto group, String model) {
-    final isSelected = _isChosenModel(group, model);
+    final isSelected = _isChosenModel(group.providerId, model);
     return PickerRow(
       key: widget.keys.optionFor(group.providerId, model),
       title: model,
