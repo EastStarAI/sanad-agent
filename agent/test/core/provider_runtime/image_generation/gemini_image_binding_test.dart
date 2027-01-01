@@ -146,6 +146,67 @@ void main() {
     },
   );
 
+  test('a source picture is sent as a documented image input block', () async {
+    late http.Request sent;
+    final client = MockClient((request) async {
+      sent = request;
+      return http.Response(
+        geminiReply(content: [imageBlock(fakeGeneratedPngBase64)]),
+        200,
+        headers: const {'content-type': 'application/json'},
+      );
+    });
+    final image = binding(client);
+    expect(image.acceptsSourcePicture, isTrue);
+    expect(image.sourcePictureLimits!.mimeTypes, {
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+    });
+    const prompt = 'Make the background lighter "✨"';
+    const size = ImageGenerationSize.square;
+    const prefix = 'data:image/png;base64,';
+    final outcome = await image.generateImage(
+      ImageGenerationRequest(
+        prompt: prompt,
+        size: size,
+        sourcePicture: ImageGenerationSourcePicture(
+          dataUri: 'data:image/png;base64,$fakeGeneratedPngBase64',
+        ),
+      ),
+    );
+    expect(outcome, isA<ImageGenerationSuccess>());
+    expect(sent.url.toString(), geminiImageEndpoint);
+    expect(sent.body, isNot(contains(apiKey)));
+    final body = jsonDecode(sent.body) as Map<String, dynamic>;
+    expect(body['model'], 'gemini-3.1-flash-lite-image');
+    expect(body['input'], [
+      {'type': 'text', 'text': prompt},
+      {
+        'type': 'image',
+        'mime_type': 'image/png',
+        'data': fakeGeneratedPngBase64,
+      },
+    ]);
+    final sentData =
+        ((body['input'] as List).last as Map<String, dynamic>)['data']
+            as String;
+    expect(base64.decode(sentData), base64.decode(fakeGeneratedPngBase64));
+    final budget = image.sourcePictureLimits!.requestDataUrlBudget!(
+      prompt,
+      size,
+    );
+    expect(
+      sent.bodyBytes.length + budget - prefix.length - sentData.length,
+      20000000,
+    );
+    expect(body['response_format'], {
+      'type': 'image',
+      'aspect_ratio': '1:1',
+      'image_size': '1K',
+    });
+  });
+
   test(
     'maps the three logical sizes to Gemini aspect ratios and keeps 1K',
     () async {

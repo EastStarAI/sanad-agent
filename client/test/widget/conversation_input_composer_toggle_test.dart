@@ -1276,8 +1276,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
-      expect(find.text('model-narrow'), findsOneWidget);
-      expect(find.text('P1'), findsOneWidget);
+      expect(find.textContaining('model-narrow', findRichText: true), findsOneWidget);
+      expect(find.textContaining('P1', findRichText: true), findsOneWidget);
       expect(providerClient.modelSnapshotCalls, 1);
 
       final selector = find.byKey(const Key('route_thinking_mode_selector_button'));
@@ -1322,7 +1322,7 @@ void main() {
         expect(selector.hitTestable(), findsOneWidget, reason: 'dictation end restores the control (cycle $i)');
       }
 
-      expect(find.text('model-narrow'), findsOneWidget);
+      expect(find.textContaining('model-narrow', findRichText: true), findsOneWidget);
       expect(
         providerClient.modelSnapshotCalls,
         1,

@@ -280,7 +280,7 @@ void main() {
                     queuedMessages: state.queuedMessages,
                   ),
                   activeAgent: agent,
-                  chipBuilder: (context, label, {required enabled, levelColor}) {
+                  chipBuilder: (context, label, {required enabled}) {
                     return Text(label, key: Key('chip_$label'));
                   },
                 );

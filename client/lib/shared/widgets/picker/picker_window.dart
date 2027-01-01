@@ -35,6 +35,7 @@ class PickerWindow extends StatefulWidget {
     this.onSearchChanged,
     this.searchController,
     this.searchFieldKey,
+    this.scrollController,
     this.isUpdating = false,
     this.refreshKey = const Key('picker_window_refresh_btn'),
     this.settingsKey = const Key('picker_window_settings_btn'),
@@ -79,6 +80,10 @@ class PickerWindow extends StatefulWidget {
 
   /// Optional pinned content under the scrolling body (a surface's note).
   final Widget? footer;
+
+  /// Optional scroll controller of the body, so a caller can scroll a
+  /// chosen row into view; the caller owns it.
+  final ScrollController? scrollController;
 
   /// Shows the 2px progress line in its constant-height slot under the
   /// search field while the list updates; the list stays visible and
@@ -228,6 +233,7 @@ class _PickerWindowState extends State<PickerWindow> {
         ),
         Flexible(
           child: CustomScrollView(
+            controller: widget.scrollController,
             slivers: widget.slivers.isEmpty ? const [SliverToBoxAdapter(child: SizedBox.shrink())] : widget.slivers,
           ),
         ),

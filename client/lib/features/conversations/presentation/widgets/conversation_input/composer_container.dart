@@ -375,14 +375,6 @@ class ComposerContainer extends StatelessWidget {
     // whether or not the device has a capability snapshot or a configured
     // provider. An empty catalog is a valid picker state, not a reason to hide
     // the control.
-    final modelChip = _ComposerBoundModelChip(
-      agentSlice: agentSlice,
-      inputSlice: inputSlice,
-      capabilities: capabilities,
-      dimTextColor: dimTextColor,
-      chipBgColor: chipBgColor,
-      borderColor: borderColor,
-    );
 
     // Dictation is optional surface-wise: when the app shell has not provided a
     // cubit (some composer tests, embedded composers), the mic simply does not
@@ -471,15 +463,23 @@ class ComposerContainer extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final rowCompact = AppPlatform.isMobile || constraints.maxWidth < 600;
+        final modelChip = _ComposerBoundModelChip(
+          agentSlice: agentSlice,
+          inputSlice: inputSlice,
+          capabilities: capabilities,
+          dimTextColor: dimTextColor,
+          chipBgColor: chipBgColor,
+          borderColor: borderColor,
+          rowWidth: rowCompact ? ComposerModelChip.composerRowWidthCompact : ComposerModelChip.composerRowWidthWide,
+        );
         final thinkingModeChip = RouteThinkingModeSelector(
           capabilities: capabilities,
           inputSlice: inputSlice,
           activeAgent: agentSlice.activeAgent,
-          chipBuilder: (context, label, {required enabled, levelColor}) => _buildThinkingModeChipShell(
+          chipBuilder: (context, label, {required enabled}) => _buildThinkingModeChipShell(
             context,
             label: label,
             enabled: enabled,
-            levelColor: levelColor,
             compact: rowCompact,
           ),
         );
@@ -505,12 +505,16 @@ class ComposerContainer extends StatelessWidget {
               ),
               gap,
             ],
-            thinkingModeChip,
-            gap,
+            // Permission stays beside +, free space separates it from the
+            // thinking-model pair, and thinking sits directly beside the model.
             Expanded(
               child: Align(
                 alignment: AlignmentDirectional.centerEnd,
-                child: modelChip,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [thinkingModeChip, gap, Flexible(child: modelChip)],
+                ),
               ),
             ),
           ],
@@ -535,16 +539,13 @@ class ComposerContainer extends StatelessWidget {
     BuildContext context, {
     required String label,
     required bool enabled,
-    required Color? levelColor,
     required bool compact,
   }) {
-    final color = levelColor ?? dimTextColor;
-    // Without the word, the icon-only chip also carries its level as a tint.
-    final tint = compact ? levelColor : null;
+    final color = dimTextColor;
     final decoration = BoxDecoration(
-      color: tint?.withValues(alpha: 0.12) ?? chipBgColor.withValues(alpha: 0.50),
+      color: chipBgColor.withValues(alpha: 0.50),
       borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: tint?.withValues(alpha: 0.25) ?? borderColor),
+      border: Border.all(color: borderColor),
     );
     if (compact) {
       final iconOnly = Container(
@@ -671,6 +672,7 @@ class _ComposerBoundModelChip extends StatelessWidget {
   final Color dimTextColor;
   final Color chipBgColor;
   final Color borderColor;
+  final double rowWidth;
 
   const _ComposerBoundModelChip({
     required this.agentSlice,
@@ -679,6 +681,7 @@ class _ComposerBoundModelChip extends StatelessWidget {
     required this.dimTextColor,
     required this.chipBgColor,
     required this.borderColor,
+    required this.rowWidth,
   });
 
   @override
@@ -716,6 +719,7 @@ class _ComposerBoundModelChip extends StatelessWidget {
       borderColor: borderColor,
       dismissComposerKeyboardOnOpen: true,
       inComposerRow: true,
+      composerRowWidth: rowWidth,
       onModelSelected: (providerId, modelId) {
         unawaited(
           context.read<ConversationInputCubit>().selectModel(

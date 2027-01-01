@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
@@ -213,8 +214,7 @@ class DeviceCubit extends Cubit<DeviceState> {
   /// landed for this session. Every other empty moment (connecting, a reconnect,
   /// a transport error, or a fetch in flight) is pending data, so the surfaces
   /// keep their loading phase instead of claiming the account has no devices.
-  bool get _isInventoryPending =>
-      _hasBackendFetchInFlight || !agentRepository.hasAuthoritativeInventory;
+  bool get _isInventoryPending => _hasBackendFetchInFlight || !agentRepository.hasAuthoritativeInventory;
 
   void _publishBackendLoading() {
     if (isClosed) return;
@@ -251,6 +251,9 @@ class DeviceCubit extends Cubit<DeviceState> {
     };
     if (getIt.isRegistered<DeviceSettingsClient>()) {
       getIt<DeviceSettingsClient>().retainDevices(liveIds);
+    }
+    if (getIt.isRegistered<ReadAloudClient>()) {
+      getIt<ReadAloudClient>().retainDevices(liveIds, reset: logout);
     }
     if (getIt.isRegistered<ProviderPageClient>()) {
       getIt<ProviderPageClient>().retainDevices(liveIds);

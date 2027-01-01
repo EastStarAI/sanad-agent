@@ -199,7 +199,7 @@ class AppProviders extends StatelessWidget {
             final session = PhoneReadAloudSession();
             late final ReadAloudCubit cubit;
             cubit = ReadAloudCubit(
-              client: ReadAloudClient(getIt<DeviceConnectionCoordinator>()),
+              client: getIt<ReadAloudClient>(),
               player: ReadAloudPlayer(session: session, onHandoff: () => cubit.stop()),
               session: session,
               microphoneBusy: () => voice.state.isSessionActive || PhoneAudioHandoff.shared.dictating,
