@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
@@ -370,30 +372,48 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   Future<void> _openSearchChangeSheet() async {
+    final device = widget.device;
     final changed = await showSearchChangeSheet(
       context,
-      device: widget.device,
+      device: device,
       client: _settingsClient,
+      // The gear leaves the window for this device's own settings, where
+      // the Web Search card (provider and key) lives.
+      onOpenDeviceSettings: () {
+        if (!mounted) return;
+        unawaited(context.push('${AppRoutes.settings}?section=overview&device_id=${device.id}'));
+      },
     );
     if (changed && mounted) await _load();
   }
 
   Future<void> _openImageGenerationChangeSheet() async {
     final page = _page;
-    final candidates = <ProviderPageImageCandidateDto>[];
-    if (page != null) {
-      for (final task in page.tasks) {
-        if (task.ability != 'image_generation') continue;
-        candidates.addAll(task.candidates ?? const []);
-        break;
-      }
-    }
+    final candidates = page?.imageCandidates ?? const <ProviderPageImageCandidateDto>[];
     final changed = await showImageGenerationChangeSheet(
       context,
       device: widget.device,
       client: _settingsClient,
       candidates: candidates,
+      pageClient: _pageClient,
+      usageCubit: _usageCubit ?? widget.usageCubit,
       onAddProvider: () => unawaited(_openAddProviderSheet()),
+      // The gear opens the chosen provider's own settings page.
+      onOpenProviderSettings: () {
+        if (!mounted) return;
+        final current = _page?.imageCandidates ?? candidates;
+        ProviderPageImageCandidateDto? chosen;
+        for (final candidate in current) {
+          if (candidate.selected) chosen = candidate;
+        }
+        if (chosen == null) return;
+        for (final provider in _page?.providers ?? const <ProviderPageProviderDto>[]) {
+          if (provider.id == chosen.providerInstanceId) {
+            unawaited(_openProviderManage(provider));
+            return;
+          }
+        }
+      },
     );
     if (changed && mounted) await _load();
   }

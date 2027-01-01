@@ -304,7 +304,7 @@ void main() {
         expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
         expect(note, findsNothing);
         expect(tester.takeException(), isNull);
-        await tester.tap(find.byKey(const Key('models_change_close')));
+        await tester.tap(find.byKey(const Key('picker_window_close_btn')));
         await _frames(tester);
       }
     });
@@ -2062,7 +2062,7 @@ void main() {
           await _openSearch(tester, width: width);
           expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
           expect(tester.takeException(), isNull);
-          await tester.tap(find.byKey(const Key('models_change_close')));
+          await tester.tap(find.byKey(const Key('picker_window_close_btn')));
           await _frames(tester);
 
           final sanad = find.byKey(ModelsPageKeys.providerAction('sanad'));
@@ -2104,7 +2104,6 @@ void main() {
     }
   });
 
-
   group('image generation Change sheet', () {
     Map<String, dynamic> candidate({
       required String id,
@@ -2118,9 +2117,7 @@ void main() {
       'provider_name': name,
       'template_id': templateId,
       'place': 'cloud',
-      'model': templateId == 'openai-codex'
-          ? 'gpt-image-2'
-          : 'gpt-image-2.6-flare',
+      'model': templateId == 'openai-codex' ? 'gpt-image-2' : 'gpt-image-2.6-flare',
       'ready': ready,
       if (reason != null) 'reason': reason,
       'selected': selected,
@@ -2349,7 +2346,9 @@ void main() {
         tester,
         size: const Size(390, 844),
         payload: modelsPayload(
-          page: pageJson(imageTask: task(state: 'not_ready', candidates: [])),
+          page: pageJson(
+            imageTask: task(state: 'not_ready', candidates: []),
+          ),
         ),
       );
       final l10n = _l10n(tester);
