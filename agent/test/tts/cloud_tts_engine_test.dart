@@ -94,9 +94,16 @@ class _RawPcmBinding implements CloudTtsBinding {
   ];
 
   @override
+  Future<List<CloudTtsModel>> listedModels({
+    CloudTtsGet? get,
+    DateTime Function()? now,
+  }) async => models;
+
+  @override
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,
+    String? model,
     CloudTtsGet? get,
     DateTime Function()? now,
   }) async => _staticVoices;

@@ -195,13 +195,15 @@ class CloudTtsEngine implements TtsEngine {
         closeSilently();
         return;
       }
-      // A voice list kept on the provider account is one bounded cached GET,
-      // asked only here (a sentence must prove its voice) or by the list
-      // command; a voice it does not list is refused before the paid POST.
+      // A voice list kept on the provider account or in a public list is one
+      // bounded cached GET, asked only here (a sentence must prove its model
+      // and voice) or by the list command; a model or voice it does not list
+      // is refused before the paid POST.
       if (binding.listsAccountVoices) {
         final voices = await binding.voices(
           apiKey: key,
           providerId: providerId,
+          model: model,
           get: voiceListGet,
           now: now,
         );

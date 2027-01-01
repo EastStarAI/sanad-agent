@@ -1,0 +1,280 @@
+{
+  "data": [
+    {
+      "id": "fish-audio/s3-pro",
+      "name": "Fish Audio: S3 Pro",
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "unknown"
+            },
+            "response_format": {
+              "type": "enum",
+              "values": [
+                "mp3",
+                "pcm"
+              ]
+            },
+            "speed": {
+              "type": "range",
+              "min": 0.5,
+              "max": 2
+            },
+            "instructions": {
+              "type": "unknown"
+            },
+            "timestamp_granularities": {
+              "type": "enum",
+              "values": [
+                "word"
+              ]
+            },
+            "stream_format": {
+              "type": "enum",
+              "values": [
+                "audio"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "google/gemini-2.5-flash-tts",
+      "name": "Google: Gemini 2.5 Flash TTS",
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": [
+                "Zephyr",
+                "Puck",
+                "Charon",
+                "Kore",
+                "Fenrir"
+              ]
+            },
+            "response_format": {
+              "type": "enum",
+              "values": [
+                "pcm",
+                "wav"
+              ]
+            },
+            "instructions": {
+              "type": "unknown"
+            },
+            "stream_format": {
+              "type": "enum",
+              "values": [
+                "audio",
+                "sse"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "heygen/heygen-voice-1",
+      "name": "HeyGen: HeyGen Voice",
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": [
+                "nadine",
+                "tabitha",
+                "bram"
+              ]
+            },
+            "response_format": {
+              "type": "enum",
+              "values": [
+                "pcm"
+              ]
+            },
+            "timestamp_granularities": {
+              "type": "enum",
+              "values": [
+                "word",
+                "character"
+              ]
+            },
+            "stream_format": {
+              "type": "enum",
+              "values": [
+                "audio"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "elevenlabs/eleven-v3",
+      "name": "ElevenLabs: Eleven v3",
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": [
+                "george",
+                "sarah",
+                "adam"
+              ]
+            },
+            "response_format": {
+              "type": "enum",
+              "values": [
+                "mp3",
+                "pcm"
+              ]
+            },
+            "speed": {
+              "type": "range",
+              "min": 0.7,
+              "max": 1.2
+            },
+            "timestamp_granularities": {
+              "type": "enum",
+              "values": [
+                "word",
+                "character"
+              ]
+            },
+            "stream_format": {
+              "type": "enum",
+              "values": [
+                "audio",
+                "sse"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "microsoft/mai-voice-2.1",
+      "name": "Microsoft AI: MAI-Voice-2.1",
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": [
+                "cs-CZ-Grant:MAI-Voice-2.1",
+                "cs-CZ-Harper:MAI-Voice-2.1",
+                "da-DK-Grant:MAI-Voice-2.1",
+                "da-DK-Harper:MAI-Voice-2.1"
+              ]
+            },
+            "response_format": {
+              "type": "enum",
+              "values": [
+                "mp3",
+                "pcm"
+              ]
+            },
+            "speed": {
+              "type": "range",
+              "min": 0.5,
+              "max": 2
+            },
+            "stream_format": {
+              "type": "enum",
+              "values": [
+                "audio"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "google/gemini-3.8-flash-lite-tts",
+      "name": "Google: Gemini 3.8 Flash Lite TTS",
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": [
+                "Zephyr",
+                "Puck",
+                "Charon",
+                "Kore",
+                "Fenrir"
+              ]
+            },
+            "response_format": {
+              "type": "enum",
+              "values": [
+                "pcm",
+                "wav"
+              ]
+            },
+            "instructions": {
+              "type": "unknown"
+            },
+            "stream_format": {
+              "type": "enum",
+              "values": [
+                "audio",
+                "sse"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "google/gemini-3.8-flash-tts",
+      "name": "Google: Gemini 3.8 Flash TTS",
+      "output_modalities": [
+        {
+          "type": "speech",
+          "supported_parameters": {
+            "voice": {
+              "type": "enum",
+              "values": [
+                "Zephyr",
+                "Puck",
+                "Charon",
+                "Kore",
+                "Fenrir"
+              ]
+            },
+            "response_format": {
+              "type": "enum",
+              "values": [
+                "pcm",
+                "wav"
+              ]
+            },
+            "instructions": {
+              "type": "unknown"
+            },
+            "stream_format": {
+              "type": "enum",
+              "values": [
+                "audio",
+                "sse"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

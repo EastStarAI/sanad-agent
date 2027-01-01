@@ -103,9 +103,16 @@ class _GeminiTtsBinding implements CloudTtsBinding {
       (voice == null || _voices.any((offered) => offered.id == voice));
 
   @override
+  Future<List<CloudTtsModel>> listedModels({
+    CloudTtsGet? get,
+    DateTime Function()? now,
+  }) async => _models;
+
+  @override
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,
+    String? model,
     CloudTtsGet? get,
     DateTime Function()? now,
   }) async => _voices;

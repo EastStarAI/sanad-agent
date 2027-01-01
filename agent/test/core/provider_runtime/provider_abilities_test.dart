@@ -204,6 +204,25 @@ void main() {
       }
     });
 
+    test('OpenRouter keeps chat and adds read-aloud on the cloud wire', () {
+      // Task 1393 (card 855): the present OpenRouter row reads text aloud.
+      final openrouter = ProviderRegistry.findByNameOrAlias('openrouter')!;
+      expect(openrouter.declaresChat, isTrue);
+      expect(openrouter.abilities, [
+        ProviderAbility.chat,
+        ProviderAbility.readAloud,
+      ]);
+      final readAloud = openrouter.abilityDeclarations.firstWhere(
+        (declaration) => declaration.ability == ProviderAbility.readAloud,
+      );
+      expect(readAloud.wire, 'cloud');
+      expect(readAloud.ability.executable, isTrue);
+      expect(openrouter.toPublicMap()['abilities'], [
+        {'ability': 'chat', 'wire': 'chat_completions', 'executable': true},
+        {'ability': 'read_aloud', 'wire': 'cloud', 'executable': true},
+      ]);
+    });
+
     test('the public template map carries the declarations additively', () {
       final map = ProviderRegistry.findByNameOrAlias('opencode-go')!
           .toPublicMap();

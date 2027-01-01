@@ -195,7 +195,8 @@ them and the Client voice list are later cards.
   `TtsException` (`code`, `message`).
 - `agent/lib/infrastructure/tts/cloud_tts_bindings.dart`,
   `gemini_tts_binding.dart`, `elevenlabs_tts_binding.dart`,
-  `cartesia_tts_binding.dart`, `cloud_tts_engine.dart` and
+  `cartesia_tts_binding.dart`, `openrouter_tts_binding.dart`,
+  `cloud_tts_engine.dart` and
   `read_aloud_source.dart` — the cloud voice binding interface/registry and
   shared helpers, one file per provider wire, its engine, and the stored voice
   choice; see [Cloud voice: Gemini](#cloud-voice-gemini-task-1374).
@@ -402,8 +403,9 @@ the 30 prebuilt voices are offered.
 `agent/lib/infrastructure/tts/cloud_tts_bindings.dart` owns the binding
 interface, the registry, and the shared bound-GET/cache and raw-PCM helpers;
 each provider wire lives in its own part file (`gemini_tts_binding.dart`,
-`elevenlabs_tts_binding.dart`, `cartesia_tts_binding.dart`), so adding a
-provider does not reopen the others. A binding describes one provider only:
+`elevenlabs_tts_binding.dart`, `cartesia_tts_binding.dart`,
+`openrouter_tts_binding.dart`), so adding a provider does not reopen the
+others. A binding describes one provider only:
 its pinned HTTPS origin,
 one POST request for one sentence (relative path, query, every header with the
 credential included, JSON body) and a decoder that turns the answer bytes into
@@ -529,3 +531,68 @@ leave the connection status untouched.
   Egyptian before other Arabic, then provider order; id, name,
   provider-stated language/accent tokens and gender only when stated. The
   engine refuses a voice that is not in that list before the paid POST.
+
+## Cloud voice: OpenRouter (task 1393)
+
+The official pages were read on **2027-01-01**:
+<https://openrouter.ai/docs/guides/overview/multimodal/tts>,
+<https://openrouter.ai/api/v1/audio/speech/models> (the public keyless speech
+catalog), <https://openrouter.ai/docs/api-reference/limits> and
+<https://openrouter.ai/docs/api-reference/errors>. No live or paid request was
+made; the offline fixture is
+`agent/test/tts/fixtures/openrouter_speech_models.json`.
+
+OpenRouter is not a new connection: the present `openrouter` row keeps chat and
+declares the ability `speech` (`read_aloud`, wire `cloud`) beside it, which is
+shown as Speech on that row. The binding is
+`agent/lib/infrastructure/tts/openrouter_tts_binding.dart`, one more part file
+with one binding object.
+
+**Raw 24 kHz mono 16-bit PCM only.** The page states 24 kHz mono for Gemini TTS
+(`wav`, 24 kHz mono) and for Azure MAI-Voice (`pcm`, 24 kHz mono), and 44.1 kHz
+mono for HeyGen Voice; it states no sample rate for any other model. Only the
+model families the page states give that PCM — `google/gemini-*-tts*` and
+`microsoft/mai-voice-2*` — are offered; every other model is hidden even when
+the catalog lists `pcm` for it. A model whose catalog entry lists no `pcm`, or
+names no voice, is hidden too.
+
+- **Request:** one `POST https://openrouter.ai/api/v1/audio/speech` with
+  `Authorization: Bearer <key>`, `Content-Type: application/json` and body
+  `model`, `input`, `voice`, `response_format: pcm`, `stream_format: audio`
+  and `output_delivery: stream` — the raw audio byte stream, never the signed
+  URL or the SSE framing. The answer must be a complete HTTP frame
+  (Content-Length reached or chunked end) and is read as raw PCM with no
+  container parser and no resampler, the same rule as ElevenLabs and Cartesia.
+- **Models:** `CloudTtsBinding.listedModels` reads OpenRouter's own public
+  speech models list (`GET /api/v1/audio/speech/models`) — keyless, so no
+  credential leaves with it — once per five minutes, and offers at most 8
+  models in list order. The build's fixed catalog (`models`, the seven models
+  that list names today) and the synchronous `offers` check cover the
+  page-stated families and the id shape, so a page-readiness check makes no
+  request.
+- **Voices per model:** the model entry's `supported_parameters.voice.values`
+  (the union of the per-endpoint lists, in endpoint order, when the model-level
+  parameter is `unknown` — the page warns one endpoint without a published list
+  hides the merged values). Voice ids are the list's ids; the only language
+  token is the Azure MAI-Voice locale prefix (`<locale>-<Name>:<Model>`) the
+  page states sets the voice's language, so an `ar-EG` voice ranks first, then
+  other `ar` voices, then provider order. A model that names no voice is not
+  offered. An unknown voice, or a model the list does not offer, is refused as
+  `failed` before the paid POST.
+- **Key check and failures:** the cheap key check is `GET /api/v1/key`
+  ("any API key", no credits). The page maps `401` to invalid credentials, `402`
+  to insufficient credits and `429` to rate limited; through the shared engine
+  `429` is `limit` and `401`/`402` are `failed` with the status in the message
+  and never the key. A cut raw answer fails with no second POST.
+
+### No OpenAI voice (task 1393)
+
+Checked first on **2027-01-01**:
+<https://developers.openai.com/api/docs/models/gpt-4o-mini-tts> and
+<https://developers.openai.com/api/docs/deprecations>. `gpt-4o-mini-tts` (with
+its snapshots) and `tts-1`/`tts-1-hd` are **Deprecated**, shut down on
+**2027-01-06**, and the listed replacement (`gpt-realtime-2.1-mini`) is a
+Realtime API model that the deprecations page states **cannot run on
+`/v1/audio/speech`**. The model catalog names no other speech-generation model
+on that endpoint. No OpenAI voice binding is built; the deprecation date and
+this fact are recorded here instead.
