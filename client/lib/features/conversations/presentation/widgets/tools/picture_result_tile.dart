@@ -8,6 +8,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/presentation/utils/tool_presentation_helper.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/conversation_image_catalog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/media/image_lightbox.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/generic_tool_tile.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// Generated pictures of one run, standing outside every tool group.
@@ -33,11 +34,15 @@ class GeneratedPicturesTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final pictures = [
       for (final event in events)
-        if (!event.isError) event,
+        if (!event.isError && event.status != EventStatus.cancelled) event,
     ];
     final failures = [
       for (final event in events)
         if (event.isError) event,
+    ];
+    final cancelled = [
+      for (final event in events)
+        if (event.status == EventStatus.cancelled) event,
     ];
     final columns = pictures.length > 1 ? 2 : 1;
     return Padding(
@@ -72,6 +77,12 @@ class GeneratedPicturesTile extends StatelessWidget {
               key: ValueKey('generated_picture_error_${event.id}'),
               padding: const EdgeInsets.only(top: 8),
               child: _GeneratedFailureTile(event: event),
+            ),
+          for (final event in cancelled)
+            Padding(
+              key: ValueKey('generated_picture_cancelled_${event.id}'),
+              padding: const EdgeInsets.only(top: 8),
+              child: GenericToolTile(event: event),
             ),
         ],
       ),

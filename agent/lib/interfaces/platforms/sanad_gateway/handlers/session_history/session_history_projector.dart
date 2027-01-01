@@ -96,6 +96,9 @@ class SessionHistoryProjector {
     final activeToolBackgroundMove = Map<String, dynamic>.from(
       activeContinuation['tool_background_move'] as Map? ?? const {},
     );
+    final activeToolProgress = Map<String, dynamic>.from(
+      activeContinuation['executing_tool_progress'] as Map? ?? const {},
+    );
     for (
       var messageIndex = 0;
       messageIndex < persistedMessages.length;
@@ -261,6 +264,12 @@ class SessionHistoryProjector {
             'workspace_relative_path': ?workspaceRelativePath,
             if (isExecuting && activeToolBackgroundMove[toolCall.id] == false)
               'background_move': false,
+            // Additive evidence that this running call really began executing
+            // after its permission gate, so a reopened turn reserves its frame.
+            if (isExecuting &&
+                (activeToolProgress[toolCall.id] as Map?)?['execution_started'] ==
+                    true)
+              'execution_started': true,
             if (message.metadata?['context_usage'] != null)
               'context_usage': message.metadata!['context_usage'],
             'created_at': toolCreatedAt,

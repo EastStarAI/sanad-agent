@@ -112,6 +112,13 @@ class GenerateImageHandler {
       );
     }
 
+    // The call's own permission gate has passed (or was never needed): the
+    // picture really begins here. This additive progress is the Client's
+    // positive evidence to reserve the loading frame.
+    permissionContext.onExecutionProgress?.call({
+      'tool_name': 'generate_image',
+      'execution_started': true,
+    });
     final stopwatch = Stopwatch()..start();
     ImageGenerationOutcome outcome;
     var requestSent = false;
@@ -125,6 +132,7 @@ class GenerateImageHandler {
         onRequestSent: () {
           permissionContext.onExecutionProgress?.call({
             'tool_name': 'generate_image',
+            'execution_started': true,
             'request_sent': true,
           });
           requestSent = true;

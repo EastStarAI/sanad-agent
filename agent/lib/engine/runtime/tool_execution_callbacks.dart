@@ -23,6 +23,9 @@ typedef ToolEventCallback =
       // Additive start-event permission: false when this turn may not move a
       // background-capable call; absent means allowed.
       bool? backgroundMove,
+      // Additive execution evidence: true when the call really began running
+      // (its permission gate passed or it needed none).
+      bool? executionStarted,
     });
 
 abstract interface class TypedToolExecutionCallbacks {

@@ -698,39 +698,48 @@ void main() {
   });
 
   group('generate_image stands outside the tool group', () {
-    test('a generated picture is its own item and leaves the tool group title', () {
+    test('ordinary tools group as if generated calls were absent', () {
       final items = projectConversationTimeline([
         _tool('read', 'file_read'),
         _generateImage('gen-1'),
         _tool('shell', 'shell_execute'),
       ]);
 
-      expect(items, hasLength(3));
-      expect(items[0].isToolGroup, isFalse);
-      expect(items[0].event.id, 'read');
-      expect(items[1].isToolGroup, isFalse);
+      expect(items, hasLength(2));
+      expect(items[0].isToolGroup, isTrue);
+      expect(items[0].events.map((event) => event.id), ['read', 'shell']);
+      expect(items[0].toolSummary!.toolCounts.keys, isNot(contains('generate image')));
       expect(items[1].isGeneratedPictures, isTrue);
       expect(items[1].events.map((event) => event.id), ['gen-1']);
-      expect(items[2].isGeneratedPictures, isFalse);
-      expect(items[2].event.id, 'shell');
-      expect(items.every((item) => item.toolSummary == null), isTrue);
-      expect(items.every((item) => !item.isToolGroup), isTrue);
     });
 
-    test('consecutive generated pictures share one item in call order', () {
+    test('interleaved generated calls collect in call order beside the one group', () {
       final items = projectConversationTimeline([
-        _tool('read', 'file_read'),
         _generateImage('gen-1'),
-        _generateImage('gen-2', status: EventStatus.running),
-        _generateImage('gen-3'),
+        _tool('read', 'file_read'),
+        _generateImage('gen-2'),
         _tool('shell', 'shell_execute'),
+        _generateImage('gen-3'),
       ]);
 
-      expect(items, hasLength(3));
-      expect(items[0].events.map((event) => event.id), ['read']);
+      expect(items, hasLength(2));
+      expect(items[0].isToolGroup, isTrue);
+      expect(items[0].events.map((event) => event.id), ['read', 'shell']);
       expect(items[1].isGeneratedPictures, isTrue);
       expect(items[1].events.map((event) => event.id), ['gen-1', 'gen-2', 'gen-3']);
-      expect(items[2].events.map((event) => event.id), ['shell']);
+    });
+
+    test('view_image and file_read keep their shared group around a generated call', () {
+      final items = projectConversationTimeline([
+        _tool('view', 'view_image'),
+        _generateImage('gen-1'),
+        _tool('read', 'file_read'),
+      ]);
+
+      expect(items, hasLength(2));
+      expect(items[0].isToolGroup, isTrue);
+      expect(items[0].events.map((event) => event.id), ['view', 'read']);
+      expect(items[1].isGeneratedPictures, isTrue);
     });
 
     test('a failed generated picture stays outside too and keeps its place', () {
@@ -746,24 +755,40 @@ void main() {
       expect(items.single.events[1].isError, isTrue);
     });
 
-    test('a generated picture awaiting permission stays in the tool group as today', () {
-      final waiting = _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1');
+    test('a running generated call needs positive execution evidence, not a missing card', () {
+      final start = _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1', executionStarted: false);
+      final started = _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1', executionStarted: true);
       final shell = _tool('shell', 'shell_execute');
-      final items = projectConversationTimeline(
-        [shell, waiting],
+
+      final before = projectConversationTimeline([shell, start]);
+      expect(before.single.isToolGroup, isTrue);
+      expect(before.single.events.map((event) => event.id), ['shell', 'gen-1']);
+
+      final asAsk = projectConversationTimeline(
+        [shell, start],
         pendingCards: [_permissionCard('req-1', toolCallId: 'call-gen-1')],
       );
+      expect(asAsk.where((item) => item.isGeneratedPictures), isEmpty);
+      expect(asAsk[0].events.map((event) => event.id), ['shell', 'gen-1']);
 
-      expect(items[0].isToolGroup, isTrue);
-      expect(items[0].events.map((event) => event.id), ['shell', 'gen-1']);
-      expect(items.where((item) => item.isGeneratedPictures), isEmpty);
-      expect(items[1].isPendingCards, isTrue);
+      final executing = projectConversationTimeline([shell, started]);
+      expect(executing, hasLength(2));
+      expect(executing[0].events.map((event) => event.id), ['shell']);
+      expect(executing[1].isGeneratedPictures, isTrue);
+      expect(executing[1].events.map((event) => event.id), ['gen-1']);
+    });
 
-      final allowed = projectConversationTimeline(
-        [_tool('shell', 'shell_execute'), _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1')],
-        previousItems: items,
-      );
-      expect(allowed.where((item) => item.isGeneratedPictures), hasLength(1));
+    test('a cancelled generated call keeps its outside place without moving siblings', () {
+      final items = projectConversationTimeline([
+        _generateImage('gen-1'),
+        _generateImage('gen-2', status: EventStatus.cancelled),
+        _generateImage('gen-3'),
+      ]);
+
+      expect(items, hasLength(1));
+      expect(items.single.isGeneratedPictures, isTrue);
+      expect(items.single.events.map((event) => event.id), ['gen-1', 'gen-2', 'gen-3']);
+      expect(items.single.events[1].status, EventStatus.cancelled);
     });
 
     test('history events with a string input project the same as live ones', () {
@@ -777,6 +802,25 @@ void main() {
       expect(liveItems.single.isGeneratedPictures, isTrue);
       expect(historyItems.single.events.single.id, liveItems.single.events.single.id);
     });
+
+    test('a reopened running call carrying the history marker reserves its frame', () {
+      final items = projectConversationTimeline([
+        _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1', executionStarted: true),
+      ], includeActivityItem: false);
+
+      expect(items.where((item) => item.isGeneratedPictures), hasLength(1));
+    });
+
+    test('a reopened cancelled call stays outside like the live one', () {
+      final items = projectConversationTimeline([
+        _generateImage('gen-1'),
+        _generateImage('gen-2', status: EventStatus.cancelled),
+      ], includeActivityItem: false);
+
+      expect(items, hasLength(1));
+      expect(items.single.isGeneratedPictures, isTrue);
+      expect(items.single.events.map((event) => event.id), ['gen-1', 'gen-2']);
+    });
   });
 }
 
@@ -787,6 +831,7 @@ CanonicalEvent _generateImage(
   String? error,
   Map<String, dynamic>? input,
   String? rawInput,
+  bool executionStarted = true,
 }) {
   return CanonicalEvent(
     id: id,
@@ -808,6 +853,7 @@ CanonicalEvent _generateImage(
           'availability': 'available',
         },
       if (error != null) 'isError': true,
+      if (status == EventStatus.running && executionStarted) 'execution_started': true,
     },
     timestamp: DateTime.utc(2026, 12, 31),
   );

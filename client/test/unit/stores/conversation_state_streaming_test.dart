@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/data/mappers/tool_execution_started_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
 
 void main() {
@@ -267,4 +268,40 @@ void main() {
       },
     );
   });
+
+  test('an additive execution_started event folds into the running tool row', () {
+    final state = ConversationState();
+    final ts = DateTime.utc(2026, 12, 31);
+    final live = toolExecutionStartedEvent(
+      const {
+        'session_id': 'session-1',
+        'tool_call_id': 'call-1',
+        'tool': 'generate_image',
+        'run_id': 'run-1',
+      },
+    );
+    expect(live, isNotNull);
+    expect(live!.id, 'tool_call-1');
+    expect(live.status, EventStatus.running);
+    expect(live.tool?['execution_started'], isTrue);
+
+    state.apply(
+      CanonicalEvent(
+        id: 'tool_call-1',
+        kind: EventKind.toolCall,
+        status: EventStatus.running,
+        text: '',
+        tool: {'name': 'generate_image', 'input': '{"prompt":"forest"}'},
+        toolCallId: 'call-1',
+        sessionId: 'session-1',
+        timestamp: ts,
+      ),
+    );
+    state.apply(live);
+    final row = state.events.single;
+    expect(row.tool?['execution_started'], isTrue);
+    expect(row.tool?['input'], '{"prompt":"forest"}');
+    expect(row.status, EventStatus.running);
+  });
+
 }

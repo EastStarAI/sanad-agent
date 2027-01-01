@@ -394,4 +394,52 @@ void main() {
     );
     expect(allowedRow.containsKey('background_move'), isFalse);
   });
+
+  test('projects additive execution_started on a running call with progress evidence', () {
+    const projector = SessionHistoryProjector(toolCallOriginLookup: _noToolOrigin);
+    Map<String, dynamic> project(Map<String, dynamic> progress) {
+      final projection = projector.project(
+        sessionId: 'session-1',
+        persistedMessages: [
+          PersistedMessage(
+            rowId: 1,
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'Running',
+              toolCalls: [
+                ToolCall(
+                  id: 'call-1',
+                  name: 'generate_image',
+                  arguments: const {'prompt': 'forest'},
+                ),
+              ],
+            ),
+          ),
+        ],
+        followingMessage: null,
+        baseTime: DateTime.utc(2026, 12, 23, 10),
+        sessionMetadata: null,
+        activeContinuation: {
+          'currently_executing_tools': ['call-1'],
+          'executing_tool_progress': {'call-1': progress},
+        },
+      );
+      return projection.messages.singleWhere((entry) => entry['type'] == 'tool_use');
+    }
+
+    final started = project(const {
+      'tool_name': 'generate_image',
+      'execution_started': true,
+    });
+    expect(started['status'], 'running');
+    expect(started['execution_started'], isTrue);
+
+    final awaiting = project(const {
+      'tool_name': 'generate_image',
+      'request_sent': true,
+    });
+    expect(awaiting['status'], 'running');
+    expect(awaiting.containsKey('execution_started'), isFalse);
+  });
+
 }

@@ -80,6 +80,7 @@ CanonicalEvent _generateImage(
   String? rawInput,
   int width = 1536,
   int height = 1024,
+  bool executionStarted = true,
 }) => CanonicalEvent(
   id: id,
   toolCallId: toolCallId,
@@ -93,6 +94,7 @@ CanonicalEvent _generateImage(
     if (status == EventStatus.done) 'output': 'Generated image (${width}×$height, image/png, quality low, size $size).',
     if (status == EventStatus.done) 'media': {..._media(mediaChar), 'width': width, 'height': height},
     if (error != null) 'isError': true,
+    if (status == EventStatus.running && executionStarted) 'execution_started': true,
   },
   timestamp: DateTime.utc(2026, 12, 31),
 );
@@ -474,18 +476,70 @@ void main() {
     expect(find.byKey(const ValueKey('generated_picture_loading_gen-2')), findsNothing);
   });
 
-  testWidgets('a waiting permission keeps the tool group as today and shows no frame', (tester) async {
-    final messages = [
-      _user('user-1', 'draw me a forest'),
-      _tool('shell', 'shell_execute'),
-      _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1'),
-    ];
-    await pumpTimeline(tester, messages, pending: [_permission('perm-1', 'call-gen-1')], size: const Size(390, 1400));
+  testWidgets('start, ask, allow: no frame before execution evidence, then the frame outside', (tester) async {
+    final user = _user('user-1', 'draw me a forest');
+    final shell = _tool('shell', 'shell_execute');
+    final start = _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1', executionStarted: false);
+    await pumpTimeline(
+      tester,
+      [user, shell, start],
+      pending: [_permission('perm-1', 'call-gen-1')],
+      size: const Size(390, 1400),
+    );
     await pumpFrames(tester);
 
     expect(find.byKey(const ValueKey('pending_card:perm-1')), findsOneWidget);
     expect(find.byType(ToolGroupTile), findsOneWidget);
     expect(find.byType(GeneratedPicturesTile), findsNothing);
+    expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsNothing);
+
+    // The card is answered but no execution evidence has arrived yet: still no
+    // frame, so a denial can never flash one.
+    await tester.runAsync(() async {
+      final ready = inputCubit.stream.firstWhere(
+        (s) => s.effectivePendingSuspendedRequests.isEmpty,
+      );
+      sessionMessagesCubit.emitState(
+        SessionMessagesState(
+          activeSessionId: 'session-1',
+          messages: [user, shell, start],
+          nextMessageProviderId: 'p1',
+          nextMessageModel: 'm1',
+        ),
+      );
+      await ready;
+    });
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsNothing);
+    expect(find.byType(GeneratedPicturesTile), findsNothing);
+
+    // Positive execution evidence folds into the running call.
+    messagesController.add([
+      user,
+      shell,
+      _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1', executionStarted: true),
+    ]);
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsOneWidget);
+    expect(find.byType(GeneratedPicturesTile), findsOneWidget);
+    expect(find.byType(ToolGroupTile), findsNothing, reason: 'only the ordinary shell call is left');
+
+    messagesController.add([user, shell, _generateImage('gen-1', mediaChar: 'a')]);
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('generated_picture_gen-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsNothing);
+  });
+
+  testWidgets('start, ask, deny: no frame ever appears and the refusal stands outside', (tester) async {
+    final user = _user('user-1', 'draw me a forest');
+    final start = _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1', executionStarted: false);
+    await pumpTimeline(
+      tester,
+      [user, start],
+      pending: [_permission('perm-1', 'call-gen-1')],
+      size: const Size(390, 1400),
+    );
+    await pumpFrames(tester);
     expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsNothing);
 
     await tester.runAsync(() async {
@@ -495,7 +549,7 @@ void main() {
       sessionMessagesCubit.emitState(
         SessionMessagesState(
           activeSessionId: 'session-1',
-          messages: messages,
+          messages: [user, start],
           nextMessageProviderId: 'p1',
           nextMessageModel: 'm1',
         ),
@@ -503,9 +557,105 @@ void main() {
       await ready;
     });
     await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsNothing);
+
+    messagesController.add([
+      user,
+      _generateImage('gen-1', status: EventStatus.error, error: 'Permission to generate an image was denied.'),
+    ]);
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsNothing);
+    expect(find.byKey(const ValueKey('generated_picture_error_gen-1')), findsOneWidget);
+    expect(find.textContaining('Permission to generate an image was denied'), findsOneWidget);
+  });
+
+  testWidgets('no ask: the frame waits for the execution evidence', (tester) async {
+    final user = _user('user-1', 'draw me a forest');
+    final start = _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1', executionStarted: false);
+    await pumpTimeline(tester, [user, start]);
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsNothing);
+    expect(find.byType(GeneratedPicturesTile), findsNothing);
+
+    messagesController.add([
+      user,
+      _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1', executionStarted: true),
+    ]);
+    await pumpFrames(tester);
     expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsOneWidget);
-    expect(find.byType(ToolGroupTile), findsNothing);
     expect(find.byType(GeneratedPicturesTile), findsOneWidget);
+  });
+
+  testWidgets('opening a turn that already runs with the history marker reserves the frame', (tester) async {
+    await pumpTimeline(tester, [
+      _user('user-1', 'draw me a forest'),
+      _generateImage('gen-1', status: EventStatus.running, toolCallId: 'call-gen-1', executionStarted: true),
+    ]);
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('generated_picture_loading_gen-1')), findsOneWidget);
+    expect(find.byType(GeneratedPicturesTile), findsOneWidget);
+  });
+
+  testWidgets('a cancelled call stays outside with no spinner, its text and unmoved siblings', (tester) async {
+    CanonicalEvent cancelled() => CanonicalEvent(
+      id: 'gen-2',
+      toolCallId: 'call-gen-2',
+      kind: EventKind.toolCall,
+      status: EventStatus.cancelled,
+      sessionId: 'session-1',
+      tool: {
+        'name': 'generate_image',
+        'input': jsonEncode({'prompt': 'a quiet forest', 'size': 'landscape'}),
+        'output': 'Image generation was cancelled before a request was sent.',
+      },
+      timestamp: DateTime.utc(2026, 12, 31),
+    );
+    await pumpTimeline(
+      tester,
+      [_generateImage('gen-1', mediaChar: 'a'), cancelled(), _generateImage('gen-3', mediaChar: 'c')],
+    );
+    await tester.pumpAndSettle();
+
+    final first = tester.getRect(find.byKey(const ValueKey('generated_picture_gen-1')));
+    final third = tester.getRect(find.byKey(const ValueKey('generated_picture_gen-3')));
+    expect(third.center.dy, closeTo(first.center.dy, 1), reason: 'the other pictures do not move');
+    expect(find.byKey(const ValueKey('generated_picture_loading_gen-2')), findsNothing);
+    expect(find.byKey(const ValueKey('generated_picture_gen-2')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('generated_picture_cancelled_gen-2')),
+        matching: find.textContaining('cancelled before a request was sent'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(GeneratedPicturesTile), findsOneWidget);
+  });
+
+  testWidgets('mixed ordinary tools and a generated picture: group keeps title and count', (tester) async {
+    await pumpTimeline(tester, [
+      _user('user-1', 'look and draw'),
+      CanonicalEvent(
+        id: 'view-1',
+        kind: EventKind.toolCall,
+        status: EventStatus.done,
+        sessionId: 'session-1',
+        tool: {'name': 'view_image', 'media': _media('a'), 'output': 'viewed'},
+        timestamp: DateTime.utc(2026, 12, 31, 0, 1),
+      ),
+      _generateImage('gen-1', mediaChar: 'b'),
+      _tool('read', 'file_read'),
+    ]);
+    await tester.pumpAndSettle();
+
+    final group = tester.widget<ToolGroupTile>(find.byType(ToolGroupTile));
+    expect(group.item.events.map((event) => event.id), ['view-1', 'read']);
+    expect(group.item.toolSummary!.toolCounts.keys, isNot(contains('generate image')));
+    expect(find.byKey(const ValueKey('tool_group_thumbnail_gen-1')), findsNothing);
+    expect(find.byType(GeneratedPicturesTile), findsOneWidget);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('generated_picture_gen-1'))).top,
+      greaterThanOrEqualTo(tester.getRect(find.byType(ToolGroupTile)).bottom),
+    );
   });
 
   testWidgets('a streaming update of the reply does not load a picture again', (tester) async {

@@ -243,12 +243,13 @@ List<ConversationTimelineItem> projectConversationTimeline(
     }
 
     if (event.kind == EventKind.toolCall) {
+      // Generated calls are no boundary for the ordinary group: the turn's
+      // ordinary calls group exactly as if the generated ones were absent,
+      // while the generated calls of the turn collect in call order.
       if (_isGeneratedPicture(event, cardsByCallId)) {
-        flushTools();
         generatedRun.add(event);
         continue;
       }
-      flushGeneratedPictures();
       toolRun.add(event);
       if (event.toolCallId case final callId? when callId.isNotEmpty) {
         runCallIds.add(callId);
@@ -299,21 +300,38 @@ int lastUserTimelineItemIndex(List<ConversationTimelineItem> items) {
 }
 
 /// Whether [event] is a generated picture that stands outside every tool
-/// group: a `generate_image` call that already passed its permission gate.
+/// group.
 ///
-/// A call whose suspension still waits for the user stays in the tool run as
-/// it does today, so no picture frame appears before the user allowed it.
+/// A running call stands outside only on positive evidence that it really
+/// began executing (its permission gate passed or it needed none): the
+/// Agent's additive `execution_started` marker, never the mere absence of a
+/// waiting card, so no frame appears before the user allowed it. A call whose
+/// suspension still waits for the user stays in the tool run as today. A
+/// terminal call (picture, failed, or cancelled) keeps its outside place so
+/// cancellation never moves it back among the ordinary tools.
 bool _isGeneratedPicture(
   CanonicalEvent event,
   Map<String, List<DeviceSuspendedRequest>> pendingByCallId,
 ) {
   if (event.kind != EventKind.toolCall) return false;
-  if (ToolPresentationHelper.resolveToolCall(event).name != 'generate_image') return false;
-  final callId = event.toolCallId;
-  if (callId != null && (pendingByCallId[callId]?.isNotEmpty ?? false)) return false;
-  return event.status == EventStatus.running ||
-      event.isError ||
-      event.viewImageMedia != null;
+  if (ToolPresentationHelper.resolveToolCall(event).name != 'generate_image') {
+    return false;
+  }
+  switch (event.status) {
+    case EventStatus.cancelled:
+    case EventStatus.error:
+      return true;
+    case EventStatus.done:
+      return event.viewImageMedia != null;
+    case EventStatus.running:
+      if (event.tool?['execution_started'] != true) return false;
+      final callId = event.toolCallId;
+      if (callId != null &&
+          (pendingByCallId[callId]?.isNotEmpty ?? false)) {
+        return false;
+      }
+      return true;
+  }
 }
 
 /// The tool output carried by a machine-origin background result entry.

@@ -395,8 +395,27 @@ class ToolCallRunner {
                   onExecutionProgress: onProgress,
                 ),
               ),
-              onForegroundProgress: (progress) => checkpointCoordinator
-                  .saveExecutingToolProgress(toolCall.id, progress),
+              onForegroundProgress: (progress) {
+                checkpointCoordinator.saveExecutingToolProgress(
+                  toolCall.id,
+                  progress,
+                );
+                if (progress['execution_started'] == true &&
+                    onToolEvent != null) {
+                  unawaited(
+                    emitEvent(
+                      cancellationScope,
+                      emit: () => onToolEvent(
+                        toolName: toolCall.name,
+                        isError: false,
+                        isStart: false,
+                        toolRunId: toolCall.id,
+                        executionStarted: true,
+                      ),
+                    ),
+                  );
+                }
+              },
             );
             lateResult = execution.result;
             movedTask = execution.moved;

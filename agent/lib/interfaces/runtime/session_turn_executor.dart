@@ -377,6 +377,7 @@ class SessionTurnExecutor {
         String? errorCode,
         Map<String, dynamic>? background,
         bool? backgroundMove,
+        bool? executionStarted,
       }) async {
         await _events.emitToolEvent(
           owner: owner,
@@ -395,6 +396,7 @@ class SessionTurnExecutor {
           errorCode: errorCode,
           background: background,
           backgroundMove: backgroundMove,
+          executionStarted: executionStarted,
           onResetFullContent: fullContent.clear,
         );
         startTitleOnce();

@@ -147,9 +147,18 @@ This contract applies to `client/lib/features/conversations/presentation/`.
   at most once; a tap opens the conversation viewer at that picture. A failed
   call shows the localized failure title (`imageGenerationFailed`) above its
   error message under the pictures with no frame, and the model-directed
-  follow-up sentence the Agent appends for refusals is not shown as user copy; a
-  call awaiting permission stays in the tool group as today with no frame. Live
-  and history rows project the same.
+  follow-up sentence the Agent appends for refusals is not shown as user copy. A
+  running call reserves the frame only on positive execution evidence (the
+  additive `tool_execution_started` event folded into the running row, or the
+  `execution_started` marker on a running history row), never on the mere
+  absence of a waiting card, so a call awaiting permission stays in the tool
+  group as today with no frame and an older Agent keeps that row until the
+  picture arrives. The ordinary tools of a turn group exactly as if the
+  generated calls were absent (title, count, thumbnails, no automatic opening),
+  the generated calls of the turn collect in call order in one outside item, and
+  a cancelled call keeps its outside place with no spinner, its present
+  cancelled text, and the other pictures unmoved. Live and history rows project
+  the same.
 - A file path on a tool row (read, write or edit; grouped or standalone) opens the right panel's file tab through the same workspace-relative identity as the Files tree: `workspaceRelativePath` maps an Agent-reported absolute workspace path onto the tree's relative key, and nothing else is rewritten. The path is untrusted conversation text that only the viewer's request carries to the Agent, so a path outside the workspace is passed unchanged and refused by the Agent, never rebased locally. The row keeps its own actions (Markdown toggle, read-view switch, copy) and the open action is an explicit control beside the path, present only when the row names a path and a panel is reachable; the info line stays LTR in an RTL conversation.
 - The composer chip, the composer actions, and the right panel's Details row name one model route through the shared `modelRouteLabel` (`utils/provider_route_label.dart`): the same provider display-name projection, with the provider prefix and any route segment stripped. No surface re-implements the label.
 - One image viewer (`showImageLightbox` in `widgets/media/image_lightbox.dart`, opened through `showConversationImageLightbox` in `widgets/media/conversation_image_catalog.dart`) serves tool media cards and user image attachments. Its list is the conversation's pictures in conversation order, derived from the session's events by `ConversationImageCatalog` and published by `ConversationImageCatalogHost` around the timeline — never from the mounted cards, because the message list builds rows lazily. A gallery or attachment grid owns no viewer list of its own: each card opens the viewer at its own picture, and only the shown picture and its two neighbours start a load, through the same loaders the cards use, while the counter shows the full count at once. The viewer is a full-window surface on the app's window glass (`AppGlass.dialogFilter` and the theme's dialog surface alpha, no inset or rounded box) with its controls inside the safe area; Escape, the close button, the system back gesture, and a tap beside the picture close it. Navigation stops at the ends (no wrap), previous/next follow reading direction (next on the left in RTL), each arrow always paints pointing at its own screen edge (never mirrored by the reading direction) and an arrow key does what the arrow on that side does. Swipe drags the picture along the reading direction and respects it; a zoomed picture (pinch or double tap) pans instead, and the zoom resets when the picture changes. Arrows and the counter are hidden for a single image, and the Driver keys `lightbox_prev`, `lightbox_next`, `lightbox_download`, `lightbox_counter`, and `lightbox_download_message` stay stable alongside the existing dialog and close keys.

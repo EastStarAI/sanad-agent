@@ -19,6 +19,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/notifications/session_notification_switch.dart';
 
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
@@ -423,8 +424,35 @@ class SuspendedResumeService {
               String? errorCode,
               Map<String, dynamic>? background,
               bool? backgroundMove,
+              bool? executionStarted,
             }) async {
               if (!canPublish()) return;
+              if (executionStarted == true) {
+                await emitResponse(
+                  GatewayResponse(
+                    sessionId: checkpoint.sessionId,
+                    message: Message(
+                      role: MessageRole.tool,
+                      metadata: {
+                        'canonical_event_type':
+                            CanonicalEventTypes.toolExecutionStarted,
+                        'canonical_payload': {
+                          'session_id': checkpoint.sessionId,
+                          'tool': toolName,
+                          'tool_call_id': toolRunId ?? checkpoint.toolCallId,
+                          'run_id': ownerRunId,
+                        },
+                      },
+                    ),
+                    isComplete: false,
+                    runId: ownerRunId,
+                    modelStepId: agentRunner.currentModelStepId,
+                    toolCallId: toolRunId ?? checkpoint.toolCallId,
+                    toolName: toolName,
+                  ),
+                );
+                return;
+              }
               await emitResponse(
                 GatewayResponse(
                   sessionId: checkpoint.sessionId,

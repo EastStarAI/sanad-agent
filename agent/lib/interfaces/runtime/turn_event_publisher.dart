@@ -57,9 +57,43 @@ class TurnEventPublisher {
     String? errorCode,
     Map<String, dynamic>? background,
     bool? backgroundMove,
+    bool? executionStarted,
     required void Function() onResetFullContent,
   }) async {
     if (!ownsRun(owner) || !owner.cancellationScope.isPublicationOpen) {
+      return;
+    }
+    if (executionStarted == true) {
+      // Additive evidence that the call really began running after its own
+      // permission gate. An older Client ignores the unknown event type.
+      emitResponse(
+        GatewayResponse(
+          sessionId: event.sessionId,
+          platformId: event.platformId,
+          message: Message(
+            role: MessageRole.tool,
+            metadata: {
+              'canonical_event_type': CanonicalEventTypes.toolExecutionStarted,
+              'canonical_payload': {
+                'session_id': event.sessionId,
+                'tool': toolName,
+                'tool_call_id': toolRunId,
+                'run_id': owner.runId,
+                'turn_id': owner.turnId,
+                'model_step_id': owner.agentRunner.currentModelStepId,
+              },
+            },
+          ),
+          isComplete: false,
+          runId: owner.runId,
+          turnId: owner.turnId,
+          modelStepId: owner.agentRunner.currentModelStepId,
+          toolCallId: toolRunId,
+          toolName: toolName,
+          isToolUse: false,
+          isToolResult: false,
+        ),
+      );
       return;
     }
     final sessionManager = getIt<SessionManager>();

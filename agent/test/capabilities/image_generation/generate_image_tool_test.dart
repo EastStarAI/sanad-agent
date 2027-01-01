@@ -282,7 +282,12 @@ void main() {
     expect(binding.requests.single.quality, ImageGenerationQuality.low);
     expect(binding.requests.single.size, ImageGenerationSize.square);
     expect(progress, [
-      {'tool_name': 'generate_image', 'request_sent': true},
+      {'tool_name': 'generate_image', 'execution_started': true},
+      {
+        'tool_name': 'generate_image',
+        'execution_started': true,
+        'request_sent': true,
+      },
     ]);
 
     expect(result.blocks, hasLength(2));

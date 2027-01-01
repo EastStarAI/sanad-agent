@@ -108,6 +108,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
         'input': row['input'] ?? metadata['input'] ?? toolMetadata?['input'],
         'workspace_relative_path': row['workspace_relative_path'],
         'status': row['status'] ?? metadata['status'],
+        if (row['execution_started'] != null)
+          'execution_started': row['execution_started'],
       },
       'tool_result' => <String, dynamic>{
         'tool': row['tool'] ?? _historyToolName(metadata['tool']) ?? toolMetadata,
@@ -409,6 +411,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
             'input': event['input'],
             if (event['workspace_relative_path'] is String)
               'workspace_relative_path': event['workspace_relative_path'],
+            if (event['execution_started'] == true) 'execution_started': true,
           },
           timestamp: timestamp,
           sessionId: sessionId,
