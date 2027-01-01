@@ -34,6 +34,17 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$TARGET" ] || die "--target is required (macos-arm64, macos-x64, linux-x64, linux-arm64)"
 [ -f "$PINS" ] || die "missing pins.txt beside the build script"
+valid_pin_key() {
+  local key=$1 part IFS=/
+  [[ $key =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || return 1
+  for part in $key; do
+    [ "$part" != "." ] && [ "$part" != ".." ] || return 1
+  done
+}
+while IFS=$'\t' read -r pin_key _pin_sha _pin_url; do
+  [ -n "$pin_key" ] || continue
+  valid_pin_key "$pin_key" || die "unsafe pin key: $pin_key"
+done < <(grep -v '^#' "$PINS")
 
 HOST_OS=$(uname -s)
 HOST_ARCH=$(uname -m)
@@ -227,7 +238,17 @@ APP_DIR="$WORK/src/app" STAGE_DIR="$WORK/stage" CACHE_DIR="$WORK/cache" \
   "$HERE/eghelper.spec" > "$WORK/pyinstaller.log" 2>&1 || { tail -20 "$WORK/pyinstaller.log" >&2; die "PyInstaller failed"; }
 [ -x "$WORK/dist/eghelper/eghelper" ] || die "eghelper binary missing after PyInstaller"
 
-# 8. Package and check.
+# 8. Package and check. The helper's own licence and notice go in the top
+# folder beside manifest.json, before the manifest (and its file count).
+for name in LICENSE NOTICE; do
+  [ -f "$HERE/$name" ] || die "missing $name beside the build script"
+  cp "$HERE/$name" "$WORK/dist/eghelper/$name" || die "cannot stage $name"
+done
+mkdir -p "$WORK/dist/eghelper/licences"
+for name in COPYING COPYING.APACHE COPYING.BSD2 COPYING.UCD; do
+  [ -f "$ESRC/$name" ] || die "espeak source missing $name"
+  cp "$ESRC/$name" "$WORK/dist/eghelper/licences/$name" || die "cannot stage licences/$name"
+done
 "$VP" "$HERE/check_helper.py" manifest --dir "$WORK/dist/eghelper" --target "$TARGET" --version "$VERSION"
 ARCHIVE="$OUT/eghelper-$VERSION-$TARGET.tar.gz"
 rm -f "$ARCHIVE"

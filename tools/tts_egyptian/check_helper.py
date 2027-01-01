@@ -39,6 +39,16 @@ ARCH_CPU = {"macos-arm64": 0x0100000C, "macos-x64": 0x01000007}
 ENTRY = {"windows-x64": "eghelper.exe"}
 EXECUTABLES = {"windows-x64": ()}
 DEFAULT_EXECUTABLES = ("eghelper", "_internal/espeak/src/espeak-ng")
+# Top-folder files every archive must carry beside manifest.json, plus the
+# espeak-ng fork's own licence files in licences/.
+REQUIRED_FILES = (
+    "LICENSE",
+    "NOTICE",
+    "licences/COPYING",
+    "licences/COPYING.APACHE",
+    "licences/COPYING.BSD2",
+    "licences/COPYING.UCD",
+)
 
 SENTENCE = "\u0625\u0632\u064a\u0643 \u064a\u0627 \u0635\u0627\u062d\u0628\u064a\u060c \u0627\u0644\u0646\u0647\u0627\u0631\u062f\u0629 \u0627\u0644\u062c\u0648 \u062d\u0644\u0648 \u0641\u064a \u0627\u0644\u0642\u0627\u0647\u0631\u0629."
 SAMPLE_RATE = 24000
@@ -281,6 +291,9 @@ def verify_dir(root, manifest, target):
     entry = target_entry(target)
     if entry not in files:
         raise CheckError(f"entry {entry} is missing")
+    for rel in REQUIRED_FILES:
+        if rel not in files:
+            raise CheckError(f"required file is missing: {rel}")
     listed, links = {}, {}
     for item in manifest["files"]:
         rel = item["path"]
