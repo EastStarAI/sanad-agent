@@ -163,13 +163,13 @@ void main() {
       'image/jpeg',
       'image/webp',
     });
-    // Base64 length of the documented 20 MB inline-request ceiling plus the
-    // longest data-URL prefix.
-    expect(image.sourcePictureLimits!.maxEncodedDataUrlChars, 26666691);
+    const prompt = 'Make the background lighter "✨"';
+    const size = ImageGenerationSize.square;
+    const prefix = 'data:image/png;base64,';
     final outcome = await image.generateImage(
       ImageGenerationRequest(
-        prompt: 'Make the background lighter',
-        size: ImageGenerationSize.square,
+        prompt: prompt,
+        size: size,
         sourcePicture: ImageGenerationSourcePicture(
           dataUri: 'data:image/png;base64,$fakeGeneratedPngBase64',
         ),
@@ -181,7 +181,7 @@ void main() {
     final body = jsonDecode(sent.body) as Map<String, dynamic>;
     expect(body['model'], 'gemini-3.1-flash-lite-image');
     expect(body['input'], [
-      {'type': 'text', 'text': 'Make the background lighter'},
+      {'type': 'text', 'text': prompt},
       {
         'type': 'image',
         'mime_type': 'image/png',
@@ -192,6 +192,14 @@ void main() {
         ((body['input'] as List).last as Map<String, dynamic>)['data']
             as String;
     expect(base64.decode(sentData), base64.decode(fakeGeneratedPngBase64));
+    final budget = image.sourcePictureLimits!.requestDataUrlBudget!(
+      prompt,
+      size,
+    );
+    expect(
+      sent.bodyBytes.length + budget - prefix.length - sentData.length,
+      20000000,
+    );
     expect(body['response_format'], {
       'type': 'image',
       'aspect_ratio': '1:1',

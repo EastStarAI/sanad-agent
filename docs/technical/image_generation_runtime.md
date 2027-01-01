@@ -187,11 +187,13 @@ is the base64 payload without the `data:` prefix (the documented REST edit
 example on `ai.google.dev/gemini-api/docs/image-generation`, read
 2027-01-01). The model page for `gemini-3.1-flash-lite-image` states Image
 and Text inputs and Image + Text output (`/docs/models/gemini-3.1-flash-lite-image`,
-read 2027-01-01). Inline image data limits the whole request to 20 MB and
-the documented formats are PNG, JPEG, WebP, HEIC, and HEIF
-(`/docs/image-understanding`, read 2027-01-01); Sanad admission prepares
-PNG, JPEG, and WebP only, and the binding derives its data-URL ceiling from
-20,000,000 bytes, the stricter decimal reading of the documented total.
+read 2027-01-01). Google's image-specific guide limits the whole inline
+request to 20 MB and lists PNG, JPEG, WebP, HEIC, and HEIF
+(`/docs/image-understanding`, read 2027-01-01). Sanad accepts PNG, JPEG, and
+WebP only and applies that stricter image-specific limit rather than the
+100 MB generic inline limit (`/docs/file-input-methods`, read 2027-01-01).
+The 20,000,000-byte ceiling includes base64, the UTF-8 prompt, and the JSON
+envelope and is checked before paid approval.
 
 ## xAI API-key image binding
 
@@ -340,7 +342,8 @@ route, its generation field table carries no image field, and its OpenAI
 edit section documents multipart `image[]` uploads for that listed model
 (`opencode.ai/docs/console/api/images`, read 2027-01-01). `muse-image-2.0`
 is not listed on that route; the live model list describes it as an editing
-model but documents no endpoint or request shape for it
+model and provides the OpenAI Images base URL, but does not identify a
+concrete edit path or request shape for it
 (`GET https://opencode.ai/inference/v1/models`, read 2027-01-01). The
 documentation therefore does not state that the model and endpoint Sanad
 uses accept a source picture, so the capability stays false and the tool
@@ -424,8 +427,8 @@ binding states its own upload limits as `ImageGenerationSourcePictureLimits`
 takes PNG, JPEG, and WebP up to 20,971,520 data-URL characters and
 `CodexImageBinding` takes the same formats up to the data-URL length of the
 shared 20 MiB raw input ceiling. `GeminiImageBinding` takes PNG, JPEG, and
-WebP up to the data-URL length of its documented 20 MB inline ceiling (see
-its section). `XaiImageBinding` and `OpenRouterImageBinding` take the same
+WebP only when the complete encoded inline request fits 20 MB (see its
+section). `XaiImageBinding` and `OpenRouterImageBinding` take the same
 three formats up to the shared 20 MiB ceiling, as no service limit is
 documented for them. `OpenAiImageBinding` and `CodexImageBinding` return
 true and send one JSON POST to the edit address above with

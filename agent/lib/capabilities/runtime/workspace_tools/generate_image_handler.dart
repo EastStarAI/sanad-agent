@@ -115,7 +115,12 @@ class GenerateImageHandler {
           preserveBytes: true,
           uploadLimits: SourcePictureUploadLimits(
             mimeTypes: sourceLimits!.mimeTypes,
-            maxDataUrlChars: sourceLimits.maxEncodedDataUrlChars,
+            maxDataUrlChars:
+                sourceLimits.requestDataUrlBudget?.call(
+                  baseRequest.prompt,
+                  baseRequest.size,
+                ) ??
+                sourceLimits.maxEncodedDataUrlChars,
           ),
         );
         if (loaded is SourcePictureFailure) {

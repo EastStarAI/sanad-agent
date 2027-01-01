@@ -104,6 +104,10 @@ void main() {
       );
       expect(outcome, isA<ImageGenerationSuccess>());
       expect(sent.url.toString(), 'https://api.grok.com/v1/images/edits');
+      expect(sent.method, 'POST');
+      expect(sent.followRedirects, isFalse);
+      expect(sent.maxRedirects, 0);
+      expect(lowerHeaders(sent)['authorization'], 'Bearer $apiKey');
       expect(sent.body, isNot(contains(apiKey)));
       final body = jsonDecode(sent.body) as Map<String, dynamic>;
       expect(body, {

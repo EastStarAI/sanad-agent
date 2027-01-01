@@ -1,4 +1,5 @@
-import '../../../capabilities/image/image_policy.dart';
+import 'dart:convert';
+
 import '../provider_credential_service.dart';
 import '../provider_instance_repository.dart';
 import 'image_generation_binding.dart';
@@ -28,20 +29,53 @@ const String geminiImageSize = '1K';
 
 /// Inline image data limits the whole Interactions request to 20 MB
 /// (`ai.google.dev/gemini-api/docs/image-understanding`, read 2027-01-01).
-/// The binding derives its per-picture ceiling from 20,000,000 bytes, the
-/// stricter decimal reading of that documented total.
+/// Use the stricter decimal reading of that documented total.
 const int geminiImageInlineRequestLimitBytes = 20 * 1000 * 1000;
 
 /// Gemini documents PNG, JPEG, WebP, HEIC, and HEIF image inputs; Sanad
 /// source admission prepares PNG, JPEG, and WebP only, so those are the
 /// stated types here.
-final ImageGenerationSourcePictureLimits geminiImageSourcePictureLimits =
+const ImageGenerationSourcePictureLimits _sourcePictureLimits =
     ImageGenerationSourcePictureLimits(
-      mimeTypes: const {'image/png', 'image/jpeg', 'image/webp'},
-      maxEncodedDataUrlChars:
-          ImagePolicy.base64LengthForBytes(geminiImageInlineRequestLimitBytes) +
-          'data:image/webp;base64,'.length,
+      mimeTypes: {'image/png', 'image/jpeg', 'image/webp'},
+      maxEncodedDataUrlChars: geminiImageInlineRequestLimitBytes,
+      requestDataUrlBudget: _sourcePictureBudget,
     );
+
+// The MIME length appears in both the data URL and JSON, so it cancels out.
+int _sourcePictureBudget(String prompt, ImageGenerationSize size) =>
+    geminiImageInlineRequestLimitBytes +
+    'data:image/png;base64,'.length -
+    utf8
+        .encode(
+          jsonEncode(
+            _interactionBody(prompt, size, const {
+              'type': 'image',
+              'mime_type': 'image/png',
+              'data': '',
+            }),
+          ),
+        )
+        .length;
+
+Map<String, Object?> _interactionBody(
+  String prompt,
+  ImageGenerationSize size,
+  Map<String, Object?>? imageBlock,
+) => {
+  'model': geminiImageModel,
+  // This single-turn call never continues server-side; opt out of retention.
+  'store': false,
+  'input': [
+    {'type': 'text', 'text': prompt},
+    ?imageBlock,
+  ],
+  'response_format': {
+    'type': 'image',
+    'aspect_ratio': geminiImageAspectRatio(size),
+    'image_size': geminiImageSize,
+  },
+};
 
 const Duration geminiImageTimeout = Duration(seconds: 300);
 
@@ -90,7 +124,7 @@ class GeminiImageBinding extends HttpImageGenerationBinding
 
   @override
   ImageGenerationSourcePictureLimits? get sourcePictureLimits =>
-      geminiImageSourcePictureLimits;
+      _sourcePictureLimits;
 
   @override
   String get providerIdentity => 'gemini:$instanceId';
@@ -133,6 +167,15 @@ class GeminiImageBinding extends HttpImageGenerationBinding
     }
     Map<String, Object?>? imageBlock;
     if (sourcePicture != null) {
+      if (sourcePicture.dataUri.length > _sourcePictureBudget(prompt, size)) {
+        return const RefusedImageRequest(
+          ImageGenerationFailure(
+            kind: ImageGenerationFailureKind.tooLarge,
+            message:
+                'The source picture is too large for the selected image provider.',
+          ),
+        );
+      }
       imageBlock = _sourceImageBlock(sourcePicture.dataUri);
       if (imageBlock == null) {
         return const RefusedImageRequest(
@@ -152,21 +195,7 @@ class GeminiImageBinding extends HttpImageGenerationBinding
           'Api-Revision': geminiImageRevision,
           'User-Agent': userAgent,
         },
-        body: {
-          'model': model,
-          // This single-turn call never continues server-side; opt out of
-          // retaining the Interaction (55 days on the paid tier by default).
-          'store': false,
-          'input': [
-            {'type': 'text', 'text': prompt},
-            ?imageBlock,
-          ],
-          'response_format': {
-            'type': 'image',
-            'aspect_ratio': geminiImageAspectRatio(size),
-            'image_size': geminiImageSize,
-          },
-        },
+        body: _interactionBody(prompt, size, imageBlock),
       ),
     );
   }
@@ -181,8 +210,7 @@ class GeminiImageBinding extends HttpImageGenerationBinding
     if (markerAt < 0) return null;
     final mimeType = dataUri.substring('data:'.length, markerAt);
     final data = dataUri.substring(markerAt + marker.length);
-    if (data.isEmpty ||
-        !geminiImageSourcePictureLimits.mimeTypes.contains(mimeType)) {
+    if (data.isEmpty || !_sourcePictureLimits.mimeTypes.contains(mimeType)) {
       return null;
     }
     return {'type': 'image', 'mime_type': mimeType, 'data': data};

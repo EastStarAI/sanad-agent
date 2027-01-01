@@ -1288,10 +1288,8 @@ void main() {
       expect(bridge.requestCount, 0);
       expect(sends, 0);
 
-      // The same refusal through the real Gemini binding, whose documented
-      // 20 MB inline ceiling sits below the shared local input ceiling. The
-      // provider-limit check runs on the sniffed type and length, before any
-      // decoding, so a signature plus padding is a sufficient fixture.
+      // The valid picture is under 20 MB raw but over 20 MB once encoded in
+      // the Gemini request body.
       const geminiInstanceId = 'gemini-limit-instance';
       repo.createInstance(
         ProviderInstance(
@@ -1325,28 +1323,10 @@ void main() {
           return http.Response('{}', 200);
         }),
       );
-      final geminiFile = File('${workspaceDir.path}/big-gemini.png');
-      final geminiHandle = geminiFile.openSync(mode: FileMode.append);
-      geminiHandle.writeFromSync(const [
-        0x89,
-        0x50,
-        0x4E,
-        0x47,
-        0x0D,
-        0x0A,
-        0x1A,
-        0x0A,
-      ]);
-      geminiHandle.truncateSync(20500000);
-      geminiHandle.closeSync();
+      expect(png.length, lessThan(20000000));
       expect(
-        geminiFile.lengthSync(),
-        lessThanOrEqualTo(ImagePolicy.maxInputBytes),
-      );
-      expect(
-        'data:image/png;base64,'.length +
-            ImagePolicy.base64LengthForBytes(geminiFile.lengthSync()),
-        greaterThan(geminiImageSourcePictureLimits.maxEncodedDataUrlChars),
+        ImagePolicy.base64LengthForBytes(png.length),
+        greaterThan(20000000),
       );
       bridge.requestCount = 0;
       final geminiResult = await buildSourceTool(
@@ -1354,7 +1334,7 @@ void main() {
         workspacePath: workspaceDir.path,
       ).executeResult({
         'prompt': prompt,
-        'image_path': 'big-gemini.png',
+        'image_path': 'big-valid.png',
       }, context: context());
       expect(geminiResult.isError, isTrue);
       expect(geminiResult.errorCode, ToolResultErrorCode.tooLarge);
