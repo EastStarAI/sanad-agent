@@ -81,7 +81,14 @@ def espeak_root():
     buffer = ctypes.create_unicode_buffer(32768)
     length = ctypes.windll.kernel32.GetShortPathNameW(root, buffer, len(buffer))
     short = buffer.value if 0 < length < len(buffer) else ""
-    return short if short and short.isascii() else root
+    if short and short.isascii():
+        return short
+    try:
+        if root.encode("mbcs").decode("mbcs") == root:
+            return root
+    except UnicodeError:
+        pass
+    raise HelperError("lexicon_missing", "espeak data path needs a Windows 8.3 alias")
 
 
 def valid_id(value):

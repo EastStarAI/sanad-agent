@@ -302,8 +302,7 @@ class TtsVoiceStore {
   ///
   /// Returns the folder that holds the package: the release archive wraps its
   /// members in one `eghelper/` folder (the build writes `tar -czf ... -C dist
-  /// eghelper`), so the unpacked package root is that folder when the
-  /// executables live there and not directly in [into].
+  /// eghelper`), so unwrap only a sole, real `eghelper/` directory.
   Future<Directory> _extract(
     TtsVoicePackage package,
     File archive,
@@ -331,12 +330,12 @@ class TtsVoiceStore {
         'could not extract the voice package archive',
       );
     }
-    final nested = Directory(p.join(into.path, TtsVoicePackage.id));
-    final first = package.executables.first;
+    final members = await into.list(followLinks: false).take(2).toList();
     final root =
-        !File(p.join(into.path, first)).existsSync() &&
-            File(p.join(nested.path, first)).existsSync()
-        ? nested
+        members.length == 1 &&
+            members.single is Directory &&
+            p.basename(members.single.path) == TtsVoicePackage.id
+        ? members.single as Directory
         : into;
     await _verifyExtracted(package, root);
     return root;
