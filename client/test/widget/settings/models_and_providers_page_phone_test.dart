@@ -136,8 +136,8 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byKey(ModelsChangeKeys.searchSheet), findsOneWidget);
-        await reveal(const Key('models_change_close'));
-        await tester.tap(find.byKey(const Key('models_change_close')));
+        await reveal(const Key('picker_window_close_btn'));
+        await tester.tap(find.byKey(const Key('picker_window_close_btn')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         await reveal(ModelsPageKeys.taskAction('transcription'));

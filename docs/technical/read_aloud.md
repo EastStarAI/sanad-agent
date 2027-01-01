@@ -27,7 +27,7 @@ so an older Agent shows no button and no error. The icon is a
 speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
 and the speaker again at the end. It is the first footer action, followed by
 Copy, at the leading edge in either text direction.
-Pressing the loading mark pauses too. Nothing is read without a press. A long press on the button in any state (touch, mouse or semantics) opens the Models page voice-choice sheet for this conversation's device through its existing entry point, with the same changed-device guard; a running reading goes on while it is open, and its Add provider row opens the same add-provider flow as from the Models page. The sheet opens on the choice `read_aloud.state_result` states at that moment (provider, model, voice, beside `available`), the cubit re-reads it after a pick so the next reading uses it, and an unanswered state marks nothing.
+Pressing the loading mark pauses too. Nothing is read without a press. A long press on the button in any state (touch, mouse or semantics) opens the same one read-aloud voice window as the Models page Change action (`showReadAloudChangeSheet`, cards 885/1434) for this conversation's device, with the same changed-device guard; a running reading goes on while it is open, and its Add provider row opens the same add-provider flow as from the Models page. The window opens on the choice `read_aloud.state_result` states at that moment (provider, model, voice, beside `available`), the cubit re-reads it after a pick so the next reading uses it, and an unanswered state marks nothing. It shows the last voice list and voices cached for the device in the first frame and re-reads quietly, as described under [Choosing the voice](#choosing-the-voice-on-the-models-page-and-the-read-aloud-button-cards-861-885-1434).
 
 `ReadAloudScope` wraps the open conversation and owns the one cubit, so a
 second answer replaces the first, and another conversation, another device,
@@ -632,52 +632,86 @@ complete cache entry, the overlapping press ends with `sample_not_cached`
 without a second paid request. The local voice is never cached; it costs
 nothing to ask again.
 
-## Choosing the voice on the Models page (card 861)
+## Choosing the voice on the Models page and the read-aloud button (cards 861, 885, 1434)
 
 The Models and Providers page row for `read_aloud` is driven by the Agent's
 page task row (`voice`, `voice_name`, `model`, `model_name`,
 `provider_name`): a newer Agent is executable and the row reads
 `{voice} · {model}` from `{provider}`, or the localized Egyptian voice for
 the local choice. An older Agent without those fields keeps the row as it
-was (coming soon, no action). Change opens two sheets built on the shared
-Change-sheet shell (`models_read_aloud_change_sheet.dart`):
+was (coming soon, no action).
 
-- Sheet 1 asks `read_aloud.options` once: the local Egyptian row under
-  "On this device" (installed shows its packed size and, only when the
-  wire voices state both genders, the man-and-woman line; not installed
-  shows only the coming-soon state — download, progress and delete are
-  not built here), then every connected provider with its model count and
-  `voice_count`, or the account-voices line when the count is null, then
-  the existing Add provider flow.
-- Sheet 2 asks `read_aloud.voices` for the preselected model (the stored
-  choice's model, else the Agent's `default_model` and `default_voice`; older
-  Agents may omit defaults, in which case only the first model is opened
-  and no default voice is marked; the local
-  provider has one model and shows no model buttons). Gender is shown
-  only when the wire voice states it. Tapping a voice runs
-  `read_aloud.select` and the check mark moves only after its
-  confirmation; a refusal shows the localized code text and keeps the
-  stored mark.
-- A sample press runs one `read_aloud.sample` in the interface language
-  (`ar`/`en`) through the one app-scoped `ReadAloudCubit` and its one
-  `ReadAloudPlayer` — the conversation scope resolves that same cubit
-  from `AppProviders` instead of owning a second one. The sample rides
-  the reading machinery as a one-sentence reading: while a reply reading
-  is loading, playing, paused, or its sound is still buffered in the
-  player, `startSample` refuses locally with `reading_active` and the
-  button is disabled with that reason; the Agent's own `reading_active`
-  answer is the backstop. The sounding voice's button becomes stop;
-  another sample, leaving the sheet, or a phone interruption stops it.
-  Every refusal code (`missing_key`, `sign_in_invalid`, `limit`,
-  `sample_not_cached`, `provider_changed`, `reading_active`,
-  `not_installed`, `unsupported_language`, else the general failure)
-  renders short localized text, never the raw code or the Agent's
-  message. The cloud sample note names no price, because providers
-  differ; the local voice shows no cost note.
+Both Change on that row and a long press on the read-aloud button open one
+window (`models_read_aloud_change_sheet.dart` → `models_read_aloud_voice_window.dart`)
+built from the shared picker parts (`PickerWindow`, `SliverPickerGroup`,
+`PickerProviderHeader`, `PickerRow`) in the glass presentation, with the
+settings gear opening this device's provider settings. Change reloads the
+Models row after a pick; the long press re-reads `read_aloud.state_result`.
 
-Loading, offline (the client route is not live), and failed lists show
-the shared retry card. Options and voices are disk/account reads on the
-Agent; no network beyond the account voice list the Agent already makes.
+- **One list, no second sheet.** `read_aloud.options` supplies the local
+  Sanad provider and every usable connected cloud provider. Each provider is
+  a `SliverPickerGroup` with its coloured header (icon, name, model count, and
+  a check only when that provider is chosen), local first with the Sanad
+  mark. There are no section headings and no place chip (the old cloud chip is
+  deliberately not in this window).
+- **Local Sanad row.** Installed: the Egyptian voice model row opens its two
+  voices (male/female, titled by the localized man/woman label, line
+  `Egyptian`). Selecting a voice stores `provider_id: local` with that voice
+  id. Not installed: one row carries the packed size and the coming-soon
+  state, has no play button and shows no voice rows; package
+  download/progress/delete are still not built here. Local voices come from
+  `local_models[0].voices` in `options`, so no `read_aloud.voices` call is
+  made for the local provider.
+- **Model rows.** Multi-voice models show an expand arrow. A chosen model's
+  row reads `voice: {voice} · {count}` with the voice name in an LTR isolate so
+  it keeps its order inside Arabic; other models read `{count} voices`, or the
+  account-voices line when `voice_count` is null. A model with a single voice
+  shows that voice's play button in its row, no arrow and no nested voice row,
+  and tapping the row selects that voice. Voices not loaded yet show a loading
+  or localized error/retry row inside the group.
+- **Voice rows.** Nested under their model (`inset`), each voice row has its
+  play/sample button, title (wire name; local stays the localized man/woman
+  label), a second line with the gender only when the wire states it plus any
+  stated language/accent (and `Egyptian` for local), and a check when it is the
+  stored voice. `Kore · 30 voices` keeps its order in Arabic.
+- **Two checks at most.** The chosen provider header carries one check; the
+  other sits on the chosen voice row or, while its model is collapsed or its
+  voices are not loaded yet, on the chosen model row — never both. Tapping a
+  voice (or a single-voice row) runs `read_aloud.select` and the checks move
+  only after its confirmation. A refusal shows the localized code text and
+  keeps the stored mark; a mismatched confirmation shows the
+  provider-changed text and keeps the window open.
+- **Reveal and search.** The chosen model's group opens at the start and the
+  chosen row is revealed once after the first list lays out (a lazily built
+  sliver scrolls forward until the row exists); quiet re-reads never reveal
+  again and never reset the scroll offset. The search field filters providers,
+  models and voices by name or id (and localized local voice title); a
+  voice-only match opens its model to show only the matching voices, and no
+  match shows the localized empty text.
+- **List-first cache per device.** The shared `ReadAloudClient` owns the last
+  `ReadAloudCatalogue` and the per-model voices for each `device.id`
+  (`catalogueFor`/`rememberCatalogue`, `voicesFor`/`rememberVoices`;
+  `client/lib/features/read_aloud/domain/read_aloud_catalogue.dart` parses the
+  wire rows leniently, including optional voice `language`/`languages`).
+  The device inventory drops those answers with the other picker caches on
+  device removal or sign-out. The Models page opens the window immediately
+  and reads `read_aloud.state` for its checks; a cached layout hint may open
+  a group but cannot mark an unanswered choice.
+  Opening the window paints the cached catalogue and voices in the first frame
+  while it quietly re-reads `options` under `PickerWindow.isUpdating` (the
+  2 px line; no spinner); the answer replaces rows in place and keeps the
+  scroll offset, open groups and typed search. A failed quiet re-read keeps
+  the list with no error shown. The spinner shows only when nothing was ever
+  read this run; with no list to show, offline (the client route is not live)
+  and failed reads show the shared retry card with localized text.
+- **Notes and samples.** The cloud note (no price; omitted when there is no
+  cloud provider), the sample cost and the blocked reason stay pinned under the
+  list, and select/sample action errors pin there too so they are never hidden
+  off-screen. Sample rules stay as above: one `read_aloud.sample` in the
+  interface language through the one app-scoped `ReadAloudCubit` and
+  `ReadAloudPlayer`; busy microphone and live reading refusals are localized;
+  one press plays one sample; another sample, closing the window or leaving
+  stops it; the local provider shows no cost note.
 
 ## Voice package commands (task 1397)
 

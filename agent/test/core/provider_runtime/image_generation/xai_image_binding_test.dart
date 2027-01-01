@@ -71,6 +71,29 @@ void main() {
     userAgent: 'SanadAgent/9.9.9-test',
   );
 
+  test('does not accept a source picture and refuses it before sending', () async {
+    var requests = 0;
+    final client = MockClient((request) async {
+      requests++;
+      return http.Response('{}', 200);
+    });
+    final image = binding(client);
+    expect(image.acceptsSourcePicture, isFalse);
+    final outcome = await image.generateImage(
+      const ImageGenerationRequest(
+        prompt: 'A cat',
+        sourcePicture: ImageGenerationSourcePicture(
+          dataUri: 'data:image/png;base64,AAAA',
+        ),
+      ),
+    );
+    expect(requests, 0);
+    expect(
+      (outcome as ImageGenerationFailure).kind,
+      ImageGenerationFailureKind.invalidRequest,
+    );
+  });
+
   test(
     'posts the fixed images endpoint with the key in the header only',
     () async {

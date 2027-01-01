@@ -25,6 +25,18 @@ class ProviderPageClient {
 
   final DeviceCommandClient _commands;
 
+  /// The last answer read for a device in this run of the app, per device.
+  /// A picker window opens on it at once and re-reads quietly behind the
+  /// progress line; null until the first successful read for that device.
+  final Map<String, ProviderPageSnapshot> _lastByDevice = {};
+
+  ProviderPageSnapshot? cachedSnapshotFor(DeviceConfig device) => _lastByDevice[device.id];
+
+  /// Drops the kept answers of every device not in [liveDeviceIds].
+  void retainDevices(Set<String> liveDeviceIds) {
+    _lastByDevice.removeWhere((id, _) => !liveDeviceIds.contains(id));
+  }
+
   Future<ProviderPageSnapshot> load(DeviceConfig device) async {
     final payload = await _commands.request(
       device: device,
@@ -43,6 +55,6 @@ class ProviderPageClient {
         : const <ProviderInstanceDto>[];
     final rawPage = payload['page'];
     final page = rawPage is Map ? ProviderPageDto.fromJson(Map<String, dynamic>.from(rawPage)) : null;
-    return ProviderPageSnapshot(instances: instances, page: page);
+    return _lastByDevice[device.id] = ProviderPageSnapshot(instances: instances, page: page);
   }
 }
