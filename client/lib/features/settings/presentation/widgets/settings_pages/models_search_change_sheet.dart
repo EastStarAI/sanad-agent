@@ -336,7 +336,9 @@ class _SearchPickerState extends State<_SearchPicker> {
       isUpdating: settings != null && _updating,
       onRefresh: () => unawaited(_reload()),
       refreshTooltip: l10n.pickerRefresh,
-      onSettings: widget.onOpenDeviceSettings == null ? null : _openDeviceSettings,
+      // The gear opens the Models and Providers page of this device through
+      // the caller; opened from that page it only closes the window.
+      onSettings: _openDeviceSettings,
       settingsTooltip: l10n.deviceSettings,
       slivers: slivers,
     );

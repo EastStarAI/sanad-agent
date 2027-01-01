@@ -224,16 +224,15 @@ class _ImageGenerationPickerState extends State<_ImageGenerationPicker> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final hasSelected = _candidates.any((c) => c.selected);
     return PickerWindow(
       title: Text(l10n.modelsTaskImageGeneration),
       isSheet: widget.isSheet,
       isUpdating: _updating,
       onRefresh: widget.pageClient == null ? null : () => unawaited(_reload()),
       refreshTooltip: l10n.pickerRefresh,
-      onSettings: widget.onOpenProviderSettings != null && hasSelected
-          ? () => _popThen(widget.onOpenProviderSettings)
-          : null,
+      // The gear opens the Models and Providers page of this device through
+      // the caller; opened from that page it only closes the window.
+      onSettings: () => _popThen(widget.onOpenProviderSettings),
       settingsTooltip: l10n.pickerProviderSettings,
       slivers: [
         if (_error != null)

@@ -584,9 +584,9 @@ once on the last answer read for that device in this run — held by
 widget — and re-read quietly behind the 2 px progress line
 (`PickerWindow.isUpdating`), keeping rows, scroll and any typed search;
 a failed quiet read keeps the list, and a spinner or retry card appears
-only when nothing was ever read for that device. The gear leaves the
-window for the chosen provider's settings: the image provider's Manage
-page, or this device's settings overview for search. The other windows
+only when nothing was ever read for that device. The gear of both
+windows leads to the Models and Providers page of this device, and opened
+from that page itself it only closes the window. The other windows
 keep their existing code paths until their own tasks switch them over.
 
 Instances that support account-usage queries expose a **Usage & limits**

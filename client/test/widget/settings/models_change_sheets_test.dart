@@ -1816,6 +1816,20 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.searchOptionDdg), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
     });
+
+    testWidgets('the gear closes the window on the page it was opened from', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+      );
+      await _openSearch(tester);
+      expect(find.byKey(const Key('picker_window_settings_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_settings_btn')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
+      expect(find.byType(ProvidersPage), findsOneWidget);
+    });
   });
 
   group('theme roles', () {
@@ -2449,6 +2463,29 @@ void main() {
       await _openImageGeneration(tester);
       expect(find.byKey(ModelsChangeKeys.imageOption('codex-1')), findsOneWidget);
       expect(find.byKey(ModelsChangeKeys.retry), findsNothing);
+    });
+
+    testWidgets('the gear shows with nothing chosen and only closes the window', (tester) async {
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        payload: modelsPayload(
+          page: pageJson(
+            imageTask: task(
+              state: 'not_ready',
+              candidates: [
+                candidate(id: 'openai-1', name: 'OpenAI', templateId: 'openai'),
+              ],
+            ),
+          ),
+        ),
+      );
+      await _openImageGeneration(tester);
+      expect(find.byKey(const Key('picker_window_settings_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('picker_window_settings_btn')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.sheet('image_generation')), findsNothing);
+      expect(find.byType(ProvidersPage), findsOneWidget);
     });
 
     testWidgets('an older Agent without candidates shows no button', (tester) async {
