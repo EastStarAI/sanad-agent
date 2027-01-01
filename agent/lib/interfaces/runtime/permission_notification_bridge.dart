@@ -69,6 +69,11 @@ class PermissionNotificationBridge {
     final clientInstanceId = event.payload['client_instance_id']?.toString();
     switch (event.type) {
       case CanonicalEventTypes.notificationDeviceUsed:
+        notifications?.rememberDevicePlatform(
+          clientInstanceId,
+          clientKind: event.payload['client_kind'],
+          platformFamily: event.payload['platform_family'],
+        );
         notifications?.onDeviceUsed(
           clientInstanceId,
           announceOnly: event.payload['announce_only'] == true,
@@ -84,6 +89,11 @@ class PermissionNotificationBridge {
             requestId.isEmpty) {
           return true;
         }
+        notifications?.rememberDevicePlatform(
+          clientInstanceId,
+          clientKind: event.payload['client_kind'],
+          platformFamily: event.payload['platform_family'],
+        );
         notifications?.onItemSeen(
           sessionId: sessionId,
           requestId: requestId,
@@ -94,6 +104,11 @@ class PermissionNotificationBridge {
       case CanonicalEventTypes.notificationVisibilityAnswer:
         final queryId = event.payload['query_id']?.toString();
         if (queryId == null || queryId.isEmpty) return true;
+        notifications?.rememberDevicePlatform(
+          clientInstanceId,
+          clientKind: event.payload['client_kind'],
+          platformFamily: event.payload['platform_family'],
+        );
         notifications?.onVisibilityAnswer(
           queryId: queryId,
           clientInstanceId: clientInstanceId,
