@@ -456,9 +456,11 @@ size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
 sentence fails without a retry. A 429, or a 403 whose body mentions quota, is
 the typed `limit`; a missing connection or key is `missing_key`. A text longer
 than the binding's `maxCharacters` is `failed` before any request unless Groq
-can split it as described below. The Agent refuses an incompatible script
-before any paid call (`unsupported_language`); it does not identify languages
-that share a script.
+can split it as described below. The Agent refuses a detectable script
+mismatch before any paid call (`unsupported_language`). It does not guess
+which language a sentence uses within a shared script: the selected voice
+still receives it, and the provider may charge for the request even if the
+user stops playback.
 `cancel(id)` closes the HTTP request and the output stream at once, and late
 sound is dropped; the session owner still speaks one sentence at a time, so no
 batching is added. Dart's opt-in non-product HTTP profiler captures request
