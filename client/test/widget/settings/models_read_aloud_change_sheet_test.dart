@@ -105,6 +105,26 @@ class _FakeReadAloudClient extends ReadAloudClient {
     };
   }
 
+  final List<String> packageActions = [];
+  Object? packageError;
+  Completer<Map<String, dynamic>>? installGate;
+  Map<String, dynamic> cancelStatus = {'installing': true, 'installed': false};
+  Map<String, dynamic> deleteStatus = {'installing': false, 'installed': false};
+  VoidCallback? onPackageAction;
+
+  @override
+  Future<Map<String, dynamic>> packageAction(DeviceConfig device, String action) async {
+    packageActions.add(action);
+    onPackageAction?.call();
+    if (packageError != null) throw packageError!;
+    if (action == 'install' && installGate != null) return installGate!.future;
+    return switch (action) {
+      'cancel' => cancelStatus,
+      'delete' => deleteStatus,
+      _ => {'installing': false, 'installed': true},
+    };
+  }
+
   @override
   Future<Map<String, dynamic>> select(
     DeviceConfig device, {
@@ -476,7 +496,7 @@ void main() {
       expect(router.canPop(), isFalse);
     });
 
-    testWidgets('not installed local voice: one row with its size and coming soon, no play, no voice rows', (
+    testWidgets('not installed local voice: one row with its size and a download button, no play, no voice rows', (
       tester,
     ) async {
       final client = _FakeReadAloudClient(
@@ -487,9 +507,10 @@ void main() {
       final l10n = _l10n(tester);
       final local = find.byKey(ModelsChangeKeys.readAloudLocalRow);
       expect(local, findsOneWidget);
+      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).subtitle, l10n.dictationModelSizeMb('97'));
       expect(
-        _row(tester, ModelsChangeKeys.readAloudLocalRow).subtitle,
-        '${l10n.dictationModelSizeMb('97')} · ${l10n.modelsComingSoon}',
+        find.descendant(of: local, matching: find.byKey(ModelsChangeKeys.readAloudLocalDownload)),
+        findsOneWidget,
       );
       expect(find.descendant(of: local, matching: find.byType(IconButton)), findsNothing);
       // Scroll back to the top so the pinned local header does not cover it.
@@ -839,6 +860,229 @@ void main() {
         {'provider_id': 'local', 'model': 'eghelper', 'voice': 'female'},
       ]);
       expect(_window, findsNothing);
+    });
+  });
+
+  group('local package', () {
+    // The chosen cloud group is revealed over the local row at the top, so
+    // bring a local control into view before tapping it.
+    Future<void> tapVisible(WidgetTester tester, Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pump();
+      await tester.tap(finder);
+      await _frames(tester);
+    }
+
+    void progress(_FakeReadAloudClient client, int received, {String? deviceId, String phase = 'downloading'}) {
+      client.socket.debugEmitEvent({
+        'event': 'read_aloud.package_progress',
+        'device_id': deviceId ?? modelsPageDevice.id,
+        'payload': {'received_bytes': received, 'total_bytes': 97 * 1024 * 1024, 'phase': phase},
+      });
+    }
+
+    Future<_FakeReadAloudClient> notInstalled(WidgetTester tester) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      )..optionsPayload = _optionsPayload(installed: false);
+      await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      return client;
+    }
+
+    testWidgets('download runs: percent, size, determinate bar and cancel; ticks ignore another device', (
+      tester,
+    ) async {
+      final client = await notInstalled(tester);
+      final l10n = _l10n(tester);
+      client.installGate = Completer();
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      await _frames(tester);
+      expect(client.packageActions, ['install']);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsOneWidget);
+      // A tick for another device never moves this device's bar.
+      progress(client, 90 * 1024 * 1024, deviceId: 'another-device');
+      await _frames(tester);
+      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).progress, 0);
+      progress(client, 48 * 1024 * 1024);
+      await _frames(tester);
+      final row = _row(tester, ModelsChangeKeys.readAloudLocalRow);
+      expect(row.progress, closeTo(48 / 97, 0.001));
+      expect(row.subtitle, '49% · ${l10n.dictationModelSizeMb('97')}');
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    });
+
+    testWidgets('reopening mid-download rebuilds the bar from options and keeps following', (tester) async {
+      final client = await notInstalled(tester);
+      client.installGate = Completer();
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      await _frames(tester);
+      progress(client, 48 * 1024 * 1024);
+      await _frames(tester);
+      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).progress, closeTo(48 / 97, 0.001));
+      await tester.tap(find.byKey(const Key('picker_window_close_btn')));
+      await _frames(tester);
+      expect(_window, findsNothing);
+      // The returning client reads the live snapshot in options.
+      final payload = _optionsPayload(installed: false);
+      (payload['local_models'] as List).first['install'] = {
+        'received_bytes': 48 * 1024 * 1024,
+        'total_bytes': 97 * 1024 * 1024,
+        'phase': 'downloading',
+      };
+      client.optionsPayload = payload;
+      await _openReadAloud(tester);
+      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).progress, closeTo(48 / 97, 0.001));
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsOneWidget);
+      progress(client, 72 * 1024 * 1024);
+      await _frames(tester);
+      expect(_row(tester, ModelsChangeKeys.readAloudLocalRow).progress, closeTo(72 / 97, 0.001));
+    });
+
+    testWidgets('cancel keeps the partial and the row offers download again (resume)', (tester) async {
+      final client = await notInstalled(tester);
+      client.installGate = Completer();
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      await _frames(tester);
+      progress(client, 48 * 1024 * 1024);
+      await _frames(tester);
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalCancel));
+      await _frames(tester);
+      expect(client.packageActions, ['install', 'cancel']);
+      // The cancel answer says still installing; the bar stays until the
+      // install's own ending settles it as not installed.
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsOneWidget);
+      client.installGate!.complete({'installing': false, 'installed': false});
+      client.installGate = null;
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalDownload), findsOneWidget);
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      await _frames(tester);
+      expect(client.packageActions, ['install', 'cancel', 'install']);
+    });
+
+    const failures = {
+      'download_failed': 'modelsReadAloudPackageDownloadFailed',
+      'storage_full': 'modelsReadAloudPackageStorageFull',
+      'checksum_mismatch': 'modelsReadAloudPackageDamaged',
+      'extract_failed': 'modelsReadAloudPackageDamaged',
+      'busy': 'modelsReadAloudPackageBusy',
+      'failed': 'modelsReadAloudPackageFailed',
+    };
+    for (final entry in failures.entries) {
+      testWidgets('${entry.key}: one localized sentence with try again', (tester) async {
+        final client = await notInstalled(tester);
+        final l10n = _l10n(tester);
+        client.packageError = DeviceCommandException('refused', code: entry.key);
+        await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+        await _frames(tester);
+        final expected = switch (entry.value) {
+          'modelsReadAloudPackageDownloadFailed' => l10n.modelsReadAloudPackageDownloadFailed,
+          'modelsReadAloudPackageStorageFull' => l10n.modelsReadAloudPackageStorageFull,
+          'modelsReadAloudPackageDamaged' => l10n.modelsReadAloudPackageDamaged,
+          'modelsReadAloudPackageBusy' => l10n.modelsReadAloudPackageBusy,
+          _ => l10n.modelsReadAloudPackageFailed,
+        };
+        expect(find.text(expected), findsOneWidget);
+        expect(find.text(entry.key), findsNothing);
+        final retry = find.byKey(ModelsChangeKeys.readAloudLocalDownload);
+        expect(retry, findsOneWidget);
+        client.packageError = null;
+        client.installGate = Completer();
+        await tapVisible(tester, retry);
+        await _frames(tester);
+        expect(client.packageActions, ['install', 'install']);
+        expect(find.byKey(ModelsChangeKeys.readAloudLocalCancel), findsOneWidget);
+      });
+    }
+
+    testWidgets('unsupported platform refusal shows the reason and no button', (tester) async {
+      final client = await notInstalled(tester);
+      client.packageError = DeviceCommandException('refused', code: 'unsupported_platform');
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      await _frames(tester);
+      expect(find.text(_l10n(tester).modelsReadAloudPackageUnsupported), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalDownload), findsNothing);
+    });
+
+    testWidgets('a device with no package row shows the reason and no button', (tester) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      final payload = _optionsPayload(installed: false);
+      (payload['local_models'] as List).first['download_bytes'] = 0;
+      client.optionsPayload = payload;
+      await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      expect(find.text(_l10n(tester).modelsReadAloudPackageUnsupported), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalDownload), findsNothing);
+      expect(client.packageActions, isEmpty);
+    });
+
+    testWidgets('an older Agent that never answers keeps coming soon', (tester) async {
+      final client = await notInstalled(tester);
+      final l10n = _l10n(tester);
+      client.packageError = DeviceCommandException('timed out', code: 'timeout');
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      await _frames(tester);
+      expect(
+        _row(tester, ModelsChangeKeys.readAloudLocalRow).subtitle,
+        '${l10n.dictationModelSizeMb('97')} · ${l10n.modelsComingSoon}',
+      );
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalDownload), findsNothing);
+    });
+
+    testWidgets('installed: delete asks once, names the size, then the row downloads again', (tester) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      await _pumpPage(tester, client: client);
+      await _openReadAloud(tester);
+      final l10n = _l10n(tester);
+      final del = find.byKey(ModelsChangeKeys.readAloudLocalDelete);
+      expect(del, findsOneWidget);
+      await tapVisible(tester, del);
+      await _frames(tester);
+      expect(find.text(l10n.modelsReadAloudDeleteTitle), findsOneWidget);
+      expect(find.text(l10n.modelsReadAloudDeleteConfirm), findsOneWidget);
+      expect(find.text(l10n.dictationModelSizeMb('97')), findsOneWidget);
+      await tester.tap(find.text(l10n.cancel));
+      await _frames(tester);
+      expect(client.packageActions, isEmpty);
+      client.onPackageAction = () => client.optionsPayload = _optionsPayload(installed: false);
+      await tapVisible(tester, del);
+      await _frames(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudLocalDeleteConfirm));
+      await _frames(tester);
+      expect(client.packageActions, ['delete']);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalRow), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalDownload), findsOneWidget);
+    });
+
+    testWidgets('deleting the chosen voice says replies stop being read aloud', (tester) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      await _pumpPage(tester, client: client, task: _localTask);
+      await _openReadAloud(tester);
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDelete));
+      await _frames(tester);
+      expect(find.text(_l10n(tester).modelsReadAloudDeleteChosenConfirm), findsOneWidget);
+      expect(find.text(_l10n(tester).modelsReadAloudDeleteConfirm), findsNothing);
+    });
+
+    testWidgets('a finished download opens the two voices with play and the check', (tester) async {
+      final client = await notInstalled(tester);
+      client.optionsPayload = _optionsPayload(installed: true);
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudLocalDownload));
+      await _frames(tester);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 600));
+      await tester.pump();
+      expect(find.byKey(ModelsChangeKeys.readAloudModel('eghelper')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudLocalDownload), findsNothing);
+      await tapVisible(tester, find.byKey(ModelsChangeKeys.readAloudModel('eghelper')));
+      expect(find.byKey(ModelsChangeKeys.readAloudVoice('male')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.readAloudSample('male')), findsOneWidget);
     });
   });
 

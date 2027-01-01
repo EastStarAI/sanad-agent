@@ -122,6 +122,77 @@ class ReadAloudClient {
   /// The open connection goes through the cloud relay.
   bool get isCloudConnected => _endpoint?.scope == ConnectionScope.cloud;
 
+  /// Raw socket events of [device]'s current endpoint, for the window
+  /// that follows the daemon-owned voice package install: progress ticks
+  /// and the terminal status arrive here whatever request started them,
+  /// so a window opened mid-download keeps its bar.
+  Stream<Map<String, dynamic>> deviceEvents(DeviceConfig device) => _coordinator.resolve(device).socketService.events;
+
+  /// Runs one `read_aloud.package` action (`install`, `cancel` or
+  /// `delete`) and resolves only with its terminal
+  /// `read_aloud.package_status`; a refusal completes with the Agent's
+  /// typed code. For `install` the answer waits out the download: every
+  /// progress tick resets the idle bound, and silence past it means the
+  /// Agent knows no package actions (an older Agent).
+  Future<Map<String, dynamic>> packageAction(DeviceConfig device, String action) async {
+    final endpoint = _coordinator.resolve(device);
+    final generation = _coordinator.transportGenerationFor(endpoint);
+    final requestId = 'req_${const Uuid().v4()}';
+    final completer = Completer<Map<String, dynamic>>();
+    late final StreamSubscription<Map<String, dynamic>> subscription;
+    Timer? timer;
+    void arm() => timer = Timer(Duration(seconds: action == 'install' ? 30 : 15), () {
+      if (!completer.isCompleted) {
+        completer.completeError(
+          DeviceCommandException('Timed out waiting for read_aloud.package on ${device.name}.', code: 'timeout'),
+        );
+      }
+    });
+    subscription = endpoint.socketService.events.listen((event) {
+      final payload = Map<String, dynamic>.from(event['payload'] as Map? ?? const {});
+      if (payload['request_id']?.toString() != requestId) return;
+      final name = event['event']?.toString();
+      if (name == 'read_aloud.package_progress') {
+        timer?.cancel();
+        arm();
+        return;
+      }
+      timer?.cancel();
+      if (name == 'error') {
+        if (!completer.isCompleted) {
+          completer.completeError(
+            DeviceCommandException(
+              payload['message']?.toString() ?? 'Voice package change failed.',
+              code: payload['code']?.toString(),
+            ),
+          );
+        }
+      } else if (name == 'read_aloud.package_status' && !completer.isCompleted) {
+        completer.complete(payload);
+      }
+    });
+    arm();
+    endpoint.socketService.sendDeviceCommand(
+      deviceId: endpoint.protocolDeviceId,
+      command: 'read_aloud.package',
+      payload: {'request_id': requestId, 'action': action},
+    );
+    try {
+      final answer = await completer.future;
+      final current = _coordinator.resolve(device);
+      if (!isLive(device) ||
+          current.scope != endpoint.scope ||
+          current.protocolDeviceId != endpoint.protocolDeviceId ||
+          _coordinator.transportGenerationFor(current) != generation) {
+        throw DeviceCommandException('Connection changed.', code: 'provider_changed');
+      }
+      return answer;
+    } finally {
+      timer?.cancel();
+      unawaited(subscription.cancel());
+    }
+  }
+
   /// Asks [device] whether it can read aloud now (`read_aloud.state`). Null
   /// when the route is not the cloud or the Agent does not answer: an older
   /// Agent has no such command, and the Client shows no error.
