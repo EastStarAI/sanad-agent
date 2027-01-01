@@ -103,12 +103,6 @@ class _ElevenLabsTtsBinding implements CloudTtsBinding {
   bool get requiresCompleteHttpFrame => true;
 
   @override
-  Future<List<CloudTtsModel>> listedModels({
-    CloudTtsGet? get,
-    DateTime Function()? now,
-  }) async => _models;
-
-  @override
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,
@@ -179,14 +173,12 @@ List<CloudTtsVoice> _parseElevenLabsVoices(Object? json) {
         addToken(item['accent']);
       }
     }
-    voices.add(
-      (
-        id: id,
-        name: name,
-        languages: List<String>.unmodifiable(tokens),
-        gender: gender,
-      ),
-    );
+    voices.add((
+      id: id,
+      name: name,
+      languages: List<String>.unmodifiable(tokens),
+      gender: gender,
+    ));
   }
   return voices;
 }

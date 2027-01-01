@@ -51,12 +51,17 @@ class CloudTtsRequestSpec {
     this.query = const {},
     required this.headers,
     required this.body,
+    this.answerContentType,
   });
 
   final String path;
   final Map<String, String> query;
   final Map<String, String> headers;
   final Map<String, dynamic> body;
+
+  /// The documented media type of a successful answer; when set, an answer of
+  /// any other type fails before a byte is emitted and never reports done.
+  final String? answerContentType;
 }
 
 /// One GET on the binding's pinned origin, used for the key check and the
@@ -203,15 +208,6 @@ abstract class CloudTtsBinding {
   /// raw PCM answer is ambiguous and refused.
   bool get requiresCompleteHttpFrame => false;
 
-  /// The models this binding offers from the provider's own public list, when
-  /// that list is the source (OpenRouter's speech models list); a fixed
-  /// catalog answers [models] at once. One bounded cached GET at most; [get]
-  /// and [now] are test seams. Never called at setup or readiness.
-  Future<List<CloudTtsModel>> listedModels({
-    CloudTtsGet? get,
-    DateTime Function()? now,
-  }) async => models;
-
   /// The voices this binding offers. A fixed catalog answers at once; an
   /// account or public list performs one bounded GET, cached in memory for
   /// [kCloudTtsVoiceCacheTtl], with Arabic first and Egyptian before other
@@ -317,12 +313,7 @@ class _BoundListCache<T> {
     if (cached != null) return cached.value;
     final pending = _pending[key];
     if (pending != null) return pending;
-    final future = _fetch(
-      origin: origin,
-      spec: spec,
-      parse: parse,
-      get: get,
-    );
+    final future = _fetch(origin: origin, spec: spec, parse: parse, get: get);
     _pending[key] = future;
     try {
       final value = await future;

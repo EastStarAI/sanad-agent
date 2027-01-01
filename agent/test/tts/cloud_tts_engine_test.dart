@@ -94,12 +94,6 @@ class _RawPcmBinding implements CloudTtsBinding {
   ];
 
   @override
-  Future<List<CloudTtsModel>> listedModels({
-    CloudTtsGet? get,
-    DateTime Function()? now,
-  }) async => models;
-
-  @override
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,
@@ -115,8 +109,10 @@ class _RawPcmBinding implements CloudTtsBinding {
   bool get requiresCompleteHttpFrame => false;
 
   @override
-  CloudTtsGetSpec keyCheckRequest({required String apiKey}) =>
-      CloudTtsGetSpec(path: '/key', headers: {'authorization': 'Bearer $apiKey'});
+  CloudTtsGetSpec keyCheckRequest({required String apiKey}) => CloudTtsGetSpec(
+    path: '/key',
+    headers: {'authorization': 'Bearer $apiKey'},
+  );
 
   @override
   bool offers({required String model, String? voice}) =>

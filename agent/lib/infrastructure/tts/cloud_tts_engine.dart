@@ -37,6 +37,7 @@ class CloudTtsCall {
     required this.headers,
     required this.body,
     this.requiresCompleteHttpFrame = false,
+    this.requiredContentType,
   });
 
   final Uri uri;
@@ -46,6 +47,10 @@ class CloudTtsCall {
   /// Raw answers need a complete HTTP frame (Content-Length reached or the
   /// chunked encoding ended); a close-delimited end is ambiguous.
   final bool requiresCompleteHttpFrame;
+
+  /// The documented media type of a successful answer; when set, an answer of
+  /// any other type fails before a byte is emitted and never reports done.
+  final String? requiredContentType;
 }
 
 /// One open answer: raw response bytes in arrival order and abort.
@@ -167,8 +172,7 @@ class CloudTtsEngine implements TtsEngine {
       if (!controller.isClosed) unawaited(controller.close());
     }
 
-    bool aborted() =>
-        controller.isClosed || _cancelledStarting.contains(id);
+    bool aborted() => controller.isClosed || _cancelledStarting.contains(id);
 
     final CloudTtsStream stream;
     final CloudTtsDecoder decoder;
@@ -224,6 +228,7 @@ class CloudTtsEngine implements TtsEngine {
           headers: spec.headers,
           body: utf8.encode(jsonEncode(spec.body)),
           requiresCompleteHttpFrame: binding.requiresCompleteHttpFrame,
+          requiredContentType: spec.answerContentType,
         ),
       );
       decoder = binding.decoder();
@@ -406,6 +411,14 @@ class _HttpCloudTtsStream implements CloudTtsStream {
           _bytes.addError(_statusError(response.statusCode, body));
         }
         return;
+      }
+      if (_call.requiredContentType != null &&
+          response.headers.contentType?.mimeType.toLowerCase() !=
+              _call.requiredContentType) {
+        throw TtsException(
+          'failed',
+          'voice answer is not ${_call.requiredContentType}',
+        );
       }
       if (_call.requiresCompleteHttpFrame &&
           response.contentLength < 0 &&

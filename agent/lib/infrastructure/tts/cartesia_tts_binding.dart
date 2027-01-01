@@ -110,12 +110,6 @@ class _CartesiaTtsBinding implements CloudTtsBinding {
   );
 
   @override
-  Future<List<CloudTtsModel>> listedModels({
-    CloudTtsGet? get,
-    DateTime Function()? now,
-  }) async => _models;
-
-  @override
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
     String? providerId,
@@ -183,14 +177,12 @@ List<CloudTtsVoice> _parseCartesiaVoices(Object? json) {
     final gender = rawGender is String && rawGender.trim().isNotEmpty
         ? rawGender.trim()
         : null;
-    voices.add(
-      (
-        id: id,
-        name: name,
-        languages: List<String>.unmodifiable(tokens),
-        gender: gender,
-      ),
-    );
+    voices.add((
+      id: id,
+      name: name,
+      languages: List<String>.unmodifiable(tokens),
+      gender: gender,
+    ));
   }
   return voices;
 }

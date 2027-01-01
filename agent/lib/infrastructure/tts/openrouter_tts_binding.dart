@@ -1,86 +1,155 @@
 part of 'cloud_tts_bindings.dart';
 
-/// OpenRouter, official pages read 2027-01-01:
+/// OpenRouter, official pages read on the table date [kOpenRouterSpeechTableReadOn]:
 /// <https://openrouter.ai/docs/guides/overview/multimodal/tts> (`POST
 /// https://openrouter.ai/api/v1/audio/speech` with `Authorization: Bearer`,
 /// `Content-Type: application/json`, body `model`, `input`, `voice`,
-/// `response_format` and `stream_format`; the answer is a raw audio byte
-/// stream; response formats mp3, pcm, wav, opus and flac), the public keyless
-/// speech catalog `GET https://openrouter.ai/api/v1/audio/speech/models`
-/// (`data[]` with `output_modalities[].type: "speech"`,
-/// `supported_parameters.response_format.values` and
-/// `supported_parameters.voice.values`, plus per-endpoint values),
-/// <https://openrouter.ai/docs/api-reference/limits> (`GET /api/v1/key`,
-/// "any API key", spends no credits) and
-/// <https://openrouter.ai/docs/api-reference/errors> (`401` invalid
-/// credentials, `402` insufficient credits, `429` rate limited).
+/// `response_format: pcm`, `stream_format: audio` and `output_delivery:
+/// stream`; the answer is the raw audio byte stream),
+/// <https://openrouter.ai/api/v1/audio/speech/models> (the public keyless
+/// speech catalog the table below was read from), the pricing list
+/// <https://openrouter.ai/api/v1/models?output_modalities=speech>,
+/// <https://openrouter.ai/docs/api-reference/limits> (`GET /api/v1/key` spends
+/// no credits) and <https://openrouter.ai/docs/api-reference/errors> (`401`
+/// invalid credentials, `402` insufficient credits, `429` rate limited). No
+/// live or paid request was made.
 ///
-/// Raw 24 kHz mono 16-bit PCM only. The page states 24 kHz mono for Gemini TTS
-/// (`wav` at 24 kHz mono) and Azure MAI-Voice (`pcm`, 24 kHz mono), 44.1 kHz
-/// mono for HeyGen Voice, and no sample rate for any other model, so only the
-/// Gemini TTS and MAI-Voice families are offered; every other model is hidden
-/// even when the catalog lists `pcm` for it. A model whose catalog entry lists
-/// no `pcm`, or names no voice, is likewise hidden. The offline fixture is
-/// `agent/test/tts/fixtures/openrouter_speech_models.json`; no live or paid
-/// request was made.
+/// **Fixed table, no network catalog.** The seven models the public speech
+/// list named on the table date are pinned here with their voices, as the
+/// Gemini, ElevenLabs and Cartesia bindings pin theirs: five Google Gemini TTS
+/// models and the two Microsoft Azure MAI-Voice 2.1 models. Another model or
+/// voice, including one the list names later, is refused before any request
+/// until this table is updated from the official pages.
+///
+/// **Raw 24 kHz mono 16-bit PCM only.** The OpenRouter guide states 24 kHz mono
+/// for Gemini TTS (`wav`) and for MAI-Voice (`pcm`, 24 kHz mono), and 44.1 kHz
+/// mono for HeyGen Voice; Google's speech-generation guide independently
+/// documents Gemini TTS native headerless 24 kHz mono signed 16-bit PCM. The
+/// guide gives no PCM sample rate for any other model, so none is pinned.
+///
+/// **Answer media type.** The guide distinguishes `audio/pcm` from JSON, WAV,
+/// MP3 and SSE, so a successful answer of any other media type fails before a
+/// byte is emitted and never reports done.
 
 /// Template id of the OpenRouter connection (the existing chat row).
 const String kOpenRouterTemplateId = 'openrouter';
 const String kOpenRouterTtsOrigin = 'https://openrouter.ai';
 const String kOpenRouterTtsPath = '/api/v1/audio/speech';
-const String kOpenRouterSpeechModelsPath = '/api/v1/audio/speech/models';
 const String kOpenRouterKeyCheckPath = '/api/v1/key';
 const String kOpenRouterDefaultModel = 'google/gemini-3.8-flash-lite-tts';
 const String kOpenRouterDefaultVoice = 'Kore';
 const int kOpenRouterTtsMaxCharacters = 2000;
 
-/// Small cap on the offered model list, so one catalog can never become a
-/// long choose-list.
-const int kOpenRouterTtsModelCap = 8;
+/// The documented media type of a raw PCM answer on this wire.
+const String kOpenRouterTtsAnswerContentType = 'audio/pcm';
 
-/// The model families the official page states give raw 24 kHz mono PCM.
-final RegExp _openRouterPcm24kModel = RegExp(
-  r'^(google/gemini-[A-Za-z0-9._-]*tts[A-Za-z0-9._-]*'
-  r'|microsoft/mai-voice-2[A-Za-z0-9._-]*)$',
-);
+/// The day the official pages and the public speech list were read for this
+/// fixed table.
+const String kOpenRouterSpeechTableReadOn = '2027-01-01';
 
-/// One OpenRouter voice id: the page states ids such as `Kore`,
-/// `en-US-Harper:MAI-Voice-2.1` and `qwen-audio-3.1-tts-flash-naseem_ar` —
-/// letters, digits, `_`, `.`, `:` and `-`, never a path, query or space.
-final RegExp _openRouterVoiceId = RegExp(r'^[A-Za-z0-9_.:-]{1,64}$');
-
-/// The locale prefix the page states for Azure MAI-Voice ids
+/// The locale prefix the guide names for Azure MAI-Voice ids
 /// (`<locale>-<Name>:<Model>`), whose locale sets the synthesis language.
 final RegExp _openRouterVoiceLocale = RegExp(r'^([a-z]{2}-[A-Z]{2})-');
 
+/// The seven models of the fixed table, in the public speech list order.
+const List<CloudTtsModel> _openRouterModels = [
+  (id: 'google/gemini-2.5-pro-tts', name: 'Google: Gemini 2.5 Pro TTS'),
+  (id: 'google/gemini-2.5-flash-tts', name: 'Google: Gemini 2.5 Flash TTS'),
+  (
+    id: 'microsoft/mai-voice-2.1-flash',
+    name: 'Microsoft AI: MAI-Voice-2.1-Flash',
+  ),
+  (id: 'microsoft/mai-voice-2.1', name: 'Microsoft AI: MAI-Voice-2.1'),
+  (
+    id: 'google/gemini-3.8-flash-lite-tts',
+    name: 'Google: Gemini 3.8 Flash Lite TTS',
+  ),
+  (id: 'google/gemini-3.8-flash-tts', name: 'Google: Gemini 3.8 Flash TTS'),
+  (
+    id: 'google/gemini-3.1-flash-tts-preview',
+    name: 'Google: Gemini 3.1 Flash TTS Preview',
+  ),
+];
+
+/// The Azure MAI-Voice locale and voice-name pairs the catalog named on the
+/// table date; an id is `<locale>-<name>:<model>`. No Arabic or Egyptian
+/// locale appears among them.
+const Map<String, List<String>> _openRouterMaiVoiceNames = {
+  'cs-CZ': ['Grant', 'Harper'],
+  'da-DK': ['Grant', 'Harper'],
+  'de-DE': ['Grant', 'Harper', 'Klaus', 'Mia'],
+  'en-AU': ['Isla'],
+  'en-GB': ['Emily', 'Harry'],
+  'en-IN': ['Dhruv', 'Priya'],
+  'en-US': ['Ethan', 'Grant', 'Harper', 'Iris', 'Jasper', 'Olivia', 'Sage'],
+  'es-ES': ['Marta'],
+  'es-MX': ['Alejo', 'Grant', 'Harper', 'Valeria'],
+  'fi-FI': ['Grant', 'Harper'],
+  'fr-FR': ['Grant', 'Harper', 'Marc', 'Soleil'],
+  'hi-IN': ['Arjun', 'Dhruv', 'Grant', 'Harper', 'Kavya', 'Priya'],
+  'hu-HU': ['Bence', 'Grant', 'Harper', 'Levente', 'Lilla', 'Reka'],
+  'id-ID': ['Grant', 'Harper'],
+  'it-IT': ['Grant', 'Harper', 'Luca', 'Rosa'],
+  'ko-KR': ['Grant', 'Haena', 'Harper', 'Junho'],
+  'nb-NO': ['Grant', 'Harper'],
+  'nl-NL': ['Grant', 'Harper', 'Sander'],
+  'pl-PL': ['Grant', 'Harper'],
+  'pt-BR': ['Caio', 'Grant', 'Harper', 'Luana', 'Pedro', 'Rafael'],
+  'pt-PT': ['Grant', 'Harper', 'Rui'],
+  'ro-RO': ['Andrei', 'Elena', 'Grant', 'Harper', 'Ioana', 'Radu'],
+  'ru-RU': ['Grant', 'Harper', 'Lev', 'Masha'],
+  'sv-SE': ['Grant', 'Harper'],
+  'th-TH': ['Grant', 'Harper', 'Krit', 'Nattapong'],
+  'tr-TR': ['Aydin', 'Elif', 'Grant', 'Harper'],
+  'vi-VN': ['Grant', 'Harper'],
+  'zh-CN': ['Bo', 'Grant', 'Harper', 'Lan', 'Mei', 'Wei'],
+};
+
+/// Voices of each model of the fixed table. The Gemini voices are the 30
+/// prebuilt names; the two 3.8 models carry the languages Google's
+/// speech-generation page states for them, and the 2.5 and 3.1 models state
+/// none. The MAI-Voice voices carry the locale prefix as their language.
+final Map<String, List<CloudTtsVoice>> _openRouterModelVoices = {
+  for (final id in const [
+    'google/gemini-3.8-flash-lite-tts',
+    'google/gemini-3.8-flash-tts',
+  ])
+    id: _openRouterGeminiVoices(_geminiLanguages),
+  for (final id in const [
+    'google/gemini-2.5-pro-tts',
+    'google/gemini-2.5-flash-tts',
+    'google/gemini-3.1-flash-tts-preview',
+  ])
+    id: _openRouterGeminiVoices(const []),
+  'microsoft/mai-voice-2.1': _openRouterMaiVoices('MAI-Voice-2.1'),
+  'microsoft/mai-voice-2.1-flash': _openRouterMaiVoices('MAI-Voice-2.1-Flash'),
+};
+
+List<CloudTtsVoice> _openRouterGeminiVoices(List<String> languages) => [
+  for (final name in _geminiVoiceNames)
+    (id: name, name: name, languages: languages, gender: null),
+];
+
+List<CloudTtsVoice> _openRouterMaiVoices(String modelSuffix) => [
+  for (final locale in _openRouterMaiVoiceNames.entries)
+    for (final name in locale.value)
+      _openRouterMaiVoice('${locale.key}-$name:$modelSuffix'),
+];
+
+CloudTtsVoice _openRouterMaiVoice(String id) =>
+    (id: id, name: id, languages: _openRouterVoiceLanguages(id), gender: null);
+
+/// The language tokens a voice id states: the guide names the Azure MAI-Voice
+/// locale prefix as the voice's language; any other id states none.
+List<String> _openRouterVoiceLanguages(String id) {
+  final match = _openRouterVoiceLocale.firstMatch(id);
+  if (match == null) return const [];
+  final locale = match.group(1)!;
+  final language = locale.substring(0, 2);
+  return List<String>.unmodifiable({locale, language});
+}
+
 class _OpenRouterTtsBinding implements CloudTtsBinding {
-  /// The models the official page and the public speech list name today
-  /// (2027-01-01), within [kOpenRouterTtsModelCap]; [listedModels] reads the
-  /// live list.
-  static const List<CloudTtsModel> _models = [
-    (
-      id: 'google/gemini-3.8-flash-lite-tts',
-      name: 'Google: Gemini 3.8 Flash Lite TTS',
-    ),
-    (id: 'google/gemini-3.8-flash-tts', name: 'Google: Gemini 3.8 Flash TTS'),
-    (id: 'google/gemini-2.5-flash-tts', name: 'Google: Gemini 2.5 Flash TTS'),
-    (id: 'google/gemini-2.5-pro-tts', name: 'Google: Gemini 2.5 Pro TTS'),
-    (
-      id: 'google/gemini-3.1-flash-tts-preview',
-      name: 'Google: Gemini 3.1 Flash TTS Preview',
-    ),
-    (id: 'microsoft/mai-voice-2.1', name: 'Microsoft AI: MAI-Voice-2.1'),
-    (
-      id: 'microsoft/mai-voice-2.1-flash',
-      name: 'Microsoft AI: MAI-Voice-2.1-Flash',
-    ),
-  ];
-
-  /// The public speech catalog is one keyless list, so it is cached once per
-  /// process, not per connection or credential.
-  final _BoundListCache<List<_OpenRouterSpeechModel>> _catalogCache =
-      _BoundListCache<List<_OpenRouterSpeechModel>>();
-
   @override
   String get templateId => kOpenRouterTemplateId;
 
@@ -97,21 +166,20 @@ class _OpenRouterTtsBinding implements CloudTtsBinding {
   String get defaultVoice => kOpenRouterDefaultVoice;
 
   @override
-  List<CloudTtsModel> get models => _models;
+  List<CloudTtsModel> get models => _openRouterModels;
 
-  /// The model and voice are proven against the public speech list before the
-  /// paid POST; this synchronous check covers the page-stated family and the
-  /// id shape.
   @override
-  bool get listsAccountVoices => true;
+  bool get listsAccountVoices => false;
 
   @override
   bool get requiresCompleteHttpFrame => true;
 
   @override
-  bool offers({required String model, String? voice}) =>
-      _openRouterPcm24kModel.hasMatch(model) &&
-      (voice == null || _openRouterVoiceId.hasMatch(voice));
+  bool offers({required String model, String? voice}) {
+    final voices = _openRouterModelVoices[model];
+    if (voices == null) return false;
+    return voice == null || voices.any((offered) => offered.id == voice);
+  }
 
   @override
   CloudTtsRequestSpec request({
@@ -120,11 +188,12 @@ class _OpenRouterTtsBinding implements CloudTtsBinding {
     required String voice,
     required String text,
   }) {
-    if (!_openRouterPcm24kModel.hasMatch(model)) {
+    final voices = _openRouterModelVoices[model];
+    if (voices == null) {
       throw const TtsException('failed', 'model is not offered');
     }
-    if (!_openRouterVoiceId.hasMatch(voice)) {
-      throw const TtsException('failed', 'voice id is not valid');
+    if (!voices.any((offered) => offered.id == voice)) {
+      throw const TtsException('failed', 'voice is not offered by this model');
     }
     return CloudTtsRequestSpec(
       path: kOpenRouterTtsPath,
@@ -140,33 +209,24 @@ class _OpenRouterTtsBinding implements CloudTtsBinding {
         'stream_format': 'audio',
         'output_delivery': 'stream',
       },
+      answerContentType: kOpenRouterTtsAnswerContentType,
     );
   }
 
   @override
   CloudTtsDecoder decoder() => const _RawPcmDecoder();
 
+  /// One cheap GET that spends no credits, for the shared voice-only key
+  /// check. This row declares chat, so the shared verifier proves its key
+  /// through its chat discovery instead and never calls this hook.
   @override
   CloudTtsGetSpec keyCheckRequest({required String apiKey}) => CloudTtsGetSpec(
     path: kOpenRouterKeyCheckPath,
     headers: {'authorization': 'Bearer $apiKey'},
   );
 
-  @override
-  Future<List<CloudTtsModel>> listedModels({
-    CloudTtsGet? get,
-    DateTime Function()? now,
-  }) async {
-    final catalog = await _catalog(get: get, now: now);
-    final offered = <CloudTtsModel>[];
-    for (final model in catalog) {
-      if (offered.length >= kOpenRouterTtsModelCap) break;
-      if (!_offeredModel(model)) continue;
-      offered.add((id: model.id, name: model.name));
-    }
-    return List<CloudTtsModel>.unmodifiable(offered);
-  }
-
+  /// The fixed voices of [model]; a model outside the table is refused
+  /// without any request.
   @override
   Future<List<CloudTtsVoice>> voices({
     String? apiKey,
@@ -175,138 +235,10 @@ class _OpenRouterTtsBinding implements CloudTtsBinding {
     CloudTtsGet? get,
     DateTime Function()? now,
   }) async {
-    if (model == null || !_openRouterPcm24kModel.hasMatch(model)) {
+    final voices = model == null ? null : _openRouterModelVoices[model];
+    if (voices == null) {
       throw const TtsException('failed', 'model is not offered');
     }
-    final catalog = await _catalog(get: get, now: now);
-    for (final entry in catalog) {
-      if (entry.id != model) continue;
-      if (!_offeredModel(entry)) break;
-      return _orderedCloudVoices([
-        for (final id in entry.voices)
-          (
-            id: id,
-            name: id,
-            languages: _openRouterVoiceLanguages(id),
-            gender: null,
-          ),
-      ]);
-    }
-    throw const TtsException('failed', 'model is not offered');
+    return _orderedCloudVoices(voices);
   }
-
-  /// One bounded cached GET of the public speech catalog; no credential
-  /// travels with it.
-  Future<List<_OpenRouterSpeechModel>> _catalog({
-    CloudTtsGet? get,
-    DateTime Function()? now,
-  }) => _catalogCache.read(
-    origin: origin,
-    cacheKey: '$kOpenRouterTemplateId:models',
-    spec: const CloudTtsGetSpec(
-      path: kOpenRouterSpeechModelsPath,
-      headers: {},
-    ),
-    parse: _parseOpenRouterSpeechModels,
-    get: get,
-    now: now,
-  );
-
-  bool _offeredModel(_OpenRouterSpeechModel model) =>
-      _openRouterPcm24kModel.hasMatch(model.id) &&
-      model.formats.contains('pcm') &&
-      model.voices.isNotEmpty;
-}
-
-/// One entry of the public speech models list, with only the speech output
-/// members this binding reads.
-class _OpenRouterSpeechModel {
-  const _OpenRouterSpeechModel({
-    required this.id,
-    required this.name,
-    required this.formats,
-    required this.voices,
-  });
-
-  final String id;
-  final String name;
-  final List<String> formats;
-  final List<String> voices;
-}
-
-List<_OpenRouterSpeechModel> _parseOpenRouterSpeechModels(Object? json) {
-  const unreadable = TtsException('failed', 'unreadable voice list');
-  if (json is! Map) throw unreadable;
-  final raw = json['data'];
-  if (raw is! List) throw unreadable;
-  final models = <_OpenRouterSpeechModel>[];
-  for (final entry in raw) {
-    if (entry is! Map) continue;
-    final id = entry['id'];
-    if (id is! String || id.isEmpty) continue;
-    final rawName = entry['name'];
-    final name = rawName is String && rawName.isNotEmpty ? rawName : id;
-    final outputs = entry['output_modalities'];
-    if (outputs is! List) continue;
-    for (final output in outputs) {
-      if (output is! Map || output['type'] != 'speech') continue;
-      final params = output['supported_parameters'];
-      if (params is! Map) continue;
-      models.add(
-        _OpenRouterSpeechModel(
-          id: id,
-          name: name,
-          formats: _openRouterEnumValues(params['response_format']),
-          voices: _openRouterModelVoices(entry, params),
-        ),
-      );
-      break;
-    }
-  }
-  return List<_OpenRouterSpeechModel>.unmodifiable(models);
-}
-
-/// The advertised voice ids of one model: the merged model-level list, or,
-/// when the model-level parameter is not an enum (the page states a single
-/// endpoint without a published list makes it `unknown`), the union of the
-/// per-endpoint lists in endpoint order.
-List<String> _openRouterModelVoices(Map entry, Map params) {
-  final own = _openRouterEnumValues(params['voice']);
-  if (own.isNotEmpty) return own;
-  final merged = <String>[];
-  final endpoints = entry['endpoints'];
-  if (endpoints is! List) return const [];
-  for (final endpoint in endpoints) {
-    if (endpoint is! Map) continue;
-    final outputs = endpoint['output_modalities'];
-    if (outputs is! List) continue;
-    for (final output in outputs) {
-      if (output is! Map || output['type'] != 'speech') continue;
-      final parameters = output['supported_parameters'];
-      if (parameters is! Map) continue;
-      for (final voice in _openRouterEnumValues(parameters['voice'])) {
-        if (!merged.contains(voice)) merged.add(voice);
-      }
-    }
-  }
-  return List<String>.unmodifiable(merged);
-}
-
-List<String> _openRouterEnumValues(Object? parameter) {
-  if (parameter is! Map) return const [];
-  if (parameter['type'] != 'enum') return const [];
-  final values = parameter['values'];
-  if (values is! List) return const [];
-  return List<String>.unmodifiable(values.whereType<String>());
-}
-
-/// The language tokens a voice id states: the page names the Azure MAI-Voice
-/// locale prefix (`<locale>-<Name>:<Model>`) as the voice's language; any
-/// other id states none.
-List<String> _openRouterVoiceLanguages(String id) {
-  final match = _openRouterVoiceLocale.firstMatch(id);
-  if (match == null) return const [];
-  final locale = match.group(1)!;
-  final language = locale.substring(0, 2);
-  return List<String>.unmodifiable({locale, language});
 }

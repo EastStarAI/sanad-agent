@@ -559,10 +559,11 @@ leave the connection status untouched.
 The official pages were read on **2027-01-01**:
 <https://openrouter.ai/docs/guides/overview/multimodal/tts>,
 <https://openrouter.ai/api/v1/audio/speech/models> (the public keyless speech
-catalog), <https://openrouter.ai/docs/api-reference/limits> and
-<https://openrouter.ai/docs/api-reference/errors>. No live or paid request was
-made; the offline fixture is
-`agent/test/tts/fixtures/openrouter_speech_models.json`.
+catalog), <https://openrouter.ai/api/v1/models?output_modalities=speech>,
+<https://openrouter.ai/docs/api-reference/limits> and
+<https://openrouter.ai/docs/api-reference/errors>, with Google's speech guide
+<https://ai.google.dev/gemini-api/docs/speech-generation>. No live or paid
+request was made.
 
 OpenRouter is not a new connection: the present `openrouter` row keeps chat and
 declares the ability `speech` (`read_aloud`, wire `cloud`) beside it, which is
@@ -570,42 +571,63 @@ shown as Speech on that row. The binding is
 `agent/lib/infrastructure/tts/openrouter_tts_binding.dart`, one more part file
 with one binding object.
 
-**Raw 24 kHz mono 16-bit PCM only.** The page states 24 kHz mono for Gemini TTS
-(`wav`, 24 kHz mono) and for Azure MAI-Voice (`pcm`, 24 kHz mono), and 44.1 kHz
-mono for HeyGen Voice; it states no sample rate for any other model. Only the
-model families the page states give that PCM — `google/gemini-*-tts*` and
-`microsoft/mai-voice-2*` — are offered; every other model is hidden even when
-the catalog lists `pcm` for it. A model whose catalog entry lists no `pcm`, or
-names no voice, is hidden too.
+**Fixed table, no network catalog.** As the Gemini, ElevenLabs and Cartesia
+bindings pin theirs, the table names the seven models the public speech list
+named on **2027-01-01** (`kOpenRouterSpeechTableReadOn`) with their voices:
+`google/gemini-2.5-pro-tts`, `google/gemini-2.5-flash-tts`,
+`google/gemini-3.8-flash-lite-tts` (default, voice `Kore`),
+`google/gemini-3.8-flash-tts`, `google/gemini-3.1-flash-tts-preview`,
+`microsoft/mai-voice-2.1` and `microsoft/mai-voice-2.1-flash`. Each Gemini
+model carries the 30 prebuilt voice names; the two MAI-Voice models carry the
+97 locale-prefixed ids `<locale>-<Name>:<Model>`. No request is made to read
+the catalog, and a model or a voice outside the table is refused as `failed`
+before any request, so a model the list names later needs this table updated
+from the official pages.
+
+**Raw 24 kHz mono 16-bit PCM only.** OpenRouter states 24 kHz mono for Gemini
+TTS (`wav`) and for MAI-Voice (`pcm`, 24 kHz mono); Google's own speech guide
+documents Gemini TTS native headerless signed 16-bit little-endian 24 kHz mono
+PCM, which supports the route but is not a measured OpenRouter response. The
+guide states 44.1 kHz mono PCM for HeyGen Voice and no PCM sample rate for
+ElevenLabs or any other model, so none of those is offered.
 
 - **Request:** one `POST https://openrouter.ai/api/v1/audio/speech` with
   `Authorization: Bearer <key>`, `Content-Type: application/json` and body
   `model`, `input`, `voice`, `response_format: pcm`, `stream_format: audio`
   and `output_delivery: stream` — the raw audio byte stream, never the signed
-  URL or the SSE framing. The answer must be a complete HTTP frame
-  (Content-Length reached or chunked end) and is read as raw PCM with no
-  container parser and no resampler, the same rule as ElevenLabs and Cartesia.
-- **Models:** `CloudTtsBinding.listedModels` reads OpenRouter's own public
-  speech models list (`GET /api/v1/audio/speech/models`) — keyless, so no
-  credential leaves with it — once per five minutes, and offers at most 8
-  models in list order. The build's fixed catalog (`models`, the seven models
-  that list names today) and the synchronous `offers` check cover the
-  page-stated families and the id shape, so a page-readiness check makes no
-  request.
-- **Voices per model:** the model entry's `supported_parameters.voice.values`
-  (the union of the per-endpoint lists, in endpoint order, when the model-level
-  parameter is `unknown` — the page warns one endpoint without a published list
-  hides the merged values). Voice ids are the list's ids; the only language
-  token is the Azure MAI-Voice locale prefix (`<locale>-<Name>:<Model>`) the
-  page states sets the voice's language, so an `ar-EG` voice ranks first, then
-  other `ar` voices, then provider order. A model that names no voice is not
-  offered. An unknown voice, or a model the list does not offer, is refused as
-  `failed` before the paid POST.
-- **Key check and failures:** the cheap key check is `GET /api/v1/key`
-  ("any API key", no credits). The page maps `401` to invalid credentials, `402`
-  to insufficient credits and `429` to rate limited; through the shared engine
+  URL. The answer must be a complete HTTP frame (Content-Length reached or
+  chunked end) **and** carry the documented media type `audio/pcm`: a
+  complete 200 of another type gives no sound and no `done`, because the wire
+  distinguishes `audio/pcm` from JSON, WAV, MP3 and SSE. No container parser
+  and no resampler exist here.
+- **Voices and language:** the Gemini voices carry the languages Google's
+  speech-generation page states for the two 3.8 models (Egyptian Arabic among
+  them); the 2.5 and 3.1 models state none. A MAI-Voice id carries the locale
+  prefix the guide names as its language; the current Azure catalog advertises
+  **no Arabic or Egyptian locale**. The shared ordering still ranks Egyptian
+  first, then other Arabic, then provider order.
+- **Key check and failures:** the binding names `GET /api/v1/key` (any API
+  key, no credits) as its cheap key check, but this row declares chat, so the
+  shared verifier proves the key through its chat discovery and never calls
+  that voice-only hook. The page maps `401` to invalid credentials, `402` to
+  insufficient credits and `429` to rate limited; through the shared engine
   `429` is `limit` and `401`/`402` are `failed` with the status in the message
   and never the key. A cut raw answer fails with no second POST.
+- **Price per 1,000 input characters** (public pricing list, 2027-01-01).
+  Gemini bills per text input and audio output token, so these are estimates
+  under 250 input tokens plus 65 seconds of audio at 25 audio tokens/second;
+  real tokenization and duration vary. MAI-Voice bills per input character and
+  is a direct conversion.
+
+  | Model | Price per 1,000 characters |
+  |---|---|
+  | `google/gemini-3.8-flash-lite-tts` (default) | ~$0.00988 |
+  | `google/gemini-3.8-flash-tts` | ~$0.01475 |
+  | `google/gemini-2.5-flash-tts` | ~$0.01638 |
+  | `google/gemini-2.5-pro-tts` | ~$0.03275 |
+  | `google/gemini-3.1-flash-tts-preview` | ~$0.03275 |
+  | `microsoft/mai-voice-2.1-flash` | $0.015 |
+  | `microsoft/mai-voice-2.1` | $0.022 |
 
 ### No OpenAI voice (task 1393)
 
