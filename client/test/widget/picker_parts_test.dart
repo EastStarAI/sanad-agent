@@ -251,6 +251,33 @@ void main() {
     );
     expect(tooltip.message, longName);
   });
+
+  testWidgets('isUpdating shows the 2px line without moving the list', (tester) async {
+    Widget window({required bool updating}) => _app(
+      PickerWindow(
+        title: const Text('اختر النموذج'),
+        isRefreshing: true,
+        onRefresh: () {},
+        isUpdating: updating,
+        slivers: const [
+          SliverToBoxAdapter(child: SizedBox(key: Key('body'), height: 40)),
+        ],
+      ),
+    );
+    await tester.pumpWidget(window(updating: false));
+    final before = tester.getTopLeft(find.byKey(const Key('body'))).dy;
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+
+    await tester.pumpWidget(window(updating: true));
+    final progress = tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
+    expect(progress.minHeight, 2);
+    expect(tester.getTopLeft(find.byKey(const Key('body'))).dy, before);
+    // Refresh button stays in place, disabled, glyph only (no spinner):
+    // only the line shows that work runs.
+    expect(find.byIcon(Icons.refresh), findsOneWidget);
+    final refresh = tester.widget<IconButton>(find.byKey(const Key('picker_window_refresh_btn')));
+    expect(refresh.onPressed, isNull);
+  });
 }
 
 void _noop() {}

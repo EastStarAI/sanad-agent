@@ -539,7 +539,9 @@ one sticky provider header, one group box and one row:
   the presentation (glass, bottom sheet on a phone or centred dialog on a
   wide screen, insets); `PickerWindow` is the content frame it hosts —
   title, optional refresh and gear buttons, close, an optional search
-  field with a text callback, and a body of slivers. Because the content
+  field with a text callback, and a body of slivers; `isUpdating` shows a
+  2 px progress line in a constant-height slot under the search field
+  while the list refreshes underneath, moving nothing. Because the content
   comes from the builder, a window whose state changes (loading,
   refreshing, progress) rebuilds in place.
 - `PickerProviderHeader` (+ `PickerProviderHeaderDelegate` for the sticky
