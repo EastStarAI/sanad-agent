@@ -20,7 +20,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/slash_suggestion_surface.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
-import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 
 import 'composer_container.dart';
@@ -180,20 +180,21 @@ class ConversationInputComposer extends StatelessWidget {
         ? inputSlice.nextMessageModel?.trim()
         : selectedSession?.model?.trim();
     dismissComposerKeyboardForOverlay(context);
-    await showDialog<void>(
-      context: context,
-      requestFocus: !AppPlatform.isMobile,
-      builder: (dialogContext) => ModelPickerDialog(
+    await showPickerWindow<void>(
+      context,
+      builder: (dialogContext, isSheet) => ModelPickerDialog(
+        isSheet: isSheet,
         agent: activeAgent,
         activeProviderId: activeProviderId,
         activeModelId: activeModelId,
-        onSelected: (providerId, modelId) {
+        onSelected: (providerId, modelId) async {
           unawaited(
             context.read<ConversationInputCubit>().continueWithProvider(
               providerInstanceId: providerId,
               modelId: modelId,
             ),
           );
+          return true;
         },
       ),
     );

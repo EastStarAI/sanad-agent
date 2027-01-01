@@ -14,7 +14,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
-import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import '../sidebar/sidebar_composition.dart';
 
@@ -246,14 +246,14 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
   void _openModelPicker(BuildContext context) {
     if (widget.dismissComposerKeyboardOnOpen) dismissComposerKeyboardForOverlay(context);
     unawaited(
-      showDialog(
-        context: context,
-        requestFocus: !AppPlatform.isMobile,
-        builder: (dialogContext) => ModelPickerDialog(
+      showPickerWindow<void>(
+        context,
+        builder: (dialogContext, isSheet) => ModelPickerDialog(
+          isSheet: isSheet,
           agent: widget.activeAgent,
           activeProviderId: widget.providerId?.trim(),
           activeModelId: widget.modelId?.trim(),
-          onSelected: (providerId, modelId) {
+          onSelected: (providerId, modelId) async {
             widget.onModelSelected(providerId, modelId);
             unawaited(
               getIt<ProviderSetupClient>().modelRecentRecord(
@@ -262,6 +262,7 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
                 agent: widget.activeAgent,
               ),
             );
+            return true;
           },
         ),
       ),

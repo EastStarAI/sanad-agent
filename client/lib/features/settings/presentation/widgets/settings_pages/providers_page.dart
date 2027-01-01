@@ -9,6 +9,7 @@ import 'package:sanad_client/features/devices/domain/stores/device_capabilities_
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
@@ -64,6 +65,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
   late final DeviceSettingsClient _settingsClient;
   late final ProviderUsageCubit? _usageCubit;
   late final bool _ownsUsageCubit;
+  late final ProviderRuntimeCubit? _runtimeCubit;
+  late final bool _ownsRuntimeCubit;
   ProviderPageDto? _page;
   DeviceSettingsSnapshot? _settings;
   bool _loading = true;
@@ -103,12 +106,29 @@ class _ProvidersPageState extends State<ProvidersPage> {
       _usageCubit = null;
       _ownsUsageCubit = false;
     }
+    // One chat picker catalog owner: the app-scoped one when present, else
+    // this page's, so the chat window keeps its last answer while the page
+    // lives.
+    if (getIt.isRegistered<ProviderRuntimeCubit>()) {
+      _runtimeCubit = getIt<ProviderRuntimeCubit>();
+      _ownsRuntimeCubit = false;
+    } else if (widget.providerSetupClient != null || getIt.isRegistered<ProviderSetupClient>()) {
+      _runtimeCubit = ProviderRuntimeCubit(
+        client: widget.providerSetupClient ?? getIt<ProviderSetupClient>(),
+        autoLoad: false,
+      );
+      _ownsRuntimeCubit = true;
+    } else {
+      _runtimeCubit = null;
+      _ownsRuntimeCubit = false;
+    }
     unawaited(_load());
   }
 
   @override
   void dispose() {
     if (_ownsUsageCubit) unawaited(_usageCubit!.close());
+    if (_ownsRuntimeCubit) unawaited(_runtimeCubit!.close());
     super.dispose();
   }
 
@@ -332,6 +352,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
       providers: _usableChatProviders(page),
       currentProviderId: chatTask?.providerInstanceId,
       currentModel: chatTask?.model,
+      runtimeCubit: _runtimeCubit,
+      usageCubit: _usageCubit,
     );
     if (changed && mounted) await _load();
   }

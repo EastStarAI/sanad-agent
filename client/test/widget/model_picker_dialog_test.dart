@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -13,20 +15,30 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_templa
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/credential_summary_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_brand_icon.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 class _FakeProviderSetupClient extends ProviderSetupClient {
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
   List<RecentModelDto> recentListResult = [];
   ProviderUsageSupportDto usageSupportResult = const ProviderUsageSupportDto(support: {});
   ProviderUsageResultDto usageGetResult = const ProviderUsageResultDto(status: 'unsupported');
+  Completer<ModelCacheSnapshotDto>? snapshotGate;
+  Object? snapshotError;
 
   @override
-  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async => snapshotResult;
+  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    final gate = snapshotGate;
+    if (gate != null) return gate.future;
+    if (snapshotError != null) throw snapshotError!;
+    return snapshotResult;
+  }
 
   @override
   Future<List<RecentModelDto>> modelRecentList({DeviceConfig? agent}) async => recentListResult;
@@ -80,11 +92,17 @@ class _FakeProviderSetupClient extends ProviderSetupClient {
   @override
   Future<void> authCancel({required String sessionId, DeviceConfig? agent}) async {}
   @override
-  Future<String> authStatus({required String providerId, String? providerInstanceId, DeviceConfig? agent}) async =>
-      'missing';
+  Future<String> authStatus({
+    required String providerId,
+    String? providerInstanceId,
+    DeviceConfig? agent,
+  }) async => '';
   @override
-  Future<List<ModelOptionsDto>> modelOptions({String? providerId, bool fetchLive = false, DeviceConfig? agent}) async =>
-      [];
+  Future<List<ModelOptionsDto>> modelOptions({
+    String? providerId,
+    bool fetchLive = false,
+    DeviceConfig? agent,
+  }) async => [];
   @override
   Future<List<ProviderTemplateDto>> listTemplates({DeviceConfig? agent}) async => [];
   @override
@@ -99,10 +117,16 @@ class _FakeProviderSetupClient extends ProviderSetupClient {
     String? defaultModel,
     int? requestsPerMinute,
     bool? allowAutoFailover,
-    bool isDefault = false,
     Map<String, bool>? abilities,
+    bool isDefault = false,
     DeviceConfig? agent,
   }) async => throw UnimplementedError();
+  @override
+  Future<void> setChatDefault({
+    required String providerInstanceId,
+    String? defaultModel,
+    DeviceConfig? agent,
+  }) async {}
   @override
   Future<ProviderInstanceDto> updateInstance({
     required String providerInstanceId,
@@ -145,6 +169,54 @@ class _FakeProviderSetupClient extends ProviderSetupClient {
   Future<void> authDisconnect({required String providerInstanceId, DeviceConfig? agent}) async {}
 }
 
+Future<void> _openPicker(
+  WidgetTester tester, {
+  required Future<bool> Function(String providerId, String modelId) onSelected,
+  DeviceConfig? agent,
+  String? activeProviderId,
+  String? activeModelId,
+  ProviderRuntimeCubit? runtimeCubit,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: Builder(
+          builder: (context) {
+            return ElevatedButton(
+              onPressed: () async {
+                await showPickerWindow<void>(
+                  context,
+                  builder: (pickerContext, isSheet) => ModelPickerDialog(
+                    isSheet: isSheet,
+                    agent: agent,
+                    activeProviderId: activeProviderId,
+                    activeModelId: activeModelId,
+                    runtimeCubit: runtimeCubit,
+                    onSelected: onSelected,
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            );
+          },
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('Open'));
+  await tester.pumpAndSettle();
+}
+
+int _scrollOffsetOfPicker(WidgetTester tester) {
+  final scrollable = find.descendant(
+    of: find.byType(CustomScrollView),
+    matching: find.byType(Scrollable),
+  );
+  return tester.state<ScrollableState>(scrollable.first).position.pixels.round();
+}
+
 void main() {
   late _FakeProviderSetupClient fakeClient;
   late ProviderUsageCubit usageCubit;
@@ -185,41 +257,20 @@ void main() {
       recent: const [],
     );
 
-    await tester.pumpWidget(
-      MaterialApp(
-        builder: (context, child) => BackdropGroup(child: child!),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) {
-              return ElevatedButton(
-                onPressed: () async {
-                  await showDialog(
-                    context: context,
-                    builder: (context) => ModelPickerDialog(
-                      onSelected: (providerId, modelId) {},
-                    ),
-                  );
-                },
-                child: const Text('Open'),
-              );
-            },
-          ),
-        ),
-      ),
+    await _openPicker(tester, onSelected: (_, __) async => true);
+
+    // The window is the shared glass, blurred behind.
+    expect(
+      find.ancestor(of: find.byType(PickerWindow), matching: find.byType(GlassDialogSurface)),
+      findsOneWidget,
     );
-
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
-
-    final blur = find.descendant(of: find.byType(ModelPickerDialog), matching: find.byType(BackdropFilter));
+    final blur = find.byType(BackdropFilter);
     expect(blur, findsOneWidget);
     expect(tester.renderObject<RenderBackdropFilter>(blur).backdropKey, isNull);
     expect(find.text('model-1'), findsOneWidget);
     expect(find.text('model-5'), findsOneWidget);
     expect(find.text('model-6'), findsNothing);
-    expect(find.text('8'), findsOneWidget);
+    expect(find.text('5 of 8'), findsOneWidget);
     expect(find.text('Load more (3 more)'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Load more (3 more)'));
@@ -238,11 +289,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('model-6'), findsNothing);
-    expect(find.text('8'), findsOneWidget);
+    expect(find.text('5 of 8'), findsOneWidget);
     expect(find.text('Load more (3 more)'), findsOneWidget);
   });
 
   testWidgets('sorts providers (groups) and models by recency', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
     final modelsA = [
       const ModelCacheModelDto(id: 'model-a1'),
       const ModelCacheModelDto(id: 'model-a2'),
@@ -280,43 +337,23 @@ void main() {
     );
     fakeClient.recentListResult = recentList;
 
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) {
-              return ElevatedButton(
-                onPressed: () async {
-                  await showDialog(
-                    context: context,
-                    builder: (context) => ModelPickerDialog(
-                      onSelected: (providerId, modelId) {},
-                    ),
-                  );
-                },
-                child: const Text('Open'),
-              );
-            },
-          ),
-        ),
-      ),
-    );
+    await _openPicker(tester, onSelected: (_, __) async => true);
 
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
-
-    final listTiles = tester.widgetList<ListTile>(find.byType(ListTile));
-    final titleTexts = listTiles.map((t) => (t.title as Text).data).toList();
-
-    final mainModelTexts = titleTexts.where((text) => text != null && !text.contains('/')).toList();
+    final rows = tester.widgetList<PickerRow>(find.byType(PickerRow));
+    final titles = rows.map((r) => r.title).toList();
+    final mainModelTexts = titles.where((text) => !text.contains('/')).toList();
     expect(mainModelTexts, ['model-b2', 'model-b1', 'model-a2', 'model-a1']);
   });
 
   testWidgets('displays matching search results completely without limits or toggle buttons, and updates count', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
     final models = List.generate(8, (i) => ModelCacheModelDto(id: 'gpt-${i + 1}'));
     fakeClient.snapshotResult = ModelCacheSnapshotDto(
       instances: [
@@ -332,34 +369,9 @@ void main() {
       recent: const [],
     );
 
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) {
-              return ElevatedButton(
-                onPressed: () async {
-                  await showDialog(
-                    context: context,
-                    builder: (context) => ModelPickerDialog(
-                      onSelected: (providerId, modelId) {},
-                    ),
-                  );
-                },
-                child: const Text('Open'),
-              );
-            },
-          ),
-        ),
-      ),
-    );
+    await _openPicker(tester, onSelected: (_, __) async => true);
 
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('8'), findsOneWidget);
+    expect(find.text('5 of 8'), findsOneWidget);
     expect(find.text('Load more (3 more)'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'gpt');
@@ -409,32 +421,7 @@ void main() {
       ),
     );
 
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) {
-              return ElevatedButton(
-                onPressed: () async {
-                  await showDialog(
-                    context: context,
-                    builder: (context) => ModelPickerDialog(
-                      onSelected: (providerId, modelId) {},
-                    ),
-                  );
-                },
-                child: const Text('Open'),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
+    await _openPicker(tester, onSelected: (_, __) async => true);
 
     await usageCubit.onInstancesLoaded(instanceIds: ['provider-1'], agent: null);
     await tester.pumpAndSettle();
@@ -487,38 +474,49 @@ void main() {
       recent: const [],
     );
 
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) {
-              return ElevatedButton(
-                onPressed: () async {
-                  await showDialog(
-                    context: context,
-                    builder: (context) => ModelPickerDialog(
-                      onSelected: (_, __) {},
-                    ),
-                  );
-                },
-                child: const Text('Open'),
-              );
-            },
-          ),
-        ),
-      ),
-    );
+    await _openPicker(tester, onSelected: (_, __) async => true);
 
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
-
-    // Verify repeated down arrow navigation does not crash or throw assertion error
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('arrow keys and Enter pick the highlighted model', (tester) async {
+    String? pickedProvider;
+    String? pickedModel;
+    final models = List.generate(3, (i) => ModelCacheModelDto(id: 'model-${i + 1}'));
+    fakeClient.snapshotResult = ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: models,
+        ),
+      ],
+      recent: const [],
+    );
+
+    await _openPicker(
+      tester,
+      onSelected: (providerId, modelId) async {
+        pickedProvider = providerId;
+        pickedModel = modelId;
+        return true;
+      },
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(pickedProvider, 'provider-1');
+    expect(pickedModel, 'model-2');
+    expect(find.byType(ModelPickerDialog), findsNothing);
   });
 
   test('ModelBrandIcon.resolveBrandKey accurately identifies zai, openai, meta, and nvidia', () {
@@ -561,37 +559,294 @@ void main() {
     );
     fakeClient.recentListResult = fakeClient.snapshotResult.recent;
 
+    await _openPicker(tester, onSelected: (_, __) async => true);
+
+    expect(find.text('Recently Used'), findsOneWidget);
+    // There should only be one Icons.history icon (in the header), not in the tile
+    expect(find.byIcon(Icons.history), findsOneWidget);
+    // Brand icon is present before the provider and before every model row.
+    expect(find.byType(ModelBrandIcon), findsWidgets);
+    expect(find.byKey(const Key('recent_model_option_model-1')), findsOneWidget);
+    expect(find.byKey(const Key('model_option_model-1')), findsOneWidget);
+  });
+
+  testWidgets('one check: chosen provider and its chosen model only; the chosen recent row is tinted only', (
+    tester,
+  ) async {
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'model-1'), ModelCacheModelDto(id: 'model-2')],
+        ),
+        ModelCacheInstanceDto(
+          id: 'provider-2',
+          displayName: 'Provider Two',
+          status: 'ready',
+          isDefault: false,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'other-1')],
+        ),
+      ],
+      recent: [
+        RecentModelDto(instanceId: 'provider-1', instanceDisplayName: 'Provider One', modelId: 'model-1'),
+      ],
+    );
+    fakeClient.recentListResult = fakeClient.snapshotResult.recent;
+
+    await _openPicker(
+      tester,
+      onSelected: (_, __) async => true,
+      activeProviderId: 'provider-1',
+      activeModelId: 'model-1',
+    );
+
+    final recentRow = tester.widget<PickerRow>(find.byKey(const Key('recent_model_option_model-1')));
+    expect(recentRow.selected, isTrue);
+    expect(recentRow.showCheck, isFalse);
+    expect(find.descendant(of: find.byKey(const Key('recent_model_option_model-1')), matching: find.byIcon(Icons.check_circle)), findsNothing);
+
+    final chosenModel = tester.widget<PickerRow>(find.byKey(const Key('model_option_model-1')));
+    expect(chosenModel.selected, isTrue);
+    expect(find.descendant(of: find.byKey(const Key('model_option_model-1')), matching: find.byIcon(Icons.check_circle)), findsOneWidget);
+    final otherModel = tester.widget<PickerRow>(find.byKey(const Key('model_option_model-2')));
+    expect(otherModel.selected, isFalse);
+
+    // Only the chosen provider header carries the check.
+    expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+  });
+
+  testWidgets('reopening a device with a remembered answer shows the rows in the first frame behind the 2 px line', (
+    tester,
+  ) async {
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'old-model')],
+        ),
+      ],
+      recent: [],
+    );
+    getIt.registerSingleton<ProviderRuntimeCubit>(
+      ProviderRuntimeCubit(client: fakeClient, autoLoad: false),
+    );
+
+    await _openPicker(tester, onSelected: (_, __) async => true);
+    expect(find.text('old-model'), findsOneWidget);
+
+    // Close the window; the answer stays with the catalog owner.
+    await tester.tap(find.byKey(const Key('model_picker_close_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ModelPickerDialog), findsNothing);
+
+    // Second opening: the read is slow.
+    final gate = Completer<ModelCacheSnapshotDto>();
+    fakeClient.snapshotGate = gate;
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'new-model')],
+        ),
+      ],
+      recent: [],
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+
+    // First frame: the remembered rows are there behind the thin updating line.
+    expect(find.text('old-model'), findsOneWidget);
+    expect(find.byKey(const Key('model_picker_loading')), findsNothing);
+    expect(find.byType(PickerWindow), findsOneWidget);
+    expect(tester.widget<PickerWindow>(find.byType(PickerWindow)).isUpdating, isTrue);
+
+    gate.complete(fakeClient.snapshotResult);
+    await tester.pumpAndSettle();
+
+    expect(find.text('new-model'), findsOneWidget);
+    expect(find.text('old-model'), findsNothing);
+    expect(tester.widget<PickerWindow>(find.byType(PickerWindow)).isUpdating, isFalse);
+  });
+
+  testWidgets('a quiet re-read replaces the answer in place keeping the open group, typed search and scroll offset', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    List<ModelCacheModelDto> modelsOf(String prefix, int count) =>
+        List.generate(count, (i) => ModelCacheModelDto(id: '$prefix-${i + 1}'));
+
+    fakeClient.snapshotResult = ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: modelsOf('model', 12),
+        ),
+      ],
+      recent: const [],
+    );
+    final shared = ProviderRuntimeCubit(client: fakeClient, autoLoad: false);
+    getIt.registerSingleton<ProviderRuntimeCubit>(shared);
+
+    await _openPicker(tester, onSelected: (_, __) async => true);
+
+    // Open the group and scroll down.
+    await tester.ensureVisible(find.text('Load more (7 more)'));
+    await tester.tap(find.text('Load more (7 more)'));
+    await tester.pumpAndSettle();
+    // The expanded group pushes its toggle below the fold; scroll to it.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -250));
+    await tester.pumpAndSettle();
+    expect(find.text('Show less'), findsOneWidget);
+    final offsetBefore = _scrollOffsetOfPicker(tester);
+    expect(offsetBefore, greaterThan(0));
+
+    // Re-read: the new answer arrives slowly.
+    final gate = Completer<ModelCacheSnapshotDto>();
+    fakeClient.snapshotGate = gate;
+    final refreshed = ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: modelsOf('model', 13),
+        ),
+      ],
+      recent: const [],
+    );
+    await tester.tap(find.byKey(const Key('model_picker_refresh_btn')));
+    await tester.pump();
+    expect(tester.widget<PickerWindow>(find.byType(PickerWindow)).isUpdating, isTrue);
+
+    gate.complete(refreshed);
+    await tester.pumpAndSettle();
+
+    expect(find.text('model-13'), findsOneWidget);
+    // The group stayed open (a collapsed group would list only the first 5
+    // models) and the scroll offset did not move.
+    expect(_scrollOffsetOfPicker(tester), offsetBefore);
+
+    // Typed search survives the next quiet read.
+    await tester.enterText(find.byType(TextField), 'model-12');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('model_option_model-12')), findsOneWidget);
+    expect(find.byKey(const Key('model_option_model-1')), findsNothing);
+
+    final secondGate = Completer<ModelCacheSnapshotDto>();
+    fakeClient.snapshotGate = secondGate;
+    unawaited(shared.refreshModels());
+    await tester.pump();
+    secondGate.complete(refreshed);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'model-12');
+    expect(find.byKey(const Key('model_option_model-12')), findsOneWidget);
+    expect(find.byKey(const Key('model_option_model-13')), findsNothing);
+  });
+
+  testWidgets('a failed quiet read keeps the remembered list', (tester) async {
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'kept-model')],
+        ),
+      ],
+      recent: [],
+    );
+    getIt.registerSingleton<ProviderRuntimeCubit>(
+      ProviderRuntimeCubit(client: fakeClient, autoLoad: false),
+    );
+
+    await _openPicker(tester, onSelected: (_, __) async => true);
+    expect(find.text('kept-model'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('model_picker_close_btn')));
+    await tester.pumpAndSettle();
+
+    fakeClient.snapshotError = StateError('offline');
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('kept-model'), findsOneWidget);
+    expect(find.byKey(const Key('model_picker_loading')), findsNothing);
+    expect(find.text('Could not load this section.'), findsNothing);
+  });
+
+  testWidgets('a first opening with nothing read yet shows the loading state, then the rows', (tester) async {
+    final gate = Completer<ModelCacheSnapshotDto>();
+    fakeClient.snapshotGate = gate;
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'first-model')],
+        ),
+      ],
+      recent: [],
+    );
+
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: Builder(
-            builder: (context) {
-              return ElevatedButton(
-                onPressed: () async {
-                  await showDialog(
-                    context: context,
-                    builder: (context) => ModelPickerDialog(
-                      onSelected: (_, __) {},
-                    ),
-                  );
-                },
-                child: const Text('Open'),
-              );
-            },
+            builder: (context) => ElevatedButton(
+              onPressed: () => showPickerWindow<void>(
+                context,
+                builder: (pickerContext, isSheet) =>
+                    ModelPickerDialog(isSheet: isSheet, onSelected: (_, __) async => true),
+              ),
+              child: const Text('Open'),
+            ),
           ),
         ),
       ),
     );
-
     await tester.tap(find.text('Open'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.byKey(const Key('model_picker_loading')), findsOneWidget);
+    expect(find.text('first-model'), findsNothing);
+
+    gate.complete(fakeClient.snapshotResult);
     await tester.pumpAndSettle();
 
-    expect(find.text('Recently Used'), findsOneWidget);
-    // There should only be one Icons.history icon (in the header), not in the tile
-    expect(find.byIcon(Icons.history), findsOneWidget);
-    // Brand icon is present for the item
-    expect(find.byType(ModelBrandIcon), findsWidgets);
+    expect(find.byKey(const Key('model_picker_loading')), findsNothing);
+    expect(find.text('first-model'), findsOneWidget);
   });
 }

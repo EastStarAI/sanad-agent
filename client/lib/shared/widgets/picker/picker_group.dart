@@ -91,6 +91,7 @@ class SliverPickerGroup extends StatelessWidget {
     required this.itemCount,
     required this.itemBuilder,
     this.headerName,
+    this.headerKey,
     this.headerIcon,
     this.headerSelected = false,
     this.headerErrorSlot,
@@ -113,6 +114,9 @@ class SliverPickerGroup extends StatelessWidget {
 
   /// Provider header shown pinned at the top of the box; omitted when null.
   final String? headerName;
+
+  /// Key of the header box; the caller's established group key.
+  final Key? headerKey;
   final Widget? headerIcon;
   final bool headerSelected;
   final Widget? headerErrorSlot;
@@ -146,6 +150,7 @@ class SliverPickerGroup extends StatelessWidget {
                 pinned: true,
                 delegate: PickerProviderHeaderDelegate(
                   name: headerName!,
+                  headerKey: headerKey,
                   icon: headerIcon,
                   selected: headerSelected,
                   errorSlot: headerErrorSlot,

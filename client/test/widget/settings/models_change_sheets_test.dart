@@ -16,6 +16,7 @@ import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import 'support/models_change_screenshot_capture.dart';
 import '../../helpers/pump_app.dart';
@@ -260,7 +261,7 @@ void main() {
               ? 'المحادثة الجديدة تبدأ بآخر نموذج استخدمته. هذا هو النموذج الافتراضي عندما لا يُحدَّد نموذج.'
               : 'A new conversation starts with the model you last used. This is the default when no model is specified.',
         );
-        expect(find.byType(ModelsChangeLoading), findsOneWidget);
+        expect(find.byKey(const Key('model_picker_loading')), findsOneWidget);
         expect(note.hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
 
@@ -482,10 +483,47 @@ void main() {
       await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
       await _openChat(tester);
 
-      expect(find.byType(ModelsChangeLoading), findsOneWidget);
+      expect(find.byKey(const Key('model_picker_loading')), findsOneWidget);
       gate.complete(_chatSnapshot());
       await _frames(tester);
-      expect(find.byType(ModelsChangeLoading), findsNothing);
+      expect(find.byKey(const Key('model_picker_loading')), findsNothing);
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+    });
+
+    testWidgets('reopening the chat sheet shows the remembered rows in the first frame behind the updating line', (tester) async {
+      final setup = FakeProviderSetup(
+        templates: providerTemplates(),
+        instances: instanceJsons(),
+        snapshot: _chatSnapshot(),
+      );
+      await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
+      await _openChat(tester);
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('models_change_close')));
+      await _frames(tester);
+      expect(find.byKey(ModelsChangeKeys.chatSheet), findsNothing);
+
+      final gate = Completer<ModelCacheSnapshotDto>();
+      setup.snapshotGate = gate;
+      final action = find.byKey(ModelsPageKeys.taskAction('chat'));
+      await tester.ensureVisible(action);
+      await tester.pump();
+      await tester.tap(action);
+      await tester.pump();
+
+      expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.option('go', 'glm-5')), findsOneWidget);
+      expect(find.byKey(const Key('model_picker_loading')), findsNothing);
+      final window = tester.widget<PickerWindow>(find.byType(PickerWindow));
+      expect(window.isUpdating, isTrue);
+      expect(
+        find.descendant(of: find.byType(PickerWindow), matching: find.byType(LinearProgressIndicator)),
+        findsOneWidget,
+      );
+
+      gate.complete(_chatSnapshot());
+      await _frames(tester);
+      expect(tester.widget<PickerWindow>(find.byType(PickerWindow)).isUpdating, isFalse);
       expect(find.byKey(ModelsChangeKeys.group('go')), findsOneWidget);
     });
 
@@ -1773,9 +1811,11 @@ void main() {
       await _openChat(tester);
       final sheet = find.byKey(ModelsChangeKeys.chatSheet);
       expect(find.byType(GlassDialogSurface), findsOneWidget);
+      final surface = find.ancestor(of: sheet, matching: find.byType(GlassDialogSurface));
+      expect(surface, findsOneWidget);
       final glass = find
           .descendant(
-            of: sheet,
+            of: surface,
             matching: find.byWidgetPredicate(
               (w) => w is Container && w.decoration is BoxDecoration,
             ),
@@ -1799,24 +1839,16 @@ void main() {
         theme.colorScheme.outline.withValues(alpha: AppGlass.dialogBorderAlpha),
       );
       final blur = tester.widgetList<BackdropFilter>(
-        find.descendant(of: sheet, matching: find.byType(BackdropFilter)),
+        find.descendant(of: surface, matching: find.byType(BackdropFilter)),
       );
       expect(blur, hasLength(1));
       expect(blur.single.filter, AppGlass.dialogFilter);
-      final box = find.descendant(of: sheet, matching: find.byType(ModelsChangeBox)).first;
-      final boxContainer = tester
-          .widgetList<Container>(
-            find.descendant(of: box, matching: find.byType(Container)),
-          )
-          .first;
-      final boxDecoration = boxContainer.decoration! as BoxDecoration;
+      // The rows and headers are the shared picker parts: their boxes carry
+      // no second blur over the window glass.
+      expect(find.byType(PickerWindow), findsWidgets);
+      final group = find.byType(SliverPickerGroup).first;
       expect(
-        boxDecoration.color,
-        (theme.brightness == Brightness.light ? theme.colorScheme.surfaceContainerLowest : theme.colorScheme.onSurface)
-            .withValues(alpha: AppGlass.innerAlpha),
-      );
-      expect(
-        find.descendant(of: box, matching: find.byType(BackdropFilter)),
+        find.descendant(of: group, matching: find.byType(BackdropFilter)),
         findsNothing,
       );
     }

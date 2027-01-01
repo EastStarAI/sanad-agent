@@ -2490,6 +2490,17 @@
     }
   },
   "recentlyUsed": "Recently Used",
+  "pickerCountOf": "{shown} of {total}",
+  "@pickerCountOf": {
+    "placeholders": {
+      "shown": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "refreshUsage": "Refresh usage",
   "sessionRouteChanged": "Session route changed",
   "thinkingLabel": "Thinking",
