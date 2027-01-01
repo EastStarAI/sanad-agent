@@ -522,8 +522,8 @@ void main() {
       (kind: 'web fetch', en: {1: 'web fetch', 2: 'web fetches', 11: 'web fetches'}, ar: {1: 'صفحة ويب', 2: 'صفحات ويب', 11: 'صفحة ويب'}),
       (kind: 'skill load', en: {1: 'skill load', 2: 'skill loads', 11: 'skill loads'}, ar: {1: 'مهارة', 2: 'مهارات', 11: 'مهارة'}),
       (kind: 'view image', en: {1: 'view image', 2: 'view images', 11: 'view images'}, ar: {1: 'عرض صورة', 2: 'عرض صور', 11: 'عرض صورة'}),
-      (kind: 'memory', en: {1: 'memory', 2: 'memories', 11: 'memories'}, ar: {1: 'ذاكرة', 2: 'ذواكر', 11: 'ذاكرة'}),
-      (kind: 'capability search', en: {1: 'capability search', 2: 'capability searches', 11: 'capability searches'}, ar: {1: 'بحث إمكانيات', 2: 'بحوث إمكانيات', 11: 'بحث إمكانيات'}),
+      (kind: 'memory', en: {1: 'memory', 2: 'memories', 11: 'memories'}, ar: {1: 'استخدام للذاكرة', 2: 'استخدام للذاكرة', 11: 'استخدام للذاكرة'}),
+      (kind: 'capability search', en: {1: 'capability search', 2: 'capability searches', 11: 'capability searches'}, ar: {1: 'بحث عن إمكانيات', 2: 'بحث عن إمكانيات', 11: 'بحث عن إمكانيات'}),
     ];
 
     for (final locale in const [Locale('en'), Locale('ar')]) {
