@@ -402,7 +402,9 @@ local-link decoding, admitted-attachment matching, workspace scope,
 external-path approval (`authorizeExternalWorkspacePath` for `generate_image`),
 one-file check, the 20 MiB input limit, and the prepared content check are
 identical. Path and content checks run first; a refused source returns a typed
-failure and asks nothing. For a source picture, the original verified bytes are
+failure and asks nothing. Edit input also rejects UNC/network-share spellings
+before any file lookup; this additional check does not change the view or file
+read tools. For a source picture, the original verified bytes are
 sent unchanged: the 4 MiB prompt base64 ceiling does not apply, no shrinking or
 re-encoding happens, and the shared local decode safety limits (20 MiB file,
 edge, pixel, and frame bounds) still apply. After content sniffing and before

@@ -889,6 +889,7 @@ void main() {
       final sent = base64.decode(picture.dataUri.split(',').last);
       expect(ImagePolicy.sniffMimeType(sent), 'image/png');
       expect(source.readAsBytesSync(), original);
+      expect(checkpoints.last.toolArguments['image_path'], 'source.png');
       final image = result.blocks.last as ToolImageBlock;
       expect(image.dataBase64, fakeGeneratedPngBase64);
       expect(bridge.requestCount, 1);
@@ -935,6 +936,10 @@ void main() {
         ('directory', 'folder', ToolResultErrorCode.invalidInput),
         ('non-image', 'notes.txt', ToolResultErrorCode.unsupportedFormat),
         ('link', 'https://example.com/a.png', ToolResultErrorCode.invalidInput),
+        ('UNC', r'\\server\share\a.png', ToolResultErrorCode.invalidInput),
+        ('UNC slashes', '//server/share/a.png', ToolResultErrorCode.invalidInput),
+        ('UNC mixed', r'/\server\share\a.png', ToolResultErrorCode.invalidInput),
+        ('UNC file link', 'file:////server/share/a.png', ToolResultErrorCode.invalidInput),
         ('too large', 'big.png', ToolResultErrorCode.tooLarge),
         ('outside', outside.path, ToolResultErrorCode.permissionDenied),
       ];

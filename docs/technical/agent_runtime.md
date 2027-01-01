@@ -952,7 +952,8 @@ and credentials. It owns dump lifecycle, file naming, and capture state;
 single owner of the redaction applied to every value a dump writes — credential
 masking, image metadata, MIME sniffing, and string sanitization — so no part of a
 credential survives sanitization. It also redacts `image_path` to `[path
-redacted]` in structured argument maps and in JSON-encoded argument strings; the
+redacted]` in structured argument maps and JSON-encoded argument strings
+(including Unicode escapes in the key); the
 live tool call and continuation checkpoint keep the unredacted value. Provider response dumps persist the aggregated normalized
 assistant message, reasoning, tool calls, finish reason, and usage rather than
 raw SSE transport lines; an interrupted stream may retain a bounded partial

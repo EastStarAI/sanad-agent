@@ -42,8 +42,9 @@ class SourcePictureUploadLimits {
   final int maxDataUrlChars;
 }
 
-/// Shared local path validation for every tool source picture: a plain local
-/// path or a local `file://` link, never a remote or network source.
+final _networkPathPrefix = RegExp(r'^[/\\]{2}');
+
+/// Shared path validation; the paid edit additionally refuses UNC paths.
 SourcePictureFailure? validateSourcePicturePath(
   Object? inputPath,
   String toolName,
@@ -55,7 +56,10 @@ SourcePictureFailure? validateSourcePicturePath(
     );
   }
   final trimmedPath = plainToolPath(inputPath);
-  if (trimmedPath == null || trimmedPath.isEmpty) {
+  if (trimmedPath == null ||
+      trimmedPath.isEmpty ||
+      (toolName == 'generate_image' &&
+          _networkPathPrefix.hasMatch(trimmedPath))) {
     return SourcePictureFailure(
       ToolResultErrorCode.invalidInput,
       '$toolName accepts local file paths only.',

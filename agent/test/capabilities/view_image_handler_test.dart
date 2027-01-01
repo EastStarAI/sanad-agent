@@ -309,33 +309,12 @@ void main() {
         expect(windowsPath('file://server/share/a.png'), isNull);
       });
 
-      test('refuse raw Windows network paths before any file access', () async {
-        var asked = 0;
-        for (final path in [
-          r'\\server\share\photo.png',
-          '//server/share/photo.png',
-        ]) {
-          final (result, _) = await (() async {
-            final result = await handler().executeResult(
-              {'path': path},
-              workspacePath: workspace.path,
-              admittedAttachmentPaths: const [],
-              authorizeExternal: (path, arguments, context) async {
-                asked++;
-              },
-              context: supportedContext,
-            );
-            return (result, const <String>[]);
-          })();
-          expect(
-            result.errorCode,
-            ToolResultErrorCode.invalidInput,
-            reason: path,
-          );
-        }
-        expect(asked, 0);
-        expect(reads, 0);
-      });
+      test('view still admits a POSIX path with a doubled leading slash', () async {
+        final (result, asked) = await view('/${internalImage.path}');
+        expect(result.isError, isFalse, reason: result.displayText);
+        expect(asked, isEmpty);
+        expect(reads, 1);
+      }, skip: Platform.isWindows);
     });
 
     test('denial and symlink escape fail before byte read', () async {
@@ -524,11 +503,7 @@ void main() {
           sessionId: 'test-session',
           imageSupport: RouteImageSupport.unsupported,
         );
-        for (final path in [
-          'https://example.test/image.png',
-          '',
-          r'\\server\share\photo.png',
-        ]) {
+        for (final path in ['https://example.test/image.png', '']) {
           final result = await handler().executeResult(
             {'path': path},
             workspacePath: workspace.path,

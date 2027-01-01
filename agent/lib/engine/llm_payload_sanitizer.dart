@@ -380,7 +380,8 @@ class LLMPayloadSanitizer {
     if (_startsWithDataScheme(val)) {
       return '[image payload redacted: mime=unknown, bytes=unknown]';
     }
-    if (val.contains('"image_path"')) {
+    if (val.contains('"image_path"') ||
+        (val.contains(r'\u') && RegExp(r'^\s*[\[{]').hasMatch(val))) {
       try {
         final decoded = jsonDecode(val);
         if (decoded is Map || decoded is List) {

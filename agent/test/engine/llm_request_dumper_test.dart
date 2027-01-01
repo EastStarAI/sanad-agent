@@ -592,6 +592,10 @@ void main() {
             }),
           },
         },
+        'serializedWithEscapedKey': {
+          'name': 'generate_image',
+          'arguments': r'{"image\u005fpath":' '${jsonEncode(sentinel)}}',
+        },
       };
 
       final sanitized = LLMRequestDumper.sanitizePayloadForTesting(live);
