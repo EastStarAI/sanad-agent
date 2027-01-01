@@ -59,12 +59,8 @@ class PickerRow extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final tappable = enabled && onTap != null;
-    final titleColor = enabled
-        ? scheme.onSurface
-        : scheme.onSurface.withValues(alpha: 0.45);
-    final subtitleColor = enabled
-        ? scheme.onSurfaceVariant
-        : scheme.onSurface.withValues(alpha: 0.35);
+    final titleColor = enabled ? scheme.onSurface : scheme.onSurface.withValues(alpha: 0.45);
+    final subtitleColor = enabled ? scheme.onSurfaceVariant : scheme.onSurface.withValues(alpha: 0.35);
 
     final content = Padding(
       padding: EdgeInsetsDirectional.only(
@@ -151,14 +147,20 @@ class PickerRow extends StatelessWidget {
         ? scheme.primary.withValues(alpha: 0.11)
         : Colors.transparent;
 
+    // The label is read once: by default the title/subtitle texts carry
+    // it; a custom semanticsLabel replaces them (texts excluded) instead
+    // of being read on top of them.
     return Semantics(
       button: onTap != null,
       selected: selected,
       enabled: enabled,
-      label: semanticsLabel ?? title,
+      label: semanticsLabel,
       child: Material(
         color: color,
-        child: tappable ? InkWell(onTap: onTap, child: content) : content,
+        child: ExcludeSemantics(
+          excluding: semanticsLabel != null,
+          child: tappable ? InkWell(onTap: onTap, child: content) : content,
+        ),
       ),
     );
   }

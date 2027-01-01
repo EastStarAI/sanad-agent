@@ -82,8 +82,7 @@ void main() {
             ),
             SliverList.builder(
               itemCount: 40,
-              itemBuilder: (_, i) =>
-                  SizedBox(height: 44, child: Text('model $i')),
+              itemBuilder: (_, i) => SizedBox(height: 44, child: Text('model $i')),
             ),
           ],
         ),
@@ -166,4 +165,92 @@ void main() {
       PickerUsageRing.dangerColor,
     );
   });
+
+  testWidgets('SliverPickerGroup: header sticks per group, rows lazy', (tester) async {
+    final controller = ScrollController();
+    var built = 0;
+    Widget group(String name, int offset) => SliverPickerGroup(
+      headerName: name,
+      itemCount: 300,
+      itemBuilder: (context, i) {
+        built++;
+        return SizedBox(height: 44, child: PickerRow(title: 'model ${offset + i}'));
+      },
+    );
+    await tester.pumpWidget(
+      _app(
+        CustomScrollView(
+          controller: controller,
+          slivers: [group('ProviderOne', 0), group('ProviderTwo', 300)],
+        ),
+      ),
+    );
+    // Laziness: 600 declared rows, only the visible head was built.
+    expect(built, lessThan(60));
+    expect(find.text('model 299'), findsNothing);
+
+    // Scroll inside group 1: its header sticks at the top.
+    controller.jumpTo(300);
+    await tester.pump();
+    expect(find.text('ProviderOne'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('ProviderOne')).dy, lessThan(20));
+
+    // Group 2 arrives: group 1's heading leaves, group 2's sticks.
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    expect(find.text('ProviderOne'), findsNothing);
+    expect(find.text('ProviderTwo'), findsOneWidget);
+    controller.dispose();
+  });
+
+  testWidgets('open picker window rebuilds from its builder, glass stays', (tester) async {
+    final state = ValueNotifier<int>(0);
+    await tester.pumpWidget(
+      _app(
+        Builder(
+          builder: (context) => ElevatedButton(
+            onPressed: () => showPickerWindow<void>(
+              context,
+              builder: (context, isSheet) => ValueListenableBuilder<int>(
+                valueListenable: state,
+                builder: (context, value, _) => PickerWindow(
+                  title: Text('state $value'),
+                  slivers: const [SliverToBoxAdapter(child: SizedBox(height: 40))],
+                ),
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('state 0'), findsOneWidget);
+    expect(find.byType(GlassBackdropFilter), findsWidgets);
+
+    state.value = 2;
+    await tester.pump();
+    expect(find.text('state 2'), findsOneWidget);
+    expect(find.byType(GlassBackdropFilter), findsWidgets);
+    state.dispose();
+  });
+
+  testWidgets('row label is read once; long header name has a tooltip', (tester) async {
+    await tester.pumpWidget(
+      _app(const PickerRow(title: 'unique-model-name', onTap: _noop)),
+    );
+    // Exactly one semantics owner carries the label (the text itself);
+    // a Semantics label on top of it would show up as a second match.
+    expect(find.bySemanticsLabel('unique-model-name'), findsOneWidget);
+
+    const longName = 'a-provider-with-a-very-long-name-that-does-not-fit-the-header-row';
+    await tester.pumpWidget(_app(const PickerProviderHeader(name: longName)));
+    final tooltip = tester.widget<Tooltip>(
+      find.ancestor(of: find.text(longName), matching: find.byType(Tooltip)),
+    );
+    expect(tooltip.message, longName);
+  });
 }
+
+void _noop() {}

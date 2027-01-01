@@ -74,8 +74,7 @@ class _PickerWindowState extends State<PickerWindow> {
   TextEditingController? _ownedController;
   FocusNode? _searchFocus;
 
-  TextEditingController get _controller =>
-      widget.searchController ?? (_ownedController ??= TextEditingController());
+  TextEditingController get _controller => widget.searchController ?? (_ownedController ??= TextEditingController());
 
   String _query = '';
 
@@ -195,9 +194,7 @@ class _PickerWindowState extends State<PickerWindow> {
           ),
         Flexible(
           child: CustomScrollView(
-            slivers: widget.slivers.isEmpty
-                ? const [SliverToBoxAdapter(child: SizedBox.shrink())]
-                : widget.slivers,
+            slivers: widget.slivers.isEmpty ? const [SliverToBoxAdapter(child: SizedBox.shrink())] : widget.slivers,
           ),
         ),
       ],
@@ -205,41 +202,22 @@ class _PickerWindowState extends State<PickerWindow> {
   }
 }
 
-/// Shows a [PickerWindow]: a bottom sheet with a grab handle on a phone
-/// (safe area, keyboard inset, drag to close) and a centred dialog on a
-/// wide screen, both on the window glass with the shared barrier.
+/// Builds the content of a picker window for the presentation
+/// [showPickerWindow] chose (`isSheet` on a phone). Return a [PickerWindow]
+/// (possibly inside your own stateful/listened widget) so a window whose
+/// state changes — loading, refreshing, progress — rebuilds in place.
+typedef PickerWindowBuilder = Widget Function(BuildContext context, bool isSheet);
+
+/// Shows a picker window built by [builder]: a bottom sheet with a grab
+/// handle on a phone (safe area, keyboard inset, drag to close) and a
+/// centred dialog on a wide screen, both on the window glass with the
+/// shared barrier. This function owns only the presentation; the content
+/// (usually a [PickerWindow]) is the caller's and rebuilds with its state.
 Future<T?> showPickerWindow<T>(
   BuildContext context, {
-  required Widget title,
-  List<Widget> slivers = const [],
-  VoidCallback? onRefresh,
-  bool isRefreshing = false,
-  String? refreshTooltip,
-  VoidCallback? onSettings,
-  String? settingsTooltip,
-  VoidCallback? onClose,
-  String? searchHint,
-  ValueChanged<String>? onSearchChanged,
-  TextEditingController? searchController,
-  Key? searchFieldKey,
+  required PickerWindowBuilder builder,
   double maxWidth = 480,
 }) {
-  Widget window(BuildContext context, bool isSheet) => PickerWindow(
-    title: title,
-    slivers: slivers,
-    isSheet: isSheet,
-    onRefresh: onRefresh,
-    isRefreshing: isRefreshing,
-    refreshTooltip: refreshTooltip,
-    onSettings: onSettings,
-    settingsTooltip: settingsTooltip,
-    onClose: onClose,
-    searchHint: searchHint,
-    onSearchChanged: onSearchChanged,
-    searchController: searchController,
-    searchFieldKey: searchFieldKey,
-  );
-
   final compact = MediaQuery.sizeOf(context).width < kPickerPhoneBreakpoint;
   if (compact) {
     return showModalBottomSheet<T>(
@@ -258,7 +236,7 @@ Future<T?> showPickerWindow<T>(
             constraints: BoxConstraints(
               maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.9,
             ),
-            child: SafeArea(top: false, child: window(sheetContext, true)),
+            child: SafeArea(top: false, child: builder(sheetContext, true)),
           ),
         ),
       ),
@@ -278,7 +256,7 @@ Future<T?> showPickerWindow<T>(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.85,
           ),
-          child: window(dialogContext, false),
+          child: builder(dialogContext, false),
         ),
       ),
     ),

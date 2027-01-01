@@ -535,24 +535,34 @@ image generation) is built from one set of shared parts in
 `client/lib/shared/widgets/picker/`, so all windows share one glass surface,
 one sticky provider header, one group box and one row:
 
-- `showPickerWindow` / `PickerWindow` — the window frame: a grab-handle
-  bottom sheet on a phone, a centred dialog on a wide screen, on the same
-  blurred window glass as the conversation model picker (never a flat
-  solid colour). Title, optional refresh and gear buttons, close, an
-  optional search field with a text callback, and a body of slivers.
+- `showPickerWindow(context, builder: (context, isSheet) => …)` owns only
+  the presentation (glass, bottom sheet on a phone or centred dialog on a
+  wide screen, insets); `PickerWindow` is the content frame it hosts —
+  title, optional refresh and gear buttons, close, an optional search
+  field with a text callback, and a body of slivers. Because the content
+  comes from the builder, a window whose state changes (loading,
+  refreshing, progress) rebuilds in place.
 - `PickerProviderHeader` (+ `PickerProviderHeaderDelegate` for the sticky
   sliver form) — the coloured see-through provider tint: icon slot, name,
   a check only when something in the group is chosen, an error-sign slot,
   the usage slot, and the count at the far end. While stuck it turns opaque
-  so rows beneath stay unreadable.
+  so rows beneath stay unreadable; a name too long for the row ellipsizes
+  but stays fully readable in its tooltip.
 - `PickerGroup` — one rounded box holding a header and its rows with thin
-  dividers, plus the optional "show more / show less" row.
+  dividers, plus the optional "show more / show less" row, for a group
+  that does not scroll. `SliverPickerGroup` is its scrolling form for a
+  window body: one rounded, clipped, see-through box whose header sticks
+  only while its own group scrolls (leaving as the next group arrives),
+  with lazily built rows (a 300-row list builds only what is near the
+  viewport), dividers, the expand row, and the body's side padding and
+  inter-group gap.
 - `PickerRow` — one choice row: leading and trailing sign slots, title,
   optional second line, chosen tint and check, disabled/progress states,
   optional inset for a row nested under its parent (a voice under its
-  model), expand arrow, keyboard highlight and semantics. Rows are at
-  least 44 high; long titles wrap rather than being cut, and Latin names
-  keep their order inside Arabic text.
+  model), expand arrow, keyboard highlight and semantics (the label is
+  read once — by the texts, or by a custom `semanticsLabel` alone). Rows
+  are at least 44 high; long titles wrap rather than being cut, and Latin
+  names keep their order inside Arabic text.
 - `PickerUsageRing` — the usage ring, orange from 70% used and red from
   90%, with tap-to-reveal details.
 

@@ -48,9 +48,7 @@ class PickerProviderHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final baseTint = tint ?? scheme.primary.withValues(alpha: 0.16);
-    final color = overlapsContent
-        ? Color.alphaBlend(baseTint, scheme.surface)
-        : baseTint;
+    final color = overlapsContent ? Color.alphaBlend(baseTint, scheme.surface) : baseTint;
     return Container(
       decoration: BoxDecoration(
         color: color,
@@ -69,11 +67,16 @@ class PickerProviderHeader extends StatelessWidget {
         children: [
           if (icon != null) ...[icon!, const SizedBox(width: 8)],
           Flexible(
-            child: Text(
-              name,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.bold,
+            // A long name ellipsizes on the row but stays fully readable
+            // in its tooltip (the sticky extent cannot grow a second line).
+            child: Tooltip(
+              message: name,
+              child: Text(
+                name,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ),
