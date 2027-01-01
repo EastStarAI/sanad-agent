@@ -28,11 +28,13 @@ class ReadAloudCommandHandler {
     bool Function()? localInstalled,
     List<ProviderInstance> Function()? instances,
     CloudProviderDirectory? providers,
+    CloudTtsGet? getVoices,
   }) : _sessions = sessions,
        _source = source,
        _localInstalled = localInstalled,
        _instances = instances,
-       _providers = providers;
+       _providers = providers,
+       _getVoices = getVoices;
 
   static const Set<String> commands = <String>{
     CanonicalEventTypes.readAloudSpeak,
@@ -47,6 +49,7 @@ class ReadAloudCommandHandler {
   final bool Function()? _localInstalled;
   final List<ProviderInstance> Function()? _instances;
   final CloudProviderDirectory? _providers;
+  final CloudTtsGet? _getVoices;
   final _logger = Logger('ReadAloudCommandHandler');
 
   /// The stored Egyptian speaker wins; with no stored speaker the caller's.
@@ -78,7 +81,9 @@ class ReadAloudCommandHandler {
           text: text is String ? text : '',
           voice: _voiceFor(payload['voice']),
           emit: (event, fields) => emitEnvelope(
-            buildAgentEventEnvelope(CanonicalEvent(type: event, payload: fields)),
+            buildAgentEventEnvelope(
+              CanonicalEvent(type: event, payload: fields),
+            ),
           ),
         );
       case CanonicalEventTypes.readAloudOptions:
@@ -97,7 +102,10 @@ class ReadAloudCommandHandler {
       for (final instance in _instances?.call() ?? const <ProviderInstance>[]) {
         final binding = boundCloudTtsBinding(instance.templateId);
         if (binding == null) continue;
-        final problem = readAloudCloudProblem(providerId: instance.id, providers: directory);
+        final problem = readAloudCloudProblem(
+          providerId: instance.id,
+          providers: directory,
+        );
         if (problem != null) continue;
         final voiceCount = binding.listsAccountVoices
             ? null
@@ -143,16 +151,16 @@ class ReadAloudCommandHandler {
     if (providerId == null || model == null) {
       return _fail(emit, requestId, 'invalid_request');
     }
-    final checked = await _check(providerId, model);
-    if (checked.code != null) {
-      return _fail(emit, requestId, checked.code!);
+    final List<CloudTtsVoice> voices;
+    try {
+      voices = await _check(providerId, model, _connection(providerId));
+    } on TtsException catch (error) {
+      return _fail(emit, requestId, error.code);
     }
     await emit(
       _event(CanonicalEventTypes.readAloudVoicesResult, {
         'request_id': requestId,
-        'voices': [
-          for (final voice in checked.voices!) readAloudVoiceWire(voice),
-        ],
+        'voices': [for (final voice in voices) readAloudVoiceWire(voice)],
       }),
     );
   }
@@ -168,15 +176,6 @@ class ReadAloudCommandHandler {
     if (providerId == null || model == null || voice == null) {
       return _fail(emit, requestId, 'invalid_request');
     }
-    final checked = await _check(
-      providerId,
-      model,
-      voice: voice,
-      usable: true,
-    );
-    if (checked.code != null) {
-      return _fail(emit, requestId, checked.code!);
-    }
     final choice = providerId == kLocalReadAloudProviderId
         ? ReadAloudChoice.local(voice: voice)
         : ReadAloudChoice.cloud(
@@ -186,7 +185,14 @@ class ReadAloudCommandHandler {
           );
     final ReadAloudSourceState stored;
     try {
-      stored = await _source!.write(choice);
+      final expected = _connection(providerId);
+      await _check(providerId, model, expected, voice: voice);
+      stored = await _source!.write(
+        choice,
+        beforeCommit: () => _verifyConnection(providerId, expected),
+      );
+    } on TtsException catch (error) {
+      return _fail(emit, requestId, error.code);
     } on Object {
       return _fail(emit, requestId, 'failed');
     }
@@ -202,54 +208,71 @@ class ReadAloudCommandHandler {
     );
   }
 
-  /// One validation rule; account voices are asked only by voices/select.
-  Future<({List<CloudTtsVoice>? voices, String? code})> _check(
+  ({String? template, String? key}) _connection(String providerId) => (
+    template: _providers?.find(providerId)?.templateId,
+    key: _providers?.apiKey(providerId),
+  );
+
+  void _verifyConnection(
     String providerId,
-    String model, {
+    ({String? template, String? key}) expected,
+  ) {
+    if (providerId == kLocalReadAloudProviderId) return;
+    final current = _connection(providerId);
+    if (current.template == null) _refuse('provider_not_found');
+    final problem = readAloudCloudProblem(
+      providerId: providerId,
+      providers: _providers!,
+    );
+    if (problem != null) _refuse(problem);
+    if (current != expected) _refuse('provider_changed');
+  }
+
+  Future<List<CloudTtsVoice>> _check(
+    String providerId,
+    String model,
+    ({String? template, String? key}) expected, {
     String? voice,
-    bool usable = false,
   }) async {
     if (providerId == kLocalReadAloudProviderId) {
-      if (model != kLocalReadAloudModelId) {
-        return (voices: null, code: 'unknown_model');
-      }
+      if (model != kLocalReadAloudModelId) _refuse('unknown_model');
       if (voice != null && localReadAloudVoiceName(voice) == null) {
-        return (voices: null, code: 'unknown_voice');
+        _refuse('unknown_voice');
       }
-      return (voices: voice == null ? kLocalReadAloudVoices : null, code: null);
+      return kLocalReadAloudVoices;
     }
-    final instance = _providers?.find(providerId);
-    if (instance == null) return (voices: null, code: 'provider_not_found');
-    final binding = boundCloudTtsBinding(instance.templateId);
-    if (binding == null) return (voices: null, code: 'unsupported_provider');
-    final problem = usable
-        ? readAloudCloudProblem(providerId: providerId, providers: _providers!)
-        : null;
-    if (problem != null) return (voices: null, code: problem);
-    if (!binding.offers(model: model)) {
-      return (voices: null, code: 'unknown_model');
+    final template = expected.template;
+    if (template == null) _refuse('provider_not_found');
+    final binding = boundCloudTtsBinding(template);
+    if (binding == null) _refuse('unsupported_provider');
+    if (voice != null || binding.listsAccountVoices) {
+      _verifyConnection(providerId, expected);
     }
+    if (!binding.offers(model: model)) _refuse('unknown_model');
     if (voice != null && !binding.offers(model: model, voice: voice)) {
-      return (voices: null, code: 'unknown_voice');
+      _refuse('unknown_voice');
     }
-    List<CloudTtsVoice>? voices;
-    if (voice == null || binding.listsAccountVoices) {
-      try {
-        final list = await binding.voices(
-          apiKey: _providers?.apiKey(providerId),
-          providerId: providerId,
-        );
-        if (voice != null && !list.any((row) => row.id == voice)) {
-          return (voices: null, code: 'unknown_voice');
-        }
-        if (voice == null) voices = list;
-      } on TtsException catch (error) {
-        final code = error.code == 'missing_key' ? 'missing_key' : 'failed';
-        return (voices: null, code: code);
-      }
+    if (voice != null && !binding.listsAccountVoices) return const [];
+    final List<CloudTtsVoice> voices;
+    try {
+      voices = await binding.voices(
+        apiKey: expected.key,
+        providerId: providerId,
+        get: _getVoices,
+      );
+    } on TtsException {
+      if (binding.listsAccountVoices) _verifyConnection(providerId, expected);
+      _refuse('failed');
     }
-    return (voices: voices, code: null);
+    if (binding.listsAccountVoices) _verifyConnection(providerId, expected);
+    if (voice != null && !voices.any((row) => row.id == voice)) {
+      _refuse('unknown_voice');
+    }
+    return voices;
   }
+
+  Never _refuse(String code) =>
+      throw TtsException(code, 'voice choice refused');
 
   Future<void> _fail(_Emit emit, String requestId, String code) => emit(
     _event('error', {
@@ -260,6 +283,8 @@ class ReadAloudCommandHandler {
         'unknown_model' => 'the provider offers no such model.',
         'unknown_voice' => 'the provider offers no such voice.',
         'missing_key' => 'the provider has no key.',
+        'provider_changed' =>
+          'the provider connection changed. Ask for its voices again.',
         _ => code,
       },
     }),

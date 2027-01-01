@@ -101,6 +101,29 @@ void main() {
   ReadAloudSourceStore store() => ReadAloudSourceStore(sanadHome: home.path);
 
   test(
+    'a refused commit preserves the previous choice and releases the writer',
+    () async {
+      final source = store();
+      const original = ReadAloudChoice.local(voice: 'female');
+      const proposed = ReadAloudChoice.local(voice: 'male');
+      await source.write(original);
+      await expectLater(
+        source.write(
+          proposed,
+          beforeCommit: () {
+            expect(source.readState().choice?.voice, 'female');
+            throw StateError('connection changed');
+          },
+        ),
+        throwsStateError,
+      );
+      expect(source.readState().choice?.voice, 'female');
+      expect((await source.write(proposed)).choice?.voice, 'male');
+      expect(source.readState().choice?.voice, 'male');
+    },
+  );
+
+  test(
     'an absent file is the local voice; a cloud choice round-trips',
     () async {
       final source = store();

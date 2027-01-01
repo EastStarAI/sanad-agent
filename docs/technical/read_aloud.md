@@ -505,7 +505,9 @@ so no Gateway change is needed.
   an account provider performs the binding's bounded voice-list GET (the only
   command beside select that may await that list). Refusals: `invalid_request`,
   `provider_not_found`, `unsupported_provider`, `unknown_model`, `missing_key`,
-  `failed`.
+  `sign_in_invalid`, `provider_changed`, `failed`. A removed connection or a
+  changed key invalidates the pending account lookup; it is not retried for
+  the new account.
 - **`read_aloud.select`** `{provider_id, model, voice}` validates the connection,
   binding and local usability rule (key present, sign-in not known invalid),
   model and voice before writing (for an account provider, the voice must be in

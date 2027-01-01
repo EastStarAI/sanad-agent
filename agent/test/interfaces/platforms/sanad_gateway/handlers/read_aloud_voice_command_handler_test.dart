@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/core/auth/auth_manager.dart';
@@ -38,6 +39,7 @@ class _Directory implements CloudProviderDirectory, CloudProviderSignInState {
 
   String? key;
   bool invalidSignIn;
+  bool elevenRemoved = false;
 
   @override
   CloudProviderRecord? find(String providerId) => switch (providerId) {
@@ -51,7 +53,7 @@ class _Directory implements CloudProviderDirectory, CloudProviderSignInState {
       templateId: 'openai',
       displayName: 'OpenAI',
     ),
-    'conn-eleven' => const CloudProviderRecord(
+    'conn-eleven' when !elevenRemoved => const CloudProviderRecord(
       id: 'conn-eleven',
       templateId: kElevenLabsTemplateId,
       displayName: 'ElevenLabs',
@@ -163,7 +165,9 @@ void main() {
       send(CanonicalEventTypes.readAloudOptions, {'request_id': 'o1'});
       final answer = await next(requestId: 'o1');
       expect(answer.event, CanonicalEventTypes.readAloudOptionsResult);
-      final localModel = (answer.payload['local_models'] as List).cast<Map>().single;
+      final localModel = (answer.payload['local_models'] as List)
+          .cast<Map>()
+          .single;
       expect(localModel['id'], 'eghelper');
       expect(localModel['name'], 'Egyptian Arabic');
       expect(localModel['installed'], isTrue);
@@ -191,20 +195,23 @@ void main() {
       ]);
     });
 
-    test('reports an unknown voice count for account voices without a request', () async {
-      instances.add(
-        _instance('conn-eleven', kElevenLabsTemplateId, 'ElevenLabs'),
-      );
-      rebuild();
-      send(CanonicalEventTypes.readAloudOptions, {'request_id': 'o-account'});
-      final answer = await next(requestId: 'o-account');
-      final providers = (answer.payload['providers'] as List).cast<Map>();
-      final eleven = providers.singleWhere(
-        (p) => p['provider_id'] == 'conn-eleven',
-      );
-      expect(eleven['voice_count'], isNull);
-      expect(eleven['models'], isNotEmpty);
-    });
+    test(
+      'reports an unknown voice count for account voices without a request',
+      () async {
+        instances.add(
+          _instance('conn-eleven', kElevenLabsTemplateId, 'ElevenLabs'),
+        );
+        rebuild();
+        send(CanonicalEventTypes.readAloudOptions, {'request_id': 'o-account'});
+        final answer = await next(requestId: 'o-account');
+        final providers = (answer.payload['providers'] as List).cast<Map>();
+        final eleven = providers.singleWhere(
+          (p) => p['provider_id'] == 'conn-eleven',
+        );
+        expect(eleven['voice_count'], isNull);
+        expect(eleven['models'], isNotEmpty);
+      },
+    );
 
     test('omits a provider without a key or with an invalid sign-in', () async {
       directory = _Directory(key: null);
@@ -355,108 +362,180 @@ void main() {
       expect(source.readState().choice!.voice, 'female');
     });
 
-    test('choosing local again stores the voice and reports not_installed', () async {
-      await source.write(
-        const ReadAloudChoice.cloud(
-          providerId: _geminiId,
-          model: kGeminiFlashLiteTtsModel,
-          voice: 'Kore',
-        ),
-      );
-      installed = false;
-      send(CanonicalEventTypes.readAloudSelect, {
-        'request_id': 's4',
-        'provider_id': 'local',
-        'model': 'eghelper',
-        'voice': 'female',
-      });
-      final answer = await next(requestId: 's4');
-      expect(answer.event, CanonicalEventTypes.readAloudState);
-      expect(answer.payload['provider_id'], 'local');
-      expect(answer.payload['model'], 'eghelper');
-      expect(answer.payload['model_name'], 'Egyptian Arabic');
-      expect(answer.payload['voice'], 'female');
-      expect(answer.payload['voice_name'], 'Egyptian Female');
-      expect(answer.payload['ready'], isFalse);
-      expect(answer.payload['reason'], 'not_installed');
-      final stored = source.readState().choice!;
-      expect(stored.isCloud, isFalse);
-      expect(stored.voice, 'female');
-    });
+    test(
+      'choosing local again stores the voice and reports not_installed',
+      () async {
+        await source.write(
+          const ReadAloudChoice.cloud(
+            providerId: _geminiId,
+            model: kGeminiFlashLiteTtsModel,
+            voice: 'Kore',
+          ),
+        );
+        installed = false;
+        send(CanonicalEventTypes.readAloudSelect, {
+          'request_id': 's4',
+          'provider_id': 'local',
+          'model': 'eghelper',
+          'voice': 'female',
+        });
+        final answer = await next(requestId: 's4');
+        expect(answer.event, CanonicalEventTypes.readAloudState);
+        expect(answer.payload['provider_id'], 'local');
+        expect(answer.payload['model'], 'eghelper');
+        expect(answer.payload['model_name'], 'Egyptian Arabic');
+        expect(answer.payload['voice'], 'female');
+        expect(answer.payload['voice_name'], 'Egyptian Female');
+        expect(answer.payload['ready'], isFalse);
+        expect(answer.payload['reason'], 'not_installed');
+        final stored = source.readState().choice!;
+        expect(stored.isCloud, isFalse);
+        expect(stored.voice, 'female');
+      },
+    );
 
-    test('refuses unknown model, voice, connection and unsupported template', () async {
-      send(CanonicalEventTypes.readAloudSelect, {
-        'request_id': 'r1',
-        'provider_id': 'gone',
-        'model': kGeminiFlashLiteTtsModel,
-        'voice': 'Kore',
-      });
-      expect((await next(requestId: 'r1')).payload['code'], 'provider_not_found');
+    test(
+      'refuses unknown model, voice, connection and unsupported template',
+      () async {
+        send(CanonicalEventTypes.readAloudSelect, {
+          'request_id': 'r1',
+          'provider_id': 'gone',
+          'model': kGeminiFlashLiteTtsModel,
+          'voice': 'Kore',
+        });
+        expect(
+          (await next(requestId: 'r1')).payload['code'],
+          'provider_not_found',
+        );
 
-      send(CanonicalEventTypes.readAloudSelect, {
-        'request_id': 'r2',
-        'provider_id': 'conn-openai',
-        'model': 'gpt-4o-mini-tts',
-        'voice': 'alloy',
-      });
-      expect((await next(requestId: 'r2')).payload['code'], 'unsupported_provider');
+        send(CanonicalEventTypes.readAloudSelect, {
+          'request_id': 'r2',
+          'provider_id': 'conn-openai',
+          'model': 'gpt-4o-mini-tts',
+          'voice': 'alloy',
+        });
+        expect(
+          (await next(requestId: 'r2')).payload['code'],
+          'unsupported_provider',
+        );
 
-      send(CanonicalEventTypes.readAloudSelect, {
-        'request_id': 'r3',
-        'provider_id': _geminiId,
-        'model': 'no-such-model',
-        'voice': 'Kore',
-      });
-      expect((await next(requestId: 'r3')).payload['code'], 'unknown_model');
+        send(CanonicalEventTypes.readAloudSelect, {
+          'request_id': 'r3',
+          'provider_id': _geminiId,
+          'model': 'no-such-model',
+          'voice': 'Kore',
+        });
+        expect((await next(requestId: 'r3')).payload['code'], 'unknown_model');
 
-      send(CanonicalEventTypes.readAloudSelect, {
-        'request_id': 'r4',
-        'provider_id': _geminiId,
-        'model': kGeminiFlashLiteTtsModel,
-        'voice': 'no-such-voice',
-      });
-      expect((await next(requestId: 'r4')).payload['code'], 'unknown_voice');
+        send(CanonicalEventTypes.readAloudSelect, {
+          'request_id': 'r4',
+          'provider_id': _geminiId,
+          'model': kGeminiFlashLiteTtsModel,
+          'voice': 'no-such-voice',
+        });
+        expect((await next(requestId: 'r4')).payload['code'], 'unknown_voice');
 
-      send(CanonicalEventTypes.readAloudSelect, {
-        'request_id': 'r5',
-        'provider_id': _geminiId,
-        'model': kGeminiFlashLiteTtsModel,
-      });
-      expect((await next(requestId: 'r5')).payload['code'], 'invalid_request');
-    });
+        send(CanonicalEventTypes.readAloudSelect, {
+          'request_id': 'r5',
+          'provider_id': _geminiId,
+          'model': kGeminiFlashLiteTtsModel,
+        });
+        expect(
+          (await next(requestId: 'r5')).payload['code'],
+          'invalid_request',
+        );
+      },
+    );
 
-    test('overlapping writes run one after another, each answers its own', () async {
-      send(CanonicalEventTypes.readAloudSelect, {
-        'request_id': 'w1',
-        'provider_id': 'local',
-        'model': 'eghelper',
-        'voice': 'female',
-      });
-      send(CanonicalEventTypes.readAloudSelect, {
-        'request_id': 'w2',
-        'provider_id': _geminiId,
-        'model': kGeminiFlashLiteTtsModel,
-        'voice': 'Kore',
-      });
-      final first = await next(requestId: 'w1');
-      final second = await next(requestId: 'w2');
-      expect(first.event, CanonicalEventTypes.readAloudState);
-      expect(first.payload['provider_id'], 'local');
-      expect(first.payload['voice'], 'female');
-      expect(second.event, CanonicalEventTypes.readAloudState);
-      expect(second.payload['provider_id'], _geminiId);
-      expect(second.payload['voice'], 'Kore');
-      final stored = source.readState().choice!;
-      expect(stored.isCloud, isTrue);
-      expect(stored.providerId, _geminiId);
-      final leftovers = Directory('$home/models/tts')
-          .listSync()
-          .whereType<File>()
-          .where((file) => file.path.contains('.tmp.'))
-          .toList();
-      expect(leftovers, isEmpty);
-    });
+    test(
+      'overlapping writes run one after another, each answers its own',
+      () async {
+        send(CanonicalEventTypes.readAloudSelect, {
+          'request_id': 'w1',
+          'provider_id': 'local',
+          'model': 'eghelper',
+          'voice': 'female',
+        });
+        send(CanonicalEventTypes.readAloudSelect, {
+          'request_id': 'w2',
+          'provider_id': _geminiId,
+          'model': kGeminiFlashLiteTtsModel,
+          'voice': 'Kore',
+        });
+        final first = await next(requestId: 'w1');
+        final second = await next(requestId: 'w2');
+        expect(first.event, CanonicalEventTypes.readAloudState);
+        expect(first.payload['provider_id'], 'local');
+        expect(first.payload['voice'], 'female');
+        expect(second.event, CanonicalEventTypes.readAloudState);
+        expect(second.payload['provider_id'], _geminiId);
+        expect(second.payload['voice'], 'Kore');
+        final stored = source.readState().choice!;
+        expect(stored.isCloud, isTrue);
+        expect(stored.providerId, _geminiId);
+        final leftovers = Directory('$home/models/tts')
+            .listSync()
+            .whereType<File>()
+            .where((file) => file.path.contains('.tmp.'))
+            .toList();
+        expect(leftovers, isEmpty);
+      },
+    );
   });
+
+  for (final command in [
+    CanonicalEventTypes.readAloudVoices,
+    CanonicalEventTypes.readAloudSelect,
+  ]) {
+    for (final removed in [false, true]) {
+      test(
+        'discards stale $command when the provider ${removed ? 'is removed' : 'changes key'}',
+        () async {
+          await source.write(const ReadAloudChoice.local(voice: 'female'));
+          directory.key = 'old-$command-$removed';
+          final started = Completer<void>();
+          final answer = Completer<CloudTtsGetAnswer>();
+          handler = ReadAloudCommandHandler(
+            sessions: ReadAloudSessionOwner(engine: FakeTtsEngine.new),
+            source: source,
+            providers: directory,
+            getVoices: (_, _) {
+              started.complete();
+              return answer.future;
+            },
+          );
+          send(command, {
+            'request_id': 'stale',
+            'provider_id': 'conn-eleven',
+            'model': 'eleven_v4',
+            if (command == CanonicalEventTypes.readAloudSelect)
+              'voice': 'fixtureVoice',
+          });
+          await started.future;
+          if (removed) {
+            directory.elevenRemoved = true;
+          } else {
+            directory.key = 'replacement-key';
+          }
+          answer.complete(
+            CloudTtsGetAnswer(
+              200,
+              utf8.encode(
+                '{"voices":[{"voice_id":"fixtureVoice","name":"Fixture"}]}',
+              ),
+            ),
+          );
+          final reply = await next(requestId: 'stale');
+          expect(reply.event, 'error');
+          expect(
+            reply.payload['code'],
+            removed ? 'provider_not_found' : 'provider_changed',
+          );
+          expect(source.readState().choice!.voice, 'female');
+        },
+      );
+    }
+  }
 
   group('state of a stored choice that becomes unusable', () {
     test('keeps the choice with the true reason', () async {

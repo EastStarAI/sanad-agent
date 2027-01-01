@@ -74,7 +74,9 @@ class ReadAloudSourceStore {
         if (voice != null && voice != 'male' && voice != 'female') {
           return const ReadAloudSourceState.invalid();
         }
-        return ReadAloudSourceState(ReadAloudChoice.local(voice: voice as String?));
+        return ReadAloudSourceState(
+          ReadAloudChoice.local(voice: voice as String?),
+        );
       }
       final providerId = decoded['provider_id'];
       final model = decoded['model'];
@@ -101,15 +103,21 @@ class ReadAloudSourceStore {
   }
 
   /// Atomic writes run one after another, each returning its own choice state.
-  Future<ReadAloudSourceState> write(ReadAloudChoice choice) {
-    final next = _writes.then((_) => _writeNow(choice));
+  Future<ReadAloudSourceState> write(
+    ReadAloudChoice choice, {
+    void Function()? beforeCommit,
+  }) {
+    final next = _writes.then((_) => _writeNow(choice, beforeCommit));
     _writes = next.then((_) {}, onError: (Object _) {});
     return next.then((_) => ReadAloudSourceState(choice));
   }
 
   Future<void> _writes = Future<void>.value();
 
-  Future<void> _writeNow(ReadAloudChoice choice) async {
+  Future<void> _writeNow(
+    ReadAloudChoice choice,
+    void Function()? beforeCommit,
+  ) async {
     final target = File(path);
     await target.parent.create(recursive: true);
     final temp = File('${target.path}.tmp.$pid');
@@ -126,7 +134,9 @@ class ReadAloudSourceStore {
         }),
         flush: true,
       );
-      await temp.rename(target.path);
+      // Do not yield between the last provider check and the atomic rename.
+      beforeCommit?.call();
+      temp.renameSync(target.path);
     } on Object {
       if (temp.existsSync()) temp.deleteSync();
       rethrow;
@@ -158,7 +168,11 @@ bool readAloudVoiceReady({
   if (choice == null || !choice.isCloud) return localInstalled;
   final instance = providers?.find(choice.providerId!);
   if (instance == null) return false;
-  if (readAloudCloudProblem(providerId: choice.providerId!, providers: providers!) != null) {
+  if (readAloudCloudProblem(
+        providerId: choice.providerId!,
+        providers: providers!,
+      ) !=
+      null) {
     return false;
   }
   final binding = boundCloudTtsBinding(instance.templateId);
