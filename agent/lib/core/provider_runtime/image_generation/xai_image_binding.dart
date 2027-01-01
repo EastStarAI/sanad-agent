@@ -1,3 +1,4 @@
+import '../../../capabilities/image/image_policy.dart';
 import '../provider_credential_service.dart';
 import '../provider_instance_repository.dart';
 import 'image_generation_binding.dart';
@@ -6,6 +7,23 @@ import 'image_generation_http.dart';
 /// The only xAI image endpoint Sanad calls; the key is never sent to any other
 /// host or path, and redirects are never followed.
 const String xaiImageEndpoint = 'https://api.grok.com/v1/images/generations';
+
+/// The only xAI image edit endpoint Sanad calls for a source picture; the
+/// same key rules as generation: never any other host or path, redirects
+/// never followed.
+const String xaiImageEditEndpoint = 'https://api.grok.com/v1/images/edits';
+
+/// The xAI REST `ImageUrl` schema documents JPEG, PNG, or WebP data URLs and
+/// no service size limit (official OpenAPI and REST reference read
+/// 2027-01-01), so the binding states the shared local 20 MiB input ceiling
+/// as its encoded data-URL limit, as the Codex binding does.
+final ImageGenerationSourcePictureLimits xaiImageSourcePictureLimits =
+    ImageGenerationSourcePictureLimits(
+      mimeTypes: const {'image/png', 'image/jpeg', 'image/webp'},
+      maxEncodedDataUrlChars:
+          ImagePolicy.base64LengthForBytes(ImagePolicy.maxInputBytes) +
+          'data:image/webp;base64,'.length,
+    );
 
 /// The official xAI connection addresses accepted for image generation: the
 /// template default and its legacy alias. Any other address is refused before
@@ -62,6 +80,13 @@ class XaiImageBinding extends HttpImageGenerationBinding
   Uri get endpoint => Uri.parse(xaiImageEndpoint);
 
   @override
+  bool get acceptsSourcePicture => true;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits =>
+      xaiImageSourcePictureLimits;
+
+  @override
   String get providerIdentity => 'xai:$instanceId';
 
   @override
@@ -101,19 +126,32 @@ class XaiImageBinding extends HttpImageGenerationBinding
     }
     return ReadyImageRequest(
       PreparedImageRequest(
+        endpoint: sourcePicture == null
+            ? null
+            : Uri.parse(xaiImageEditEndpoint),
         headers: {
           'Authorization': 'Bearer $key',
           'Content-Type': 'application/json',
           'Accept': 'application/json',
           'User-Agent': userAgent,
         },
-        body: {
-          'model': model,
-          'prompt': prompt,
-          'n': 1,
-          'aspect_ratio': xaiImageAspectRatio(size),
-          'response_format': 'b64_json',
-        },
+        // An edit does not take aspect_ratio: the documented schema says a
+        // single edited image always auto-detects it from the input.
+        body: sourcePicture == null
+            ? {
+                'model': model,
+                'prompt': prompt,
+                'n': 1,
+                'aspect_ratio': xaiImageAspectRatio(size),
+                'response_format': 'b64_json',
+              }
+            : {
+                'model': model,
+                'prompt': prompt,
+                'n': 1,
+                'response_format': 'b64_json',
+                'image': {'url': sourcePicture.dataUri},
+              },
       ),
     );
   }

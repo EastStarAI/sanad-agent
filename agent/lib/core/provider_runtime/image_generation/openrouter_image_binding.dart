@@ -1,3 +1,4 @@
+import '../../../capabilities/image/image_policy.dart';
 import '../provider_credential_service.dart';
 import '../provider_instance_repository.dart';
 import 'image_generation_binding.dart';
@@ -19,6 +20,21 @@ const String openRouterImageBaseUrl = 'https://openrouter.ai/api/v1';
 /// base64) at the standard OpenAI Images token price ($0.00003 per output
 /// image token, about $0.13 for a high-quality image on the page example).
 const String openRouterImageModel = 'openai/gpt-image-2';
+
+/// The Image API page documents reference images as base64 `data:image/...`
+/// URLs without enumerating MIME types, and the model catalog advertises no
+/// per-reference size limit for `openai/gpt-image-2` (official page and
+/// `GET /api/v1/images/models` read 2027-01-01). The binding therefore
+/// states the shared local admission formats and the shared local 20 MiB
+/// ceiling, as the Codex binding does; the provider may still reject a
+/// picture outside its own limits.
+final ImageGenerationSourcePictureLimits openRouterImageSourcePictureLimits =
+    ImageGenerationSourcePictureLimits(
+      mimeTypes: const {'image/png', 'image/jpeg', 'image/webp'},
+      maxEncodedDataUrlChars:
+          ImagePolicy.base64LengthForBytes(ImagePolicy.maxInputBytes) +
+          'data:image/webp;base64,'.length,
+    );
 
 const Duration openRouterImageTimeout = Duration(seconds: 300);
 
@@ -62,6 +78,13 @@ class OpenRouterImageBinding extends HttpImageGenerationBinding
 
   @override
   Uri get endpoint => Uri.parse(openRouterImageEndpoint);
+
+  @override
+  bool get acceptsSourcePicture => true;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits =>
+      openRouterImageSourcePictureLimits;
 
   @override
   String get providerIdentity => 'openrouter:$instanceId';
@@ -118,6 +141,13 @@ class OpenRouterImageBinding extends HttpImageGenerationBinding
           'quality': quality.name,
           'aspect_ratio': openRouterImageAspectRatio(size),
           'response_format': 'b64_json',
+          if (sourcePicture != null)
+            'input_references': [
+              {
+                'type': 'image_url',
+                'image_url': {'url': sourcePicture.dataUri},
+              },
+            ],
         },
       ),
     );
