@@ -575,7 +575,14 @@ stt:
 
         final event = dictationEvents().single;
         expect(event['event'], 'read_aloud.state_result');
-        expect(event['payload'], {'request_id': 'state-1', 'available': true});
+        expect(event['payload'], {
+          'request_id': 'state-1',
+          'available': true,
+          'provider_id': 'local',
+          'model': 'eghelper',
+          'model_name': 'Egyptian Arabic',
+          'ready': true,
+        });
         expect(event['delivery'], {'scope': 'origin', 'request_id': 'state-1'});
       },
     );
