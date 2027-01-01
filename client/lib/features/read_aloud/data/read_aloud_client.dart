@@ -5,6 +5,10 @@ import 'package:sanad_client/features/devices/data/device_connection_coordinator
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:uuid/uuid.dart';
 
+/// The voice choice an Agent states for one device: a provider id
+/// (`local` or a connection), and its model and voice when known.
+typedef StoredReadAloudChoice = ({String providerId, String? model, String? voice});
+
 /// Read-aloud commands and events of one device over its current connection.
 class ReadAloudClient {
   ReadAloudClient(this._coordinator) : _commands = DeviceCommandClient(connectionCoordinator: _coordinator);
@@ -86,6 +90,34 @@ class ReadAloudClient {
       );
       final available = answer['available'];
       return available is bool ? available : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Asks [device] for its stored voice choice over
+  /// `read_aloud.state`/`state_result` (the same answer [state] reads).
+  /// Null when the Agent does not answer or states no choice: an older
+  /// Agent answers availability only, and no choice may be invented.
+  Future<StoredReadAloudChoice?> storedChoice(DeviceConfig device) async {
+    if (!isLive(device)) return null;
+    try {
+      final answer = await _commands.requestViaEndpoint(
+        endpoint: _coordinator.resolve(device),
+        device: device,
+        command: 'read_aloud.state',
+        expectedEvent: 'read_aloud.state_result',
+        timeout: stateTimeout,
+      );
+      final providerId = answer['provider_id'];
+      if (providerId is! String || providerId.isEmpty) return null;
+      final model = answer['model'];
+      final voice = answer['voice'];
+      return (
+        providerId: providerId,
+        model: model is String ? model : null,
+        voice: voice is String ? voice : null,
+      );
     } on Object {
       return null;
     }
@@ -180,8 +212,8 @@ class ReadAloudClient {
     'language': language,
   });
 
-  void speak(String requestId, String text) =>
-      _send('read_aloud.speak', {'request_id': requestId, 'text': text, 'voice': _voice});
+  void speak(String requestId, String text, {String voice = _voice}) =>
+      _send('read_aloud.speak', {'request_id': requestId, 'text': text, 'voice': voice});
 
   void cancel(String requestId) => _send('read_aloud.cancel', {'request_id': requestId});
 

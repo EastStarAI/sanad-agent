@@ -118,7 +118,19 @@ class ReadAloudCommandHandler {
           buildAgentEventEnvelope(
             CanonicalEvent(
               type: CanonicalEventTypes.readAloudStateResult,
-              payload: {'request_id': requestId, 'available': _available()},
+              payload: {
+                'request_id': requestId,
+                'available': _available(),
+                // Beside availability, the stored choice as the page row
+                // states it, so a Client can mark it without a page load.
+                // No source store means no choice is stated.
+                if (_source case final source?)
+                  ...readAloudStatePayload(
+                    state: source.readState(),
+                    localInstalled: _localInstalled?.call() ?? false,
+                    providers: _providers,
+                  ),
+              },
             ),
           ),
         ),
