@@ -59,6 +59,18 @@ class ImageGenerationSourcePicture {
   final String dataUri;
 }
 
+/// The limits a provider states for one source picture: accepted content MIME
+/// types and the longest encoded data URL it accepts.
+class ImageGenerationSourcePictureLimits {
+  const ImageGenerationSourcePictureLimits({
+    required this.mimeTypes,
+    required this.maxEncodedDataUrlChars,
+  });
+
+  final Set<String> mimeTypes;
+  final int maxEncodedDataUrlChars;
+}
+
 /// Closed provider-neutral failure categories for image generation.
 enum ImageGenerationFailureKind {
   invalidRequest,
@@ -142,6 +154,10 @@ abstract final class ImageGenerationNotReadyReason {
 abstract interface class ImageGenerationBinding {
   /// True when the provider accepts one source picture with the prompt.
   bool get acceptsSourcePicture;
+
+  /// The provider's stated limits for one source picture, or null when the
+  /// binding does not accept one.
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits;
 
   Future<ImageGenerationOutcome> generateImage(
     ImageGenerationRequest request, {

@@ -342,7 +342,7 @@ The official OpenAI pages and the open Codex source were read on 2027-01-01.
 | body form | `Content type: application/json`; `images` is an array of 1–16 `{file_id, image_url}` objects (`minItems: 1`, `maxItems: 16`) |
 | one source picture | `images: [{image_url: "data:image/png;base64,<base64>"}]` with `prompt`, `model`, `n: 1`, `quality`, `size` |
 | formats | PNG, JPEG, or WebP (the guide lists these for one image per turn and as the required raster input for edits) |
-| size | `image_url` max length 20,971,520 characters; Sanad's shared preparation already caps the data URL at the 4 MiB base64 ceiling |
+| size | `image_url` max length 20,971,520 characters; the OpenAI binding declares this data-URL ceiling and sends the original source bytes unchanged |
 | model | `gpt-image-2.6-flare` is listed for this endpoint (the reference's default for a new edit is `gpt-image-2.6-sunburst`) |
 | quality, size | `low|medium|high` (the reference also accepts `auto`); `auto|1024x1024|1536x1024|1024x1536` |
 
@@ -356,12 +356,18 @@ the open source is `github.com/openai/codex`):
 | body form | `codex-rs/codex-api/src/images.rs`: `ImageEditRequest { images: Vec<ImageReference>, prompt, model, n?, quality?, size?, background?, output? }`, sent as JSON; `codex-rs/protocol/src/models.rs` defines untagged `ImageReference` as `{image_url}` or `{file_id}` |
 | one source picture | `codex-rs/ext/image-generation/src/tool.rs`: the tool reads each referenced picture locally, prepares it with `load_for_prompt_bytes(..., PromptImageMode::Original)`, and sends `ImageReference::Inline { image_url: "data:<mime>;base64,<...>" }` |
 | formats | the shared Sanad admission and preparation accept PNG, JPEG, and WebP (the same content check as `view_image`/`show_image`) |
-| size | the shared 20 MiB raw input limit (`ImagePolicy.maxInputBytes`) and the shared preparation's 4 MiB base64 ceiling; the Codex tool allows at most 5 referenced pictures (`MAX_EDIT_IMAGES = 5`) |
+| size | the binding declares the data-URL ceiling computed from the shared 20 MiB raw input limit (`ImagePolicy.maxInputBytes`) plus the `data:image/webp;base64,` prefix; the Codex tool allows at most 5 referenced pictures (`MAX_EDIT_IMAGES = 5`) |
 
-The binding interface carries `acceptsSourcePicture` and the request carries an
-optional `ImageGenerationSourcePicture` (`dataUri`). `OpenAiImageBinding` and
-`CodexImageBinding` return true and send one JSON POST to the edit address
-above with `images: [{image_url: <dataUri>}]` added to their existing body;
+The binding interface carries `acceptsSourcePicture`, `sourcePictureLimits`
+(nullable; null means the binding does not take a source picture), and the
+request carries an optional `ImageGenerationSourcePicture` (`dataUri`). Each
+binding states its own upload limits as `ImageGenerationSourcePictureLimits`
+(accepted MIME types and maximum encoded data-URL characters): `OpenAiImageBinding`
+takes PNG, JPEG, and WebP up to 20,971,520 data-URL characters and
+`CodexImageBinding` takes the same formats up to the data-URL length of the
+shared 20 MiB raw input ceiling. `OpenAiImageBinding` and `CodexImageBinding`
+return true and send one JSON POST to the edit address above with
+`images: [{image_url: <dataUri>}]` added to their existing body;
 `GeminiImageBinding`, `XaiImageBinding`, `OpenRouterImageBinding`, and
 `OpenCodeZenImageBinding` inherit `false` and the shared transport refuses a
 source picture with `invalidRequest` before preparing or sending (card 878
@@ -377,7 +383,8 @@ executed by
 Its schema accepts only `prompt` (required, non-blank), `quality`
 (`low|medium|high`, default `low`), and `size` (`square|portrait|landscape`,
 default `square`), plus optional `image_path` only when the chosen binding
-reports `acceptsSourcePicture`; unknown keys are rejected. The source is `builtin_local`
+reports `acceptsSourcePicture` and non-null `sourcePictureLimits`; unknown keys
+are rejected. The source is `builtin_local`
 `sanad-agent.image_generation`, the permission class is the existing
 `image_generation` ability wire value, workspace is not required, approval is
 `{mode: default, sensitive: true, scope: once}`, the execution target is
@@ -395,7 +402,18 @@ local-link decoding, admitted-attachment matching, workspace scope,
 external-path approval (`authorizeExternalWorkspacePath` for `generate_image`),
 one-file check, the 20 MiB input limit, and the prepared content check are
 identical. Path and content checks run first; a refused source returns a typed
-failure and asks nothing. In `default` mode the call asks once through
+failure and asks nothing. For a source picture, the original verified bytes are
+sent unchanged: the 4 MiB prompt base64 ceiling does not apply, no shrinking or
+re-encoding happens, and the shared local decode safety limits (20 MiB file,
+edge, pixel, and frame bounds) still apply. After content sniffing and before
+decoding or the paid permission question, the shared owner checks the binding's
+format and data-URL limits and refuses with a clear reason (for example
+`The selected image provider does not accept <mime> pictures.` or `The source
+picture is too large for the selected image provider.`). The external-path read
+approval carries the read-only note `Local picture read only; it is not sent to
+a provider by this approval.`, propagates the call's cancellation scope, and the
+cancellation state is checked again right before the bytes are read. In
+`default` mode the paid call then asks once through
 `PermissionManager` with display arguments containing the prompt, quality,
 size, and a note; a real provider binding adds `provider`, `model`, and `place`
 and words the note for the spend: `One paid image on your API key.` for the
@@ -422,7 +440,10 @@ is never changed or replaced. History, retry after restart, and the Client need
 no change: the tool result and media identity are unchanged, `image_path` is
 ordinary tool input that survives restart with the other arguments, the
 approval/resume path replays the same arguments, and the Client already reads
-`generate_image` from its prompt and typed result.
+`generate_image` from its prompt and typed result. Diagnostic request dumps
+(`LLMPayloadSanitizer`) redact `image_path` to `[path redacted]` in both
+structured argument maps and serialized JSON argument strings, while the live
+call and continuation checkpoint keep the real path.
 
 On success it normalizes the verified bytes through the shared `ImagePreparation` owner,
 stores them best-effort through `ToolResultMediaStore` under the existing

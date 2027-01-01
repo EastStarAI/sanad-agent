@@ -19,8 +19,21 @@ const String openAiImageEditEndpoint =
 const String openAiImageBaseUrl = 'https://api.openai.com/v1';
 
 /// Default OpenAI image model; the official image API lists it for
-/// `POST /v1/images/generations`.
+/// `POST /v1/images/generations` and the edit reference lists it for
+/// `POST /v1/images/edits`.
 const String openAiImageModel = 'gpt-image-2.6-flare';
+
+/// The official edit reference's `image_url` maximum length in characters.
+const int openAiImageEditMaxImageUrlChars = 20971520;
+
+/// OpenAI accepts PNG, JPEG, or WebP input and caps `image_url` at 20,971,520
+/// characters (`developers.openai.com/api/reference/resources/images/methods/edit`,
+/// read 2027-01-01).
+const ImageGenerationSourcePictureLimits openAiImageSourcePictureLimits =
+    ImageGenerationSourcePictureLimits(
+      mimeTypes: {'image/png', 'image/jpeg', 'image/webp'},
+      maxEncodedDataUrlChars: openAiImageEditMaxImageUrlChars,
+    );
 const Duration openAiImageTimeout = Duration(seconds: 300);
 
 /// True when [baseUrl] is the single fixed OpenAI API address.
@@ -59,6 +72,10 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
 
   @override
   bool get acceptsSourcePicture => true;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits =>
+      openAiImageSourcePictureLimits;
 
   @override
   String get providerIdentity => 'openai:$instanceId';

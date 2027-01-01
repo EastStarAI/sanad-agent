@@ -1,6 +1,7 @@
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
+import '../../../capabilities/image/image_policy.dart';
 import '../provider_credential_service.dart';
 import '../provider_instance_repository.dart';
 import '../provider_protocol_constants.dart';
@@ -20,6 +21,18 @@ const String codexImageEditEndpoint =
 const String codexImageModel = 'gpt-image-2';
 const String codexImageBackground = 'opaque';
 const Duration codexImageTimeout = Duration(seconds: 300);
+
+/// The open Codex source documents no service size limit for an edit picture
+/// (its local loader limit is not a service limit), so the binding states the
+/// shared local 20 MiB input ceiling as its encoded data-URL limit; formats
+/// are the shared PNG, JPEG, or WebP content check.
+final ImageGenerationSourcePictureLimits codexImageSourcePictureLimits =
+    ImageGenerationSourcePictureLimits(
+      mimeTypes: const {'image/png', 'image/jpeg', 'image/webp'},
+      maxEncodedDataUrlChars:
+          ImagePolicy.base64LengthForBytes(ImagePolicy.maxInputBytes) +
+          'data:image/webp;base64,'.length,
+    );
 
 /// The service's picture may be as large as the shared preparation accepts,
 /// which then brings it under the stored limit.
@@ -80,6 +93,10 @@ class CodexImageBinding extends HttpImageGenerationBinding
 
   @override
   bool get acceptsSourcePicture => true;
+
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits =>
+      codexImageSourcePictureLimits;
 
   @override
   String get providerIdentity => 'openai-codex:$instanceId';

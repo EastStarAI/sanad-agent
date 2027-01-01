@@ -19,12 +19,14 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/models/view_image_media_metadata.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/codex_image_binding.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_binding.dart';
+import 'package:sanad_agent/core/provider_runtime/image_generation/openai_image_binding.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_credential_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/secret_record.dart';
 import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:test/test.dart';
@@ -62,7 +64,7 @@ class _RecordingCheckpointStore extends NoopSuspendedCheckpointStore {
 }
 
 class _FakeImageBinding implements ImageGenerationBinding {
-  _FakeImageBinding(this._generate, {this.acceptsSourcePicture = false});
+  _FakeImageBinding(this._generate, {this.sourcePictureLimits});
 
   final Future<ImageGenerationOutcome> Function(
     ImageGenerationRequest request, {
@@ -73,7 +75,9 @@ class _FakeImageBinding implements ImageGenerationBinding {
   _generate;
 
   @override
-  final bool acceptsSourcePicture;
+  bool get acceptsSourcePicture => sourcePictureLimits != null;
+  @override
+  final ImageGenerationSourcePictureLimits? sourcePictureLimits;
   final List<ImageGenerationRequest> requests = [];
 
   @override
@@ -101,7 +105,7 @@ class _ProviderImageBinding extends _FakeImageBinding
     required this.providerName,
     required this.model,
     required this.isPaid,
-    super.acceptsSourcePicture,
+    super.sourcePictureLimits,
   });
 
   @override
@@ -863,7 +867,7 @@ void main() {
         onRequestSent?.call();
         return pngSuccess();
       },
-      acceptsSourcePicture: true,
+      sourcePictureLimits: testSourcePictureLimits,
     );
 
     test('workspace picture is sent once and the result is stored', () async {
@@ -1031,7 +1035,7 @@ void main() {
         final binding = _ProviderImageBinding(
           (request, {cancelSignal, isCancelled, onRequestSent}) async =>
               pngSuccess(),
-          acceptsSourcePicture: true,
+          sourcePictureLimits: testSourcePictureLimits,
           providerIdentity: 'openai:openai-inst-1',
           providerName: 'My OpenAI',
           model: 'gpt-image-2.6-flare',
@@ -1065,7 +1069,7 @@ void main() {
           onRequestSent?.call();
           return pngSuccess();
         },
-        acceptsSourcePicture: true,
+        sourcePictureLimits: testSourcePictureLimits,
         providerIdentity: 'openai:openai-inst-1',
         providerName: 'My OpenAI',
         model: 'gpt-image-2.6-flare',
@@ -1083,6 +1087,186 @@ void main() {
       expect(input['provider'], 'My OpenAI');
       expect(input['note'], contains('One paid image on your API key.'));
       expect(input['note'], contains('picture is sent to My OpenAI'));
+    });
+
+    test('a picture above the auto edge is sent byte-for-byte', () async {
+      final image = img.Image(width: 2600, height: 2100, numChannels: 3);
+      img.fill(image, color: img.ColorRgb8(30, 120, 200));
+      final original = img.encodeJpg(image, quality: 85);
+      final source = File('${workspaceDir.path}/wide.jpg')
+        ..writeAsBytesSync(original);
+      final binding = acceptingBinding();
+      final tool = buildSourceTool(binding, workspacePath: workspaceDir.path);
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': 'wide.jpg',
+      }, context: context());
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      final dataUri = binding.requests.single.sourcePicture!.dataUri;
+      expect(dataUri, startsWith('data:image/jpeg;base64,'));
+      expect(base64.decode(dataUri.split(',').last), original);
+      expect(source.readAsBytesSync(), original);
+    });
+
+    test('a picture above the 4 MiB encoded cap is sent byte-for-byte', () async {
+      final random = Random(877);
+      final noise = img.Image(width: 1100, height: 1100, numChannels: 3);
+      for (final pixel in noise) {
+        pixel.setRgb(
+          random.nextInt(256),
+          random.nextInt(256),
+          random.nextInt(256),
+        );
+      }
+      final original = img.encodePng(noise, level: 1);
+      expect(
+        ImagePolicy.base64LengthForBytes(original.length),
+        greaterThan(ImagePolicy.maxBase64Chars),
+      );
+      File('${workspaceDir.path}/heavy.png').writeAsBytesSync(original);
+      final binding = acceptingBinding();
+      final tool = buildSourceTool(binding, workspacePath: workspaceDir.path);
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': 'heavy.png',
+      }, context: context());
+
+      expect(result.isError, isFalse, reason: result.displayText);
+      final dataUri = binding.requests.single.sourcePicture!.dataUri;
+      expect(dataUri, startsWith('data:image/png;base64,'));
+      expect(base64.decode(dataUri.split(',').last), original);
+    });
+
+    test('a provider format limit refuses the picture before permission', () async {
+      writeSourcePng('${workspaceDir.path}/source.png');
+      final binding = _FakeImageBinding(
+        (request, {cancelSignal, isCancelled, onRequestSent}) async =>
+            pngSuccess(),
+        sourcePictureLimits: const ImageGenerationSourcePictureLimits(
+          mimeTypes: {'image/jpeg'},
+          maxEncodedDataUrlChars: 1000000,
+        ),
+      );
+      final tool = buildSourceTool(binding, workspacePath: workspaceDir.path);
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': 'source.png',
+      }, context: context());
+
+      expect(result.isError, isTrue);
+      expect(result.errorCode, ToolResultErrorCode.unsupportedFormat);
+      expect(result.displayText, contains('does not accept'));
+      expect(bridge.requestCount, 0);
+      expect(binding.requests, isEmpty);
+    });
+
+    test('a picture above the provider data-URL limit is refused before permission', () async {
+      final repo = ProviderInstanceRepository.inMemory();
+      final secrets = MemoryProviderSecretStore();
+      final credentials = ProviderCredentialService(repo, secrets);
+      const instanceId = 'openai-limit-instance';
+      final now = DateTime.utc(2026, 12, 31, 12);
+      repo.createInstance(
+        ProviderInstance(
+          id: instanceId,
+          templateId: 'openai',
+          displayName: 'OpenAI',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          baseUrl: 'https://api.openai.com/v1',
+          status: InstanceStatus.ready,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await secrets.write(
+        instanceId,
+        SecretRecord(
+          instanceId: instanceId,
+          apiKey: 'sk-test-source-limit',
+          authMethod: ProviderAuthMethod.apiKey,
+          status: 'configured',
+        ),
+      );
+      var sends = 0;
+      final binding = OpenAiImageBinding(
+        instanceId: instanceId,
+        credentials: credentials,
+        instances: repo,
+        clientFactory: () => MockClient((_) async {
+          sends++;
+          return http.Response('{}', 200);
+        }),
+      );
+      final big = img.Image(width: 2300, height: 2300, numChannels: 3);
+      img.fill(big, color: img.ColorRgb8(1, 2, 3));
+      final png = img.encodePng(big, level: 0);
+      expect(png.length, lessThanOrEqualTo(ImagePolicy.maxInputBytes));
+      expect(
+        'data:image/png;base64,'.length +
+            ImagePolicy.base64LengthForBytes(png.length),
+        greaterThan(openAiImageEditMaxImageUrlChars),
+      );
+      File('${workspaceDir.path}/big-valid.png').writeAsBytesSync(png);
+      final tool = buildSourceTool(binding, workspacePath: workspaceDir.path);
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': 'big-valid.png',
+      }, context: context());
+
+      expect(result.isError, isTrue);
+      expect(result.errorCode, ToolResultErrorCode.tooLarge);
+      expect(
+        result.displayText,
+        contains('too large for the selected image provider'),
+      );
+      expect(bridge.requestCount, 0);
+      expect(sends, 0);
+    });
+
+    test('cancellation after the external permission cancels before reading', () async {
+      final outside = writeSourcePng('${tempDir.path}/outside.png');
+      final scope = RunCancellationScope(
+        sessionId: sessionId,
+        runId: 'run-source-cancel',
+        workItemId: null,
+        generation: 1,
+      );
+      var reads = 0;
+      final binding = acceptingBinding();
+      final tool = buildGenerateImageTool(
+        binding: binding,
+        permissionManager: permissionManager,
+        mediaStore: mediaStore,
+        workspacePath: workspaceDir.path,
+        authorizeExternal: (path, arguments, context) async {
+          await scope.cancel();
+        },
+        readBytes: (path) async {
+          reads++;
+          return File(path).readAsBytes();
+        },
+      );
+
+      final result = await tool.executeResult({
+        'prompt': prompt,
+        'image_path': outside.path,
+      }, context: ToolContext(
+        sessionId: sessionId,
+        toolCallId: toolCallId,
+        cancellationScope: scope,
+      ));
+
+      expect(result.isError, isTrue);
+      expect(result.displayText, contains('cancelled before a request was sent'));
+      expect(reads, 0);
+      expect(bridge.requestCount, 0);
+      expect(binding.requests, isEmpty);
     });
   });
 }

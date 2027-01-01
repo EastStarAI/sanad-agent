@@ -26,6 +26,7 @@ BaseTool buildGenerateImageTool({
   String? workspacePath,
   List<String> admittedAttachmentPaths = const [],
   ExternalImagePathAuthorizer? authorizeExternal,
+  ImageByteReader? readBytes,
 }) {
   final acceptsSourcePicture = binding.acceptsSourcePicture;
   final spec = LocalToolSpec(
@@ -84,6 +85,7 @@ BaseTool buildGenerateImageTool({
     workspacePath: workspacePath,
     admittedAttachmentPaths: admittedAttachmentPaths,
     authorizeExternal: authorizeExternal,
+    readBytes: readBytes,
   );
   return _GenerateImageTool(toolSpec: spec, handler: handler);
 }

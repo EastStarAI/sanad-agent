@@ -58,5 +58,7 @@ String? plainToolPath(String input) {
       lower.startsWith('data:')) {
     return null;
   }
+  // A raw Windows network-share path is remote, never a local file.
+  if (trimmed.startsWith(r'\\') || trimmed.startsWith('//')) return null;
   return trimmed;
 }

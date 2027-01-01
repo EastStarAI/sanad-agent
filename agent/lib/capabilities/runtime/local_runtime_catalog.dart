@@ -329,6 +329,8 @@ class LocalRuntimeCatalog {
                         context: toolContext,
                         request: request,
                         workspacePath: workspacePath,
+                        permissionNote:
+                            'Local picture read only; it is not sent to a provider by this approval.',
                       ),
           // The registry is read again for every model step, so registering
           // here offers the read tools in the same turn as the first picture.

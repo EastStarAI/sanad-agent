@@ -308,6 +308,34 @@ void main() {
         expect(windowsPath('file:///%5C%5Cserver/share/a.png'), isNull);
         expect(windowsPath('file://server/share/a.png'), isNull);
       });
+
+      test('refuse raw Windows network paths before any file access', () async {
+        var asked = 0;
+        for (final path in [
+          r'\\server\share\photo.png',
+          '//server/share/photo.png',
+        ]) {
+          final (result, _) = await (() async {
+            final result = await handler().executeResult(
+              {'path': path},
+              workspacePath: workspace.path,
+              admittedAttachmentPaths: const [],
+              authorizeExternal: (path, arguments, context) async {
+                asked++;
+              },
+              context: supportedContext,
+            );
+            return (result, const <String>[]);
+          })();
+          expect(
+            result.errorCode,
+            ToolResultErrorCode.invalidInput,
+            reason: path,
+          );
+        }
+        expect(asked, 0);
+        expect(reads, 0);
+      });
     });
 
     test('denial and symlink escape fail before byte read', () async {
@@ -485,6 +513,35 @@ void main() {
           'Image inspection is unavailable because image input capability is unknown for the active model route. Specify supports_image_input in config.yaml under model_capabilities.',
         );
         expect(result.blocks.whereType<ToolImageBlock>(), isEmpty);
+        expect(reads, 0);
+      },
+    );
+
+    test(
+      'invalid path wins over the route capability error',
+      () async {
+        final context = ToolContext(
+          sessionId: 'test-session',
+          imageSupport: RouteImageSupport.unsupported,
+        );
+        for (final path in [
+          'https://example.test/image.png',
+          '',
+          r'\\server\share\photo.png',
+        ]) {
+          final result = await handler().executeResult(
+            {'path': path},
+            workspacePath: workspace.path,
+            admittedAttachmentPaths: const [],
+            authorizeExternal: (path, arguments, context) async {},
+            context: context,
+          );
+          expect(
+            result.errorCode,
+            ToolResultErrorCode.invalidInput,
+            reason: path,
+          );
+        }
         expect(reads, 0);
       },
     );

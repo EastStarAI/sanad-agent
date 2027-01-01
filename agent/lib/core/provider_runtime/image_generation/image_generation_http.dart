@@ -146,6 +146,9 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
   @override
   bool get acceptsSourcePicture => false;
 
+  @override
+  ImageGenerationSourcePictureLimits? get sourcePictureLimits => null;
+
   String get userAgent => _userAgent;
 
   /// Provider-specific copy and category for a non-200, non-redirect reply.

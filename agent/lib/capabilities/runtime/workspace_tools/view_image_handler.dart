@@ -30,6 +30,40 @@ sealed class SourcePictureLoad {
   const SourcePictureLoad();
 }
 
+/// Upload limits of the chosen provider, checked by the shared owner after
+/// content sniffing and before decoding or any permission question.
+class SourcePictureUploadLimits {
+  const SourcePictureUploadLimits({
+    required this.mimeTypes,
+    required this.maxDataUrlChars,
+  });
+
+  final Set<String> mimeTypes;
+  final int maxDataUrlChars;
+}
+
+/// Shared local path validation for every tool source picture: a plain local
+/// path or a local `file://` link, never a remote or network source.
+SourcePictureFailure? validateSourcePicturePath(
+  Object? inputPath,
+  String toolName,
+) {
+  if (inputPath is! String || inputPath.trim().isEmpty) {
+    return SourcePictureFailure(
+      ToolResultErrorCode.invalidInput,
+      '$toolName requires one local file path.',
+    );
+  }
+  final trimmedPath = plainToolPath(inputPath);
+  if (trimmedPath == null || trimmedPath.isEmpty) {
+    return SourcePictureFailure(
+      ToolResultErrorCode.invalidInput,
+      '$toolName accepts local file paths only.',
+    );
+  }
+  return null;
+}
+
 final class SourcePictureReady extends SourcePictureLoad {
   const SourcePictureReady(this.image);
 
@@ -61,20 +95,12 @@ Future<SourcePictureLoad> loadAdmittedSourcePicture({
   required ToolImageDetail detail,
   ToolContext? context,
   void Function()? onBeforeRead,
+  bool preserveBytes = false,
+  SourcePictureUploadLimits? uploadLimits,
 }) async {
-  if (inputPath is! String || inputPath.trim().isEmpty) {
-    return SourcePictureFailure(
-      ToolResultErrorCode.invalidInput,
-      '$toolName requires one local file path.',
-    );
-  }
-  final trimmedPath = plainToolPath(inputPath);
-  if (trimmedPath == null || trimmedPath.isEmpty) {
-    return SourcePictureFailure(
-      ToolResultErrorCode.invalidInput,
-      '$toolName accepts local file paths only.',
-    );
-  }
+  final invalidPath = validateSourcePicturePath(inputPath, toolName);
+  if (invalidPath != null) return invalidPath;
+  final trimmedPath = plainToolPath(inputPath as String)!;
   final attachmentMatch = matchAdmittedAttachment(
     trimmedPath,
     workspacePath,
@@ -149,13 +175,37 @@ Future<SourcePictureLoad> loadAdmittedSourcePicture({
         'Image exceeds the 20 MiB input limit.',
       );
     }
+    if (context?.isCancellationRequested == true) {
+      throw const ImageProcessingCancelled();
+    }
     onBeforeRead?.call();
-    final bytes = await readBytes(resolution.resolvedPath);
+    final bytes = Uint8List.fromList(
+      await readBytes(resolution.resolvedPath),
+    );
+    final sniffedMime = ImagePolicy.sniffMimeType(bytes);
+    if (uploadLimits != null && sniffedMime != null) {
+      if (!uploadLimits.mimeTypes.contains(sniffedMime)) {
+        return SourcePictureFailure(
+          ToolResultErrorCode.unsupportedFormat,
+          'The selected image provider does not accept $sniffedMime pictures.',
+        );
+      }
+      final dataUrlChars =
+          'data:$sniffedMime;base64,'.length +
+          ImagePolicy.base64LengthForBytes(bytes.length);
+      if (dataUrlChars > uploadLimits.maxDataUrlChars) {
+        return const SourcePictureFailure(
+          ToolResultErrorCode.tooLarge,
+          'The source picture is too large for the selected image provider.',
+        );
+      }
+    }
     final processed = await prepareToolImageBytes(
       preparation: preparation,
-      bytes: Uint8List.fromList(bytes),
+      bytes: bytes,
       detail: detail,
       context: context,
+      preserveBytes: preserveBytes,
     );
     if (processed is ImagePreparationFailure) {
       return SourcePictureFailure(processed.code, processed.message);
@@ -226,6 +276,13 @@ class ViewImageHandler {
     required ExternalImagePathAuthorizer authorizeExternal,
     ToolContext? context,
   }) async {
+    final invalidPath = validateSourcePicturePath(
+      arguments['path'],
+      _toolName,
+    );
+    if (invalidPath != null) {
+      return _failure(invalidPath.code, invalidPath.message);
+    }
     final detail = _showToUser
         ? ToolImageDetail.auto
         : _parseDetail(arguments['detail']);

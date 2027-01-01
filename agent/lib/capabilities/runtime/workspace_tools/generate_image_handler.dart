@@ -87,7 +87,9 @@ class GenerateImageHandler {
     }
 
     final hasSourcePicture = parsed.imagePath != null;
-    if (hasSourcePicture && !_binding.acceptsSourcePicture) {
+    final sourceLimits = _binding.sourcePictureLimits;
+    if (hasSourcePicture &&
+        (!_binding.acceptsSourcePicture || sourceLimits == null)) {
       return _failure(
         ToolResultErrorCode.invalidInput,
         'The selected image provider does not accept a source picture.',
@@ -108,8 +110,13 @@ class GenerateImageHandler {
           authorizeExternal: _authorizeExternal ?? _denyExternalImage,
           preparation: _preparation,
           readBytes: _readBytes,
-          detail: ToolImageDetail.auto,
+          detail: ToolImageDetail.original,
           context: context,
+          preserveBytes: true,
+          uploadLimits: SourcePictureUploadLimits(
+            mimeTypes: sourceLimits!.mimeTypes,
+            maxDataUrlChars: sourceLimits.maxEncodedDataUrlChars,
+          ),
         );
         if (loaded is SourcePictureFailure) {
           return _failure(loaded.code, loaded.message);

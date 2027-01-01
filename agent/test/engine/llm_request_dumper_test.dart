@@ -573,6 +573,36 @@ void main() {
       expect(jsonEncode(sanitized), isNot(contains(png.substring(0, 30))));
     });
 
+    test('redacts image_path in structured and serialized tool arguments', () {
+      const sentinel = 'SENTINEL_SOURCE_PATH_7f3a/private/photo.png';
+      final live = {
+        'structured': {
+          'name': 'generate_image',
+          'arguments': {
+            'prompt': 'make the background lighter',
+            'image_path': sentinel,
+          },
+        },
+        'serialized': {
+          'function': {
+            'name': 'generate_image',
+            'arguments': jsonEncode({
+              'prompt': 'make the background lighter',
+              'image_path': sentinel,
+            }),
+          },
+        },
+      };
+
+      final sanitized = LLMRequestDumper.sanitizePayloadForTesting(live);
+      final encoded = jsonEncode(sanitized);
+
+      expect(encoded, isNot(contains('SENTINEL_SOURCE_PATH_7f3a')));
+      expect(encoded, contains('make the background lighter'));
+      expect(encoded, contains('[path redacted]'));
+      expect(jsonEncode(live), contains('SENTINEL_SOURCE_PATH_7f3a'));
+    });
+
     test('sanitization deep-copies and does not mutate the live request', () {
       final png = base64.encode(const [9, 8, 7]);
       final live = {

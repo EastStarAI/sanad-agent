@@ -71,6 +71,31 @@ class ImageWorker {
     required ToolImageDetail detail,
     ImageProcessingCancellation? cancellation,
     String? sourceMimeType,
+  }) => _validated(
+    bytes,
+    detail: detail,
+    cancellation: cancellation,
+    sourceMimeType: sourceMimeType,
+  );
+
+  /// Validates format, frame count, dimensions, and safe decoding while
+  /// keeping the original bytes; the prompt wire-size ceiling does not apply.
+  Future<ImagePolicyResult> verify(
+    Uint8List bytes, {
+    ImageProcessingCancellation? cancellation,
+    String? sourceMimeType,
+  }) => _validated(
+    bytes,
+    detail: null,
+    cancellation: cancellation,
+    sourceMimeType: sourceMimeType,
+  );
+
+  Future<ImagePolicyResult> _validated(
+    Uint8List bytes, {
+    required ToolImageDetail? detail,
+    ImageProcessingCancellation? cancellation,
+    String? sourceMimeType,
   }) async {
     if (cancellation?.isCancelled == true) {
       throw const ImageProcessingCancelled();
@@ -109,7 +134,7 @@ class ImageWorker {
 
   Future<ImagePolicyResult> _runKillable(
     Uint8List bytes, {
-    required ToolImageDetail detail,
+    required ToolImageDetail? detail,
     required String mimeType,
     ImageProcessingCancellation? cancellation,
   }) async {
@@ -139,7 +164,7 @@ class ImageWorker {
       final message = <Object>[
         receivePort.sendPort,
         TransferableTypedData.fromList([bytes]),
-        detail.index,
+        detail?.index ?? -1,
         mimeType,
       ];
       final spawn = _spawn;
@@ -231,7 +256,8 @@ void _processImageInIsolate(List<Object> input) {
     final bytes = (input[1] as TransferableTypedData)
         .materialize()
         .asUint8List();
-    final detail = ToolImageDetail.values[input[2] as int];
+    final detailIndex = input[2] as int;
+    final detail = detailIndex < 0 ? null : ToolImageDetail.values[detailIndex];
     final sourceMime = input[3] as String;
     final decoder = switch (sourceMime) {
       'image/png' => img.PngDecoder(),
@@ -279,6 +305,10 @@ void _processImageInIsolate(List<Object> input) {
     }
 
     final sourceBase64Length = ImagePolicy.base64LengthForBytes(bytes.length);
+    if (detail == null) {
+      _sendSuccess(sendPort, bytes, sourceMime, width, height);
+      return;
+    }
     if (detail == ToolImageDetail.original) {
       if (!ImagePolicy.isBase64WithinLimitForBytes(bytes.length)) {
         _sendFailure(
