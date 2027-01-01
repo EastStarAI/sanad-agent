@@ -1,4 +1,6 @@
+import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/di_read_aloud.dart';
 import 'package:sanad_agent/core/provider_runtime/image_generation/image_generation_provider.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_ability_service.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
@@ -91,6 +93,7 @@ class ProviderInstancesListCommandHandler {
       abilities: _abilities,
       config: _config,
       dictationSnapshot: readDictationSettingsSnapshot(),
+      readAloudSnapshot: readReadAloudSettingsSnapshot(GetIt.instance),
       instances: instances,
       abilityStates: statesById,
       accountIdentities: accountIdentities,

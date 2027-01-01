@@ -103,7 +103,10 @@ tools/tts_egyptian/build_helper.sh --target macos-arm64 [--work <dir>] [--out <d
 pwsh tools/tts_egyptian/build_helper.ps1 -Target windows-x64 [-Work <dir>] [-Out <dir>]
 ```
 
-The build host must be the target platform. The scripts install nothing
+The build host must be the target platform. On Windows the CMake generator
+names an installed Visual Studio: `Visual Studio 17 2022` whenever that version
+is installed (the CI runner), otherwise `Visual Studio 18 2026` when that is the
+only one (a newer host). The scripts install nothing
 outside their working directory (`--work` / `-Work`, default
 `tools/tts_egyptian/build/<target>`). Choose a dedicated directory: a rerun
 replaces its build subdirectories, and first use refuses to remove an existing
@@ -136,7 +139,12 @@ its upstream bytes are checked against the pin: it selects `src/espeak-ng.exe`
 when `os.name == "nt"` and forces UTF-8 on both espeak text pipes, because the
 upstream frontend looks only for `src/espeak-ng` and relies on the host text
 encoding. `helper.py` likewise reconfigures its own stdin/stdout pipes to UTF-8
-so Arabic JSON survives a non-UTF-8 host code page.
+so Arabic JSON survives a non-UTF-8 host code page. The native espeak-ng build
+reads its data path (`ESPEAK_DATA_PATH`) through the Windows ANSI code page, so
+for a non-ASCII install path the helper prefers the ASCII 8.3 short path of
+its own `espeak/` folder. If there is no usable short alias and the original
+path cannot round-trip through the ANSI code page, it answers
+`lexicon_missing` with an 8.3 path diagnostic.
 
 `check_helper.py` writes the manifest and verifies one built folder and its
 archive: per-file digests and sizes against `manifest.json`, the executable

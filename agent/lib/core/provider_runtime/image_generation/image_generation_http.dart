@@ -20,6 +20,49 @@ const int imageGenerationMaxBase64Chars =
 const int imageGenerationMaxResponseBodyBytes =
     imageGenerationMaxBase64Chars + 65536;
 
+/// Check a configured connection address against the binding's fixed allowlist.
+bool isFixedImageAddress(String baseUrl, String official, [String? legacy]) {
+  final normalized = baseUrl
+      .trim()
+      .replaceFirst(RegExp(r'/+$'), '')
+      .toLowerCase();
+  return normalized == official || normalized == legacy;
+}
+
+/// Classify an API-key provider error without consuming untrusted error text.
+ImageGenerationFailure apiKeyImageFailureForStatus(
+  int statusCode,
+  String provider,
+) {
+  final (kind, message) = switch (statusCode) {
+    401 => (
+      ImageGenerationFailureKind.unauthorized,
+      '$provider did not accept the API key for image generation.',
+    ),
+    402 => (
+      ImageGenerationFailureKind.paymentRequired,
+      '$provider image generation requires paid credit on this API key.',
+    ),
+    403 => (
+      ImageGenerationFailureKind.forbidden,
+      '$provider refused image generation for this API key.',
+    ),
+    429 => (
+      ImageGenerationFailureKind.rateLimited,
+      '$provider rate limited the image request.',
+    ),
+    _ => (
+      ImageGenerationFailureKind.upstreamError,
+      '$provider image generation failed with HTTP $statusCode.',
+    ),
+  };
+  return ImageGenerationFailure(
+    kind: kind,
+    message: message,
+    statusCode: statusCode,
+  );
+}
+
 /// Headers and body prepared for one image request attempt.
 class PreparedImageRequest {
   const PreparedImageRequest({required this.headers, required this.body});
@@ -31,6 +74,25 @@ class PreparedImageRequest {
 /// Outcome of preparing one attempt before anything is sent.
 sealed class ImageRequestPreparation {
   const ImageRequestPreparation();
+}
+
+/// Reading of a decoded 200 body: either the inline base64 picture or a
+/// classified failure. Bindings whose reply can document a refusal or a
+/// reported failed status classify it here.
+sealed class ImageReplyReading {
+  const ImageReplyReading();
+}
+
+final class ImageReplyPicture extends ImageReplyReading {
+  const ImageReplyPicture(this.base64);
+
+  final String base64;
+}
+
+final class ImageReplyFailure extends ImageReplyReading {
+  const ImageReplyFailure(this.failure);
+
+  final ImageGenerationFailure failure;
 }
 
 final class ReadyImageRequest extends ImageRequestPreparation {
@@ -85,6 +147,42 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
     required ImageGenerationQuality quality,
     required ImageGenerationSize size,
   });
+
+  /// Reads a decoded 200 body into the inline base64 picture or a classified
+  /// failure. The default reads `data[0].b64_json`, and any other shape is a
+  /// reply without a picture. A binding whose wire documents a refusal or a
+  /// failed status overrides this.
+  ImageReplyReading readReply(Map<String, dynamic> payload) =>
+      readInlineImageReply(payload);
+
+  /// Read one inline image. An address is only reported, never fetched.
+  ImageReplyReading readInlineImageReply(
+    Map<String, dynamic> payload, {
+    String? provider,
+  }) {
+    final data = payload['data'];
+    final first = data is List && data.isNotEmpty ? data.first : null;
+    final raw = first is Map ? first['b64_json'] : null;
+    if (raw is String && raw.trim().isNotEmpty) return ImageReplyPicture(raw);
+    if (provider == null) {
+      return returnedNoPicture('The image service returned no image data.');
+    }
+    final url = first is Map ? first['url'] : null;
+    return returnedNoPicture(
+      url is String && url.trim().isNotEmpty
+          ? '$provider returned no picture, only an address.'
+          : '$provider returned no picture.',
+    );
+  }
+
+  /// A 200 reply that carried no inline picture, never labelled a refusal.
+  ImageReplyFailure returnedNoPicture(String message) => ImageReplyFailure(
+    ImageGenerationFailure(
+      kind: ImageGenerationFailureKind.emptyData,
+      message: message,
+      statusCode: 200,
+    ),
+  );
 
   @override
   Future<ImageGenerationOutcome> generateImage(
@@ -188,7 +286,8 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
       if (body.tooLarge) {
         return ImageGenerationFailure(
           kind: ImageGenerationFailureKind.tooLarge,
-          message: 'The image service response exceeded the 20 MiB image limit.',
+          message:
+              'The image service response exceeded the 20 MiB image limit.',
           statusCode: 200,
         );
       }
@@ -260,24 +359,9 @@ abstract class HttpImageGenerationBinding implements ImageGenerationBinding {
       );
     }
     final payload = Map<String, dynamic>.from(decoded);
-    final data = payload['data'];
-    if (data is! List || data.isEmpty) {
-      return const ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.emptyData,
-        message: 'The image service returned no image data.',
-        statusCode: 200,
-      );
-    }
-    final first = data.first;
-    final rawBase64 = first is Map ? first['b64_json'] : null;
-    if (rawBase64 is! String || rawBase64.trim().isEmpty) {
-      return const ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.emptyData,
-        message: 'The image service returned no image data.',
-        statusCode: 200,
-      );
-    }
-    final base64Text = rawBase64.trim();
+    final reading = readReply(payload);
+    if (reading is ImageReplyFailure) return reading.failure;
+    final base64Text = (reading as ImageReplyPicture).base64.trim();
     if (base64Text.length > _maxBase64Chars) {
       return const ImageGenerationFailure(
         kind: ImageGenerationFailureKind.tooLarge,

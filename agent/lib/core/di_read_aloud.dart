@@ -3,12 +3,15 @@ import 'package:get_it/get_it.dart';
 import '../infrastructure/stt/cloud_provider_directory.dart';
 import '../infrastructure/tts/egyptian_tts_worker.dart';
 import '../infrastructure/tts/read_aloud_source.dart';
+import '../infrastructure/tts/read_aloud_state.dart';
 import '../infrastructure/tts/tts_egyptian_config.dart';
 import '../infrastructure/tts/tts_voice_catalog.dart';
+import '../infrastructure/tts/tts_voice_store.dart';
 import '../interfaces/platforms/sanad_gateway/handlers/read_aloud_command_handler.dart';
 import '../interfaces/runtime/read_aloud_session_owner.dart';
 import 'config.dart';
 import 'constants.dart';
+import 'provider_runtime/provider_instance.dart';
 import 'provider_runtime/provider_instance_repository.dart';
 import 'provider_runtime/secret_store.dart';
 
@@ -22,6 +25,34 @@ CloudProviderDirectory? readAloudCloudProviders(GetIt getIt) =>
         getIt<SecretStore>(),
       )
     : null;
+
+/// The Models and Providers page read-aloud snapshot; null when unregistered.
+Map<String, dynamic>? readReadAloudSettingsSnapshot(GetIt getIt) {
+  if (!getIt.isRegistered<ReadAloudSourceStore>()) return null;
+  return readAloudStatePayload(
+    state: getIt<ReadAloudSourceStore>().readState(),
+    localInstalled:
+        getIt.isRegistered<EgyptianTtsWorker>() &&
+        getIt<EgyptianTtsWorker>().isInstalled,
+    providers: readAloudCloudProviders(getIt),
+  );
+}
+
+/// Whether this Agent can read aloud now with the chosen voice: the installed
+/// local helper, or the chosen cloud connection with a key and a bound voice.
+bool readAloudReady(GetIt getIt) {
+  final localInstalled =
+      getIt.isRegistered<EgyptianTtsWorker>() &&
+      getIt<EgyptianTtsWorker>().isInstalled;
+  final state = getIt.isRegistered<ReadAloudSourceStore>()
+      ? getIt<ReadAloudSourceStore>().readState()
+      : const ReadAloudSourceState(null);
+  return readAloudVoiceReady(
+    state: state,
+    localInstalled: localInstalled,
+    providers: readAloudCloudProviders(getIt),
+  );
+}
 
 /// Registers read-aloud: the voice worker, the stored voice choice and the one
 /// session owner that both gateway transports share.
@@ -46,6 +77,9 @@ void registerReadAloudServices(GetIt getIt) {
   getIt.registerLazySingleton<ReadAloudSourceStore>(
     () => ReadAloudSourceStore(sanadHome: getSanadHome()),
   );
+  getIt.registerLazySingleton<TtsVoiceStore>(
+    () => TtsVoiceStore(sanadHome: getSanadHome()),
+  );
   getIt.registerLazySingleton<ReadAloudCommandHandler>(
     () => ReadAloudCommandHandler(
       sessions: ReadAloudSessionOwner(
@@ -57,6 +91,16 @@ void registerReadAloudServices(GetIt getIt) {
           providers: readAloudCloudProviders(getIt),
         ),
       ),
+      available: () => readAloudReady(getIt),
+      source: getIt<ReadAloudSourceStore>(),
+      localInstalled: () =>
+          getIt.isRegistered<EgyptianTtsWorker>() &&
+          getIt<EgyptianTtsWorker>().isInstalled,
+      instances: () => getIt.isRegistered<ProviderInstanceRepository>()
+          ? getIt<ProviderInstanceRepository>().findAll()
+          : const <ProviderInstance>[],
+      providers: readAloudCloudProviders(getIt),
+      voiceStore: getIt<TtsVoiceStore>(),
     ),
   );
 }

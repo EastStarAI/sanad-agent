@@ -19,6 +19,7 @@ class ProviderPageProjection {
     required ProviderAbilityService abilities,
     Config? config,
     Map<String, dynamic>? dictationSnapshot,
+    Map<String, dynamic>? readAloudSnapshot,
     List<ProviderInstance>? instances,
     Map<String, List<ProviderAbilityState>>? abilityStates,
     Map<String, ({String? accountLabel, String? accountName})>
@@ -29,6 +30,7 @@ class ProviderPageProjection {
        _abilities = abilities,
        _config = config,
        _dictation = dictationSnapshot,
+       _readAloud = readAloudSnapshot,
        _instances = instances,
        _abilityStates = abilityStates,
        _accountIdentities = accountIdentities,
@@ -39,6 +41,7 @@ class ProviderPageProjection {
   final ProviderAbilityService _abilities;
   final Config? _config;
   final Map<String, dynamic>? _dictation;
+  final Map<String, dynamic>? _readAloud;
   final List<ProviderInstance>? _instances;
   final Map<String, List<ProviderAbilityState>>? _abilityStates;
 
@@ -93,11 +96,7 @@ class ProviderPageProjection {
     final tasks = <Map<String, dynamic>>[
       _chatTask(chatDefault),
       _transcriptionTask(),
-      {
-        'ability': ProviderAbility.readAloud.wireName,
-        'state': 'not_ready',
-        'executable': false,
-      },
+      _readAloudTask(),
       _searchTask(),
       _imageGenerationTask(),
       const {'ability': 'realtime', 'state': 'not_ready', 'executable': false},
@@ -219,6 +218,31 @@ class ProviderPageProjection {
     'executable': false,
     'reason': reason,
   };
+
+  Map<String, dynamic> _readAloudTask() {
+    final s = _readAloud;
+    if (s == null) {
+      return {
+        'ability': ProviderAbility.readAloud.wireName,
+        'state': 'not_ready',
+        'executable': false,
+      };
+    }
+    final ready = s['ready'] == true;
+    return {
+      'ability': ProviderAbility.readAloud.wireName,
+      'state': ready ? 'chosen' : 'not_ready',
+      'executable': true,
+      if (s['provider_name'] != null) 'provider_instance_id': s['provider_id'],
+      'provider_name': ?s['provider_name'],
+      'model': ?s['model'],
+      'model_name': ?s['model_name'],
+      'voice': ?s['voice'],
+      'voice_name': ?s['voice_name'],
+      'ready': ready,
+      'reason': ?s['reason'],
+    };
+  }
 
   /// A Serper connection is named only while it supplies the key.
   String? _searchProviderName(String? provider) =>

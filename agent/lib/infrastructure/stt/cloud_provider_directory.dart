@@ -3,6 +3,7 @@
 library;
 
 import '../../core/provider_runtime/provider_instance_repository.dart';
+import '../../core/provider_runtime/provider_protocol_constants.dart';
 import '../../core/provider_runtime/secret_store.dart';
 
 /// The facts dictation needs about one stored provider connection.
@@ -38,9 +39,15 @@ abstract class CloudProviderDirectory {
   String? apiKey(String providerId);
 }
 
+/// A directory that also knows a credential is invalid from local state.
+abstract class CloudProviderSignInState {
+  bool signInInvalid(String providerId);
+}
+
 /// Production directory: provider instance rows plus the [SecretStore] keyed by
 /// instance UUID (Plan 29 §7.4-7.5).
-class ProviderRuntimeCloudDirectory implements CloudProviderDirectory {
+class ProviderRuntimeCloudDirectory
+    implements CloudProviderDirectory, CloudProviderSignInState {
   ProviderRuntimeCloudDirectory(this._instances, this._secrets);
 
   final ProviderInstanceRepository _instances;
@@ -62,5 +69,17 @@ class ProviderRuntimeCloudDirectory implements CloudProviderDirectory {
   String? apiKey(String providerId) {
     final key = _secrets.read(providerId)?.apiKey?.trim();
     return key == null || key.isEmpty ? null : key;
+  }
+
+  @override
+  bool signInInvalid(String providerId) {
+    if (_instances.findById(providerId)?.status == InstanceStatus.needsAuth) {
+      return true;
+    }
+    final record = _secrets.read(providerId);
+    return record != null &&
+        (record.status == 'relogin_required' ||
+            record.status == 'expired' ||
+            (record.isOAuth && record.isExpired));
   }
 }

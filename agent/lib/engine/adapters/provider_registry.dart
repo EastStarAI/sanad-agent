@@ -223,6 +223,10 @@ class ProviderRegistry {
       authType: 'api_key',
       apiMode: 'chat_completions',
       thinkingPolicyId: 'aggregator_upstream',
+      // Task 1393 (card 855): the same row reads text aloud through
+      // OpenRouter's speech endpoint, raw 24 kHz mono 16-bit PCM only.
+      abilities: [ProviderAbility.chat, ProviderAbility.readAloud],
+      readAloudWire: 'cloud',
       aliases: ['open-router'],
       defaultHeaders: {
         'HTTP-Referer': 'https://sanad.eaststarai.com',
@@ -466,6 +470,46 @@ class ProviderRegistry {
       supportsMultipleInstances: false,
       abilities: [ProviderAbility.search],
       searchWire: 'serper_search',
+    ),
+    // elevenlabs — task 1383 (card 854): voice ONLY, task 1374's read-aloud
+    // binding. No chat protocol: this template never enters chat model lists,
+    // the chat default, fallback order, model discovery, or usage. The key
+    // check is GET /v2/voices?page_size=1 (no credits, no user-read
+    // permission) and account voices are listed with one bounded GET when
+    // asked. Declared last, after Serper.
+    ProviderProfile(
+      name: 'elevenlabs',
+      displayName: 'ElevenLabs',
+      description: 'ElevenLabs text-to-speech voices (read aloud only)',
+      defaultBaseUrl: 'https://api.elevenlabs.io',
+      envApiKeyName: 'ELEVENLABS_API_KEY',
+      authType: 'api_key',
+      apiMode: 'read_aloud_cloud',
+      docsUrl: 'https://elevenlabs.io/app/developers/api-keys',
+      apiKeyRequirement: ApiKeyRequirement.required,
+      authMethods: [ProviderAuthMethod.apiKey],
+      supportsModelFetch: false,
+      abilities: [ProviderAbility.readAloud],
+      readAloudWire: 'cloud',
+    ),
+    // cartesia — task 1383 (card 854): voice ONLY, the same read-aloud
+    // binding shape. No chat protocol and no model list. The key check is
+    // GET /voices?limit=1 (no credits spent) and account voices are listed
+    // with one bounded GET when asked. Declared last, after ElevenLabs.
+    ProviderProfile(
+      name: 'cartesia',
+      displayName: 'Cartesia',
+      description: 'Cartesia Sonic text-to-speech voices (read aloud only)',
+      defaultBaseUrl: 'https://api.cartesia.ai',
+      envApiKeyName: 'CARTESIA_API_KEY',
+      authType: 'api_key',
+      apiMode: 'read_aloud_cloud',
+      docsUrl: 'https://play.cartesia.ai/keys',
+      apiKeyRequirement: ApiKeyRequirement.required,
+      authMethods: [ProviderAuthMethod.apiKey],
+      supportsModelFetch: false,
+      abilities: [ProviderAbility.readAloud],
+      readAloudWire: 'cloud',
     ),
   ];
 
