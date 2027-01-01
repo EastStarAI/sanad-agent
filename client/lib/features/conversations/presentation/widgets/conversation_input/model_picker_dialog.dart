@@ -499,7 +499,11 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     }
 
     final groups = _orderedGroups(state);
-    final recent = _query.isEmpty ? state.recent.take(5).toList() : const <RecentModelDto>[];
+    final recent = _query.isNotEmpty
+        ? const <RecentModelDto>[]
+        : state.recent.where((recent) => widget.providerOrder == null || groups.any(
+            (group) => group.providerId == recent.instanceId && group.models.models.contains(recent.modelId),
+          )).take(5).toList();
 
     final flatList = <({String providerId, String model})>[];
     for (final r in recent) {
@@ -783,6 +787,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     return PickerRow(
       key: widget.keys.optionFor(group.providerId, model),
       title: model,
+      titleKey: Key('model_title_$model'),
       subtitle: isSelected ? widget.chosenSubtitle : null,
       leading: ModelBrandIcon(
         providerId: group.providerId,

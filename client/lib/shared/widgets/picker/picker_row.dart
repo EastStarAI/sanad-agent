@@ -15,6 +15,7 @@ class PickerRow extends StatelessWidget {
   const PickerRow({
     super.key,
     required this.title,
+    this.titleKey,
     this.subtitle,
     this.leading,
     this.trailing,
@@ -31,6 +32,7 @@ class PickerRow extends StatelessWidget {
   });
 
   final String title;
+  final Key? titleKey;
   final String? subtitle;
 
   /// Optional leading slot (brand mark, play button, ...).
@@ -92,6 +94,7 @@ class PickerRow extends StatelessWidget {
                     children: [
                       Text(
                         title,
+                        key: titleKey,
                         textDirection: _strongDirection(title),
                         style: TextStyle(
                           color: titleColor,

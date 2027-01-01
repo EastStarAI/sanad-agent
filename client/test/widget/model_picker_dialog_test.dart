@@ -176,6 +176,7 @@ Future<void> _openPicker(
   String? activeProviderId,
   String? activeModelId,
   ProviderRuntimeCubit? runtimeCubit,
+  List<String>? providerOrder,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -194,6 +195,7 @@ Future<void> _openPicker(
                     activeProviderId: activeProviderId,
                     activeModelId: activeModelId,
                     runtimeCubit: runtimeCubit,
+                    providerOrder: providerOrder,
                     onSelected: onSelected,
                   ),
                 );
@@ -267,7 +269,7 @@ void main() {
     final blur = find.byType(BackdropFilter);
     expect(blur, findsOneWidget);
     expect(tester.renderObject<RenderBackdropFilter>(blur).backdropKey, isNull);
-    expect(find.text('model-1'), findsOneWidget);
+    expect(find.byKey(const Key('model_title_model-1')), findsOneWidget);
     expect(find.text('model-5'), findsOneWidget);
     expect(find.text('model-6'), findsNothing);
     expect(find.text('5 of 8'), findsOneWidget);
@@ -618,6 +620,35 @@ void main() {
 
     // Only the chosen provider header carries the check.
     expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+  });
+
+  testWidgets('Settings recents cannot offer a provider excluded from chat Change', (tester) async {
+    fakeClient.snapshotResult = const ModelCacheSnapshotDto(
+      instances: [
+        ModelCacheInstanceDto(
+          id: 'ready',
+          displayName: 'Ready',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'ready-model')],
+        ),
+      ],
+      recent: [],
+    );
+    fakeClient.recentListResult = const [
+      RecentModelDto(instanceId: 'excluded', modelId: 'old-model'),
+      RecentModelDto(instanceId: 'ready', modelId: 'ready-model'),
+    ];
+    (String, String)? picked;
+    await _openPicker(tester, providerOrder: ['ready'], onSelected: (provider, model) async {
+      picked = (provider, model);
+      return true;
+    });
+    expect(find.byKey(const Key('recent_model_option_old-model')), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(picked, ('ready', 'ready-model'));
   });
 
   testWidgets('a catalog default is not marked while the active selection is unknown', (tester) async {
