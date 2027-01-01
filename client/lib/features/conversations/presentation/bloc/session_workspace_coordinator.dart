@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/models/workspace_tree
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
@@ -300,6 +301,13 @@ class SessionWorkspaceCoordinator {
         );
       }
     }
+  }
+
+  /// Compare the synchronous permission target even before the composer rebuilds.
+  Object permissionTarget(DeviceState device) {
+    final agent = device is DeviceActive ? device.activeAgent : null;
+    final workspace = agent == null ? null : selectedWorkspaceForAgent(agent);
+    return (agent?.id, sessionCubit.state.selectedSession?.id, workspace?.id, workspace?.path.trim());
   }
 
   Future<WorkspacePolicyChangeFailure?> setWorkspacePermissionMode(WorkspacePermissionMode permissionMode) async {

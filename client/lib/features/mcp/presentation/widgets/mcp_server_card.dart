@@ -9,6 +9,7 @@ import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart'
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Renders one MCP server card with its connection status, tool list, and
@@ -295,16 +296,37 @@ class McpServerCard extends StatelessWidget {
                             icon: Icon(Icons.edit_outlined),
                             label: Text(AppLocalizations.of(context)!.mcpEdit),
                           ),
-                        PopupMenuButton<String>(
+                        AppMenuButton<String>(
                           tooltip: AppLocalizations.of(context)!.mcpAdvancedActions,
                           onSelected: (value) {
                             if (value == 'export') onExport();
                             if (value == 'json') onEditJson();
                           },
-                          itemBuilder: (context) => [
-                            PopupMenuItem(value: 'export', child: Text(AppLocalizations.of(context)!.mcpExportJson)),
-                            PopupMenuItem(value: 'json', child: Text(AppLocalizations.of(context)!.mcpEditJson)),
-                          ],
+                          menuBuilder: (context) {
+                            final l10n = AppLocalizations.of(context)!;
+                            return AppMenu<String>(
+                              entries: [
+                                AppMenuItem<String>(
+                                  value: 'export',
+                                  label: l10n.mcpExportJson,
+                                  leading: Icon(
+                                    Icons.file_download_outlined,
+                                    size: 20,
+                                    color: AppGlass.mutedInk(context),
+                                  ),
+                                ),
+                                AppMenuItem<String>(
+                                  value: 'json',
+                                  label: l10n.mcpEditJson,
+                                  leading: Icon(
+                                    Icons.data_object_outlined,
+                                    size: 20,
+                                    color: AppGlass.mutedInk(context),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
                         ),
                         if (canMutate)
                           TextButton.icon(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
 
 import '../../domain/right_panel_tab.dart';
@@ -123,25 +124,22 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
     ThemeData theme,
     AppLocalizations l10n,
   ) {
-    return PopupMenuButton<RightPanelTab>(
+    return AppMenuButton<RightPanelTab>(
       key: const Key('right_panel_add_tab_btn'),
       tooltip: l10n.rightPanelAddTabTooltip,
       padding: EdgeInsets.zero,
       onSelected: widget.controller.open,
-      itemBuilder: (context) => [
-        for (final item in menuItems)
-          PopupMenuItem<RightPanelTab>(
-            key: Key('right_panel_add_${item.kind.name}'),
-            value: item.tab,
-            child: Row(
-              children: [
-                Icon(item.icon, size: 18),
-                const SizedBox(width: 8),
-                Flexible(child: Text(widget.registry.labelFor(context, item.tab))),
-              ],
+      menuBuilder: (context) => AppMenu<RightPanelTab>(
+        entries: [
+          for (final item in menuItems)
+            AppMenuItem<RightPanelTab>(
+              key: Key('right_panel_add_${item.kind.name}'),
+              value: item.tab,
+              label: widget.registry.labelFor(context, item.tab),
+              leading: Icon(item.icon, size: 20),
             ),
-          ),
-      ],
+        ],
+      ),
       child: SizedBox(
         width: widget.minTargetSize,
         height: widget.minTargetSize,

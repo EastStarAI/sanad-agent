@@ -7,6 +7,8 @@
 /// instead of a silent no-op.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +30,8 @@ import 'package:sanad_client/features/devices/domain/stores/device_capabilities_
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/app_menu.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 import '../helpers/fake_conversation_repository.dart';
 import '../helpers/fake_device_preferences_repository.dart';
@@ -109,13 +113,21 @@ void main() {
     WidgetTester tester,
     WorkspacePermissionMode mode, {
     String? workspacePath = '/work/root',
+    String? deviceId = 'agent-1',
+    String? sessionId = 'run-session',
+    String? workspaceId = 'exec_root:/work/root',
     bool iconOnly = false,
     bool isLoading = false,
+    Locale locale = const Locale('en'),
+    ThemeData? theme,
+    Future<bool> Function()? onConfirmFullAccess,
   }) async {
     await tester.pumpWidget(
       BlocProvider<ConversationInputCubit>.value(
         value: inputCubit,
         child: MaterialApp(
+          theme: theme,
+          locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: kSupportedLocales,
           home: Scaffold(
@@ -126,8 +138,11 @@ void main() {
               chipBgColor: Colors.grey.shade200,
               borderColor: Colors.grey,
               workspacePath: workspacePath,
+              deviceId: deviceId,
+              sessionId: sessionId,
+              workspaceId: workspaceId,
               iconOnly: iconOnly,
-              onConfirmFullAccess: () async => true,
+              onConfirmFullAccess: onConfirmFullAccess ?? () async => true,
             ),
           ),
         ),
@@ -405,6 +420,173 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Full Access'), findsWidgets);
     expect(find.text('Default'), findsWidgets);
+  });
+
+  testWidgets('the permission menu is the shared glass menu with a shield and one line per mode', (
+    tester,
+  ) async {
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+
+    final panel = find.byWidgetPredicate((widget) => widget is AppMenuPanel);
+    expect(panel, findsOneWidget);
+    expect(tester.getSize(panel).width, 250);
+    expect(find.byKey(const Key('composer_permission_menu_title')), findsOneWidget);
+    expect(find.text('Permission level'), findsOneWidget);
+    expect(find.byType(AppMenuRow<WorkspacePermissionMode>), findsNWidgets(2));
+    expect(find.text('Asks before sensitive commands'), findsOneWidget);
+    expect(
+      find.text('No command approval prompts'),
+      findsOneWidget,
+    );
+
+    final muted = AppGlass.mutedInk(tester.element(panel));
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byKey(const Key('composer_permission_mode_default')),
+              matching: find.byIcon(Icons.shield_outlined),
+            ),
+          )
+          .color,
+      muted,
+    );
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byKey(const Key('composer_permission_mode_full_access')),
+              matching: find.byIcon(Icons.shield_outlined),
+            ),
+          )
+          .color,
+      const Color(0xFF996B00), // Light theme warning ink needs contrast.
+    );
+    expect(find.byKey(const Key('composer_permission_mode_check_default')), findsOneWidget);
+    expect(find.byKey(const Key('composer_permission_mode_check_full_access')), findsNothing);
+    expect(
+      tester
+          .widget<AppMenuButton<WorkspacePermissionMode>>(
+            find.byKey(const Key('permission_mode_selector_button')),
+          )
+          .openAboveAlign,
+      AppMenuAlign.screenStart,
+    );
+  });
+
+  testWidgets('a refresh of the same session leaves the permission menu open and actionable', (tester) async {
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+    final session = sessionCubit.state.selectedSession!;
+    sessionCubit.applyHistoryRevision(session.id, 42);
+    expect(sessionCubit.state.selectedSession?.historyRevision, 42);
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.pumpAndSettle();
+    final row = find.byKey(const Key('composer_permission_mode_full_access'));
+    expect(row, findsOneWidget);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(conversationRepository.setPermissionModeRequests.single['workspace_path'], '/work/root');
+  });
+
+  testWidgets('an open permission menu closes when its session, workspace or device target changes', (
+    tester,
+  ) async {
+    await pumpChip(tester, WorkspacePermissionMode.defaultMode);
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('composer_permission_mode_full_access')), findsOneWidget);
+
+    sessionCubit.markSessionSelectedSync(
+      Session(
+        id: 'replacement-session',
+        title: 'Replacement',
+        deviceId: agent.id,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+        workspaceId: 'exec_root:/work/replacement',
+        workspacePath: '/work/replacement',
+        workspaceName: 'replacement',
+        metadata: const {'execution_root': '/work/replacement'},
+      ),
+    );
+    await pumpChip(
+      tester,
+      WorkspacePermissionMode.defaultMode,
+      workspacePath: '/work/replacement',
+      sessionId: 'replacement-session',
+      workspaceId: 'exec_root:/work/replacement',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('composer_permission_mode_full_access')), findsNothing);
+
+    // Even if a stale row is reached, it targets the captured workspace only.
+    final row = find.byKey(const Key('composer_permission_mode_full_access'));
+    if (row.evaluate().isNotEmpty) {
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+    }
+    expect(conversationRepository.setPermissionModeRequests, isEmpty);
+  });
+
+  testWidgets('the full-access confirmation writes nothing when the captured target changes while it is open', (
+    tester,
+  ) async {
+    final confirmation = Completer<bool>();
+    await pumpChip(
+      tester,
+      WorkspacePermissionMode.defaultMode,
+      onConfirmFullAccess: () => confirmation.future,
+    );
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('composer_permission_mode_full_access')));
+    await tester.pump();
+
+    // The session and workspace change while the confirmation waits.
+    sessionCubit.markSessionSelectedSync(
+      Session(
+        id: 'replacement-session',
+        title: 'Replacement',
+        deviceId: agent.id,
+        createdAt: DateTime(2026, 1, 1),
+        updatedAt: DateTime(2026, 1, 1),
+        workspaceId: 'exec_root:/work/replacement',
+        workspacePath: '/work/replacement',
+        workspaceName: 'replacement',
+        metadata: const {'execution_root': '/work/replacement'},
+      ),
+    );
+    // Resolve before the next composer rebuild.
+    confirmation.complete(true);
+    await tester.pumpAndSettle();
+
+    expect(inputCubit.requestedModes, isEmpty);
+    expect(conversationRepository.setPermissionModeRequests, isEmpty);
+  });
+
+  testWidgets('the permission menu copy is Arabic and full access keeps the amber shield and check', (
+    tester,
+  ) async {
+    await pumpChip(tester, WorkspacePermissionMode.fullAccess, locale: const Locale('ar'), theme: ThemeData.dark());
+    await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('مستوى الإذن'), findsOneWidget);
+    expect(find.text('يسأل قبل الأوامر الحساسة'), findsOneWidget);
+    expect(find.text('لا يطلب إذنًا للأوامر'), findsOneWidget);
+    final fullShield = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const Key('composer_permission_mode_full_access')),
+        matching: find.byIcon(Icons.shield_outlined),
+      ),
+    );
+    expect(fullShield.color, const Color(0xFFFBBF24));
+    expect(find.byKey(const Key('composer_permission_mode_check_full_access')), findsOneWidget);
+    expect(find.byKey(const Key('composer_permission_mode_check_default')), findsNothing);
   });
 }
 
