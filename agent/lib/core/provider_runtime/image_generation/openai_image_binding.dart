@@ -18,13 +18,8 @@ const String openAiImageModel = 'gpt-image-2.6-flare';
 const Duration openAiImageTimeout = Duration(seconds: 300);
 
 /// True when [baseUrl] is the single fixed OpenAI API address.
-bool isOpenAiImageAddress(String baseUrl) {
-  var normalized = baseUrl.trim();
-  while (normalized.endsWith('/')) {
-    normalized = normalized.substring(0, normalized.length - 1);
-  }
-  return normalized.toLowerCase() == openAiImageBaseUrl;
-}
+bool isOpenAiImageAddress(String baseUrl) =>
+    isFixedImageAddress(baseUrl, openAiImageBaseUrl);
 
 /// One-attempt OpenAI image binding backed by an OpenAI API-key connection.
 ///
@@ -114,40 +109,6 @@ class OpenAiImageBinding extends HttpImageGenerationBinding
   }
 
   @override
-  ImageGenerationFailure failureForStatus(int statusCode) {
-    if (statusCode == 401) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.unauthorized,
-        message: 'OpenAI did not accept the API key for image generation.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 402) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.paymentRequired,
-        message:
-            'OpenAI image generation requires paid credit on this API key.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 403) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.forbidden,
-        message: 'OpenAI refused image generation for this API key.',
-        statusCode: statusCode,
-      );
-    }
-    if (statusCode == 429) {
-      return ImageGenerationFailure(
-        kind: ImageGenerationFailureKind.rateLimited,
-        message: 'OpenAI rate limited the image request.',
-        statusCode: statusCode,
-      );
-    }
-    return ImageGenerationFailure(
-      kind: ImageGenerationFailureKind.upstreamError,
-      message: 'OpenAI image generation failed with HTTP $statusCode.',
-      statusCode: statusCode,
-    );
-  }
+  ImageGenerationFailure failureForStatus(int statusCode) =>
+      apiKeyImageFailureForStatus(statusCode, 'OpenAI');
 }

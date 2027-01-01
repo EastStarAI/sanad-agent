@@ -1,24 +1,67 @@
 import 'dart:async';
 
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:uuid/uuid.dart';
 
 /// Read-aloud commands and events of one device over its current connection.
 class ReadAloudClient {
-  ReadAloudClient(this._coordinator);
+  ReadAloudClient(this._coordinator) : _commands = DeviceCommandClient(connectionCoordinator: _coordinator);
 
   static const _voice = 'male';
 
+  /// Bound on the one capability question; an older Agent has no such command.
+  static const stateTimeout = Duration(seconds: 3);
+
   final DeviceConnectionCoordinator _coordinator;
+  final DeviceCommandClient _commands;
   ResolvedAgentEndpoint? _endpoint;
   StreamSubscription<Map<String, dynamic>>? _events;
   StreamSubscription<void>? _changes;
+  String? _readingId;
+  int _commandNumber = 0;
 
   /// Fires when any connection changes, so [isLive] is asked again.
   Stream<void> get connectionChanges => _coordinator.changes;
 
   /// The Agent is present and its route can carry a command now.
   bool isLive(DeviceConfig device) => device.isOnline && _coordinator.isTransportReadyForAgent(device);
+
+  /// The Agent is reached over the cloud relay, the phone's route.
+  bool isCloud(DeviceConfig device) => _coordinator.resolve(device).scope == ConnectionScope.cloud;
+
+  /// Identity of the route the phone uses: the presented device, its wire
+  /// target and the connection epoch. Null on the local route and whenever
+  /// the cloud route cannot carry a command now.
+  Object? cloudRoute(DeviceConfig device) {
+    if (!isLive(device) || !isCloud(device)) return null;
+    final endpoint = _coordinator.resolve(device);
+    return (device.id, endpoint.protocolDeviceId, _coordinator.transportGenerationFor(endpoint));
+  }
+
+  /// The open connection goes through the cloud relay.
+  bool get isCloudConnected => _endpoint?.scope == ConnectionScope.cloud;
+
+  /// Asks [device] whether it can read aloud now (`read_aloud.state`). Null
+  /// when the route is not the cloud or the Agent does not answer: an older
+  /// Agent has no such command, and the Client shows no error.
+  Future<bool?> state(DeviceConfig device) async {
+    if (!isLive(device) || !isCloud(device)) return null;
+    try {
+      final answer = await _commands.requestViaEndpoint(
+        endpoint: _coordinator.resolve(device),
+        device: device,
+        command: 'read_aloud.state',
+        expectedEvent: 'read_aloud.state_result',
+        timeout: stateTimeout,
+      );
+      final available = answer['available'];
+      return available is bool ? available : null;
+    } on Object {
+      return null;
+    }
+  }
 
   /// Binds to [device]'s connection; false when it is not connected.
   /// [onLost] fires when that same connection ends, because the Agent then
@@ -46,6 +89,13 @@ class ReadAloudClient {
     return true;
   }
 
+  /// Starts one reading: a new id and a fresh command counter, so a stale
+  /// command of the previous reading can never win in the Agent.
+  void beginReading() {
+    _readingId = const Uuid().v4();
+    _commandNumber = 0;
+  }
+
   void speak(String requestId, String text) =>
       _send('read_aloud.speak', {'request_id': requestId, 'text': text, 'voice': _voice});
 
@@ -54,10 +104,15 @@ class ReadAloudClient {
   void _send(String command, Map<String, dynamic> payload) {
     final endpoint = _endpoint;
     if (endpoint == null || !endpoint.socketService.isConnected) return;
+    final readingId = _readingId;
     endpoint.socketService.sendDeviceCommand(
       deviceId: endpoint.protocolDeviceId,
       command: command,
-      payload: payload,
+      payload: {
+        ...payload,
+        if (readingId != null) 'reading_id': readingId,
+        if (readingId != null) 'seq': ++_commandNumber,
+      },
     );
   }
 

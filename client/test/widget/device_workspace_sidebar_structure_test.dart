@@ -1602,6 +1602,9 @@ class _FakeDeviceCapabilitiesCubit extends Cubit<DeviceCapabilitiesState> implem
   DeviceCubit get agentCubit => throw UnimplementedError();
 
   @override
+  Stream<String> get refreshedDevices => const Stream.empty();
+
+  @override
   Future<void> ensureFreshForAgent(DeviceConfig agent, {bool force = false}) async {}
 }
 
