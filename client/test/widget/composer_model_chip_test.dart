@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_model_chip.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
@@ -37,6 +38,7 @@ void main() {
   });
 
   Widget chip({
+    DeviceConfig? agent,
     String? providerId = _providerId,
     String? modelId = _modelId,
     required void Function(String providerId, String modelId) onModelSelected,
@@ -48,7 +50,7 @@ void main() {
       home: Scaffold(
         body: Center(
           child: ComposerModelChip(
-            activeAgent: _agent,
+            activeAgent: agent ?? _agent,
             providerId: providerId,
             modelId: modelId,
             contextUsage: null,
@@ -154,6 +156,33 @@ void main() {
     expect(client.recentRecords, [(_providerId, 'o3-mini')]);
   });
 
+  testWidgets('a device change closes the picker and the next pick writes the bound device', (tester) async {
+    final picks = <(String, String)>[];
+    final agentB = DeviceConfig(id: 'agent-2', name: 'Other', isOnline: true);
+    await tester.pumpWidget(chip(onModelSelected: (providerId, modelId) => picks.add((providerId, modelId))));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('model_selector_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ModelPickerDialog), findsOneWidget);
+
+    await tester.pumpWidget(
+      chip(agent: agentB, onModelSelected: (providerId, modelId) => picks.add((providerId, modelId))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ModelPickerDialog), findsNothing);
+    expect(picks, isEmpty);
+    expect(client.recentRecords, isEmpty);
+
+    await tester.tap(find.byKey(const Key('model_selector_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('o3-mini'));
+    await tester.pumpAndSettle();
+    expect(picks, [(_providerId, 'o3-mini')]);
+    expect(client.recentRecords, [(_providerId, 'o3-mini')]);
+    expect(client.recentAgents, [agentB]);
+  });
+
   testWidgets('provider usage progress and display name follow the caller provider id', (tester) async {
     client.usage = ProviderUsageResultDto(
       status: 'available',
@@ -186,8 +215,11 @@ void main() {
 
 /// A minimal provider client: a model catalog, the recent-model write, and the
 /// usage answers the shared `ProviderUsageCubit` asks for.
-class _FakeProviderClient extends Fake implements ProviderSetupClient {
+class _FakeProviderClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
   final List<(String, String)> recentRecords = [];
+  final List<DeviceConfig?> recentAgents = [];
   ProviderUsageSupportDto support = const ProviderUsageSupportDto(support: {});
   ProviderUsageResultDto usage = const ProviderUsageResultDto(status: 'unavailable');
 
@@ -224,6 +256,7 @@ class _FakeProviderClient extends Fake implements ProviderSetupClient {
     DeviceConfig? agent,
   }) async {
     recentRecords.add((providerInstanceId, modelId));
+    recentAgents.add(agent);
   }
 
   @override

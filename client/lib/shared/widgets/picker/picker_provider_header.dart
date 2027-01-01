@@ -105,6 +105,7 @@ class PickerProviderHeader extends StatelessWidget {
 class PickerProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
   PickerProviderHeaderDelegate({
     required this.name,
+    this.headerKey,
     this.icon,
     this.selected = false,
     this.errorSlot,
@@ -115,6 +116,10 @@ class PickerProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
   });
 
   final String name;
+
+  /// Key of the header box itself, so a surface's established group key
+  /// stays on its header.
+  final Key? headerKey;
   final Widget? icon;
   final bool selected;
   final Widget? errorSlot;
@@ -130,6 +135,7 @@ class PickerProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
     bool overlapsContent,
   ) {
     return PickerProviderHeader(
+      key: headerKey,
       name: name,
       icon: icon,
       selected: selected,
@@ -152,6 +158,7 @@ class PickerProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
   @override
   bool shouldRebuild(covariant PickerProviderHeaderDelegate oldDelegate) {
     return oldDelegate.name != name ||
+        oldDelegate.headerKey != headerKey ||
         oldDelegate.selected != selected ||
         oldDelegate.countLabel != countLabel ||
         oldDelegate.tint != tint ||

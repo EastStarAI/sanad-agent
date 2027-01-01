@@ -593,7 +593,10 @@ AuthAuthenticated _authenticatedState() => const AuthAuthenticated(
 );
 
 /// A provider client whose readiness verdict each test controls.
-class _FakeProviderClient extends Fake implements ProviderSetupClient {
+class _FakeProviderClient extends ProviderSetupClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+
   ProviderReadinessDto readiness = const ProviderReadinessDto(hasProvider: true, runtimeReady: true);
   Object? readinessError;
 

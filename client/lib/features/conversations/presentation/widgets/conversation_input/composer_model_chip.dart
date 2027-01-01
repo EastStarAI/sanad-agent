@@ -15,7 +15,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
-import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import '../sidebar/sidebar_composition.dart';
 
@@ -128,6 +128,7 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
   // resource it consumes, which is a no-op when unchanged — rebuild/theme/
   // responsive remounts stay at zero extra Agent requests.
   bool _didSyncInitialResource = false;
+  late final ValueNotifier<DeviceConfig?> _deviceScope = ValueNotifier<DeviceConfig?>(widget.activeAgent);
 
   @override
   void initState() {
@@ -151,9 +152,17 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
     // A rebind to another session (or to a new conversation) changes the route
     // the caller resolved, and may change it to an empty route.
     final sessionChanged = oldWidget.session != widget.session;
+    if (agentChanged) _deviceScope.value = widget.activeAgent;
     if (agentChanged || providerChanged || sessionChanged) {
       _syncProviderResource();
     }
+  }
+
+  @override
+  void dispose() {
+    _deviceScope.value = null;
+    _deviceScope.dispose();
+    super.dispose();
   }
 
   /// Asks the resource owner to ensure the catalog and the active provider's
@@ -263,23 +272,31 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
 
   void _openModelPicker(BuildContext context) {
     if (widget.dismissComposerKeyboardOnOpen) dismissComposerKeyboardForOverlay(context);
+    // Bind the window to the device it was opened for: a later device change
+    // closes it, and the selection/recent write always name this device.
+    final boundAgent = widget.activeAgent;
+    final activeProviderId = widget.providerId?.trim();
+    final activeModelId = widget.modelId?.trim();
+    final onModelSelected = widget.onModelSelected;
     unawaited(
-      showDialog(
-        context: context,
-        requestFocus: !AppPlatform.isMobile,
-        builder: (dialogContext) => ModelPickerDialog(
-          agent: widget.activeAgent,
-          activeProviderId: widget.providerId?.trim(),
-          activeModelId: widget.modelId?.trim(),
-          onSelected: (providerId, modelId) {
-            widget.onModelSelected(providerId, modelId);
+      showPickerWindow<void>(
+        context,
+        builder: (dialogContext, isSheet) => ModelPickerDialog(
+          isSheet: isSheet,
+          agent: boundAgent,
+          deviceScope: _deviceScope,
+          activeProviderId: activeProviderId,
+          activeModelId: activeModelId,
+          onSelected: (providerId, modelId) async {
+            onModelSelected(providerId, modelId);
             unawaited(
               getIt<ProviderSetupClient>().modelRecentRecord(
                 providerInstanceId: providerId,
                 modelId: modelId,
-                agent: widget.activeAgent,
+                agent: boundAgent,
               ),
             );
+            return true;
           },
         ),
       ),
