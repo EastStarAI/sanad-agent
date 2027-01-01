@@ -162,9 +162,7 @@ class ReadAloudCommandHandler {
       case CanonicalEventTypes.readAloudSelect:
         unawaited(_select(requestId, payload, emitEnvelope));
       case CanonicalEventTypes.readAloudSample:
-        unawaited(
-          _sample(client, requestId, payload, readingId, seq, emitEnvelope),
-        );
+        _sample(client, requestId, payload, readingId, seq, emitEnvelope);
     }
   }
 
@@ -293,14 +291,14 @@ class ReadAloudCommandHandler {
   /// provider are proven first ([_check], the same refusal codes as select),
   /// so no paid request is made for an unknown voice or an unready provider.
   /// A cloud answer is cached complete-only; the second hearing is free.
-  Future<void> _sample(
+  void _sample(
     Object client,
     String requestId,
     Map<String, dynamic> payload,
     String? readingId,
     int? seq,
     _Emit emit,
-  ) async {
+  ) {
     final providerId = _text(payload['provider_id']);
     final model = _text(payload['model']);
     final voice = _text(payload['voice']);
@@ -309,25 +307,33 @@ class ReadAloudCommandHandler {
         model == null ||
         voice == null ||
         language == null) {
-      return _fail(emit, requestId, 'invalid_request');
+      unawaited(_sampleError(emit, requestId, 'invalid_request'));
+      return;
     }
     final sentence = readAloudSampleSentence(language);
     if (sentence == null) {
-      return _fail(emit, requestId, 'unsupported_language');
+      unawaited(_sampleError(emit, requestId, 'unsupported_language'));
+      return;
     }
-    try {
-      await _check(providerId, model, _connection(providerId), voice: voice);
-    } on TtsException catch (error) {
-      return _fail(emit, requestId, error.code);
-    }
-    final TtsEngine engine;
-    final TtsVoice ttsVoice;
-    if (providerId == kLocalReadAloudProviderId) {
-      ttsVoice = TtsVoice.values.byName(voice);
-      engine =
-          _localEngine?.call() ?? const UnavailableTtsEngine('not_installed');
-    } else {
-      ttsVoice = TtsVoice.male;
+    final local = providerId == kLocalReadAloudProviderId;
+    final expected = _connection(providerId);
+    final cache = _sampleCache;
+    final template = expected.template;
+    final sampleKey = local || cache == null || template == null
+        ? null
+        : ReadAloudSampleCache.keyFor(
+            templateId: template,
+            model: model,
+            voiceId: voice,
+            language: language,
+          );
+    Future<TtsEngine> prepare(bool cacheOnly) async {
+      await _check(providerId, model, expected, voice: voice);
+      _verifyConnection(providerId, expected);
+      if (local) {
+        return _localEngine?.call() ??
+            const UnavailableTtsEngine('not_installed');
+      }
       final inner = readAloudEngineFor(
         state: ReadAloudSourceState(
           ReadAloudChoice.cloud(
@@ -340,34 +346,39 @@ class ReadAloudCommandHandler {
         providers: _providers,
         transport: _cloudTransport,
       );
-      final cache = _sampleCache;
-      final template = _providers?.find(providerId)?.templateId;
-      engine =
-          cache == null || template == null || inner is UnavailableTtsEngine
+      return sampleKey == null || inner is UnavailableTtsEngine
           ? inner
           : CachedReadAloudSampleEngine(
               inner: inner,
-              cache: cache,
-              key: ReadAloudSampleCache.keyFor(
-                templateId: template,
-                model: model,
-                voiceId: voice,
-                language: language,
-              ),
+              cache: cache!,
+              key: sampleKey,
+              cacheOnly: cacheOnly,
+              beforeRequest: () => _verifyConnection(providerId, expected),
             );
     }
+
     _sessions.speak(
       client: client,
       requestId: requestId,
       readingId: readingId,
       seq: seq,
       text: sentence,
-      voice: ttsVoice,
-      engine: engine,
+      voice: local
+          ? TtsVoice.values.asNameMap()[voice] ?? TtsVoice.male
+          : TtsVoice.male,
+      prepare: prepare,
       sample: true,
+      sampleKey: sampleKey,
       emit: (event, fields) => emit(_event(event, fields)),
     );
   }
+
+  Future<void> _sampleError(_Emit emit, String requestId, String code) => emit(
+    _event(CanonicalEventTypes.readAloudError, {
+      'request_id': requestId,
+      'code': code,
+    }),
+  );
 
   ({String? template, String? key}) _connection(String providerId) => (
     template: _providers?.find(providerId)?.templateId,

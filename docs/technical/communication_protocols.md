@@ -437,9 +437,9 @@ for an unknown field type or a missing required field (`invalid_request`).
     choice; the reading number rules and `read_aloud.cancel` apply as for a reading. Voice and
     provider are proven before any synthesis, with the refusal codes of `read_aloud.select` plus
     `unsupported_language`. While a reading of the same Client is live the sample is refused
-    `reading_active` and nothing is sent. A complete cloud answer is cached (at most one paid
-    request per press; a stop before the provider starts keeps nothing; the second hearing is
-    free). Full rules: `docs/technical/read_aloud.md` (task 1398).
+    `reading_active` without audio. Cloud cache hits are free and an overlapping press for the
+    same sample cannot make a second paid request: it returns `sample_not_cached` if the first
+    press leaves no complete entry. Full rules: `docs/technical/read_aloud.md` (task 1398).
 - **Command: `read_aloud.package`**
   - `{"request_id", "action"}` with `action` one of `install`, `cancel`, `delete` for the one
     device package (`eghelper`). Progress is `read_aloud.package_progress` `{package_id,

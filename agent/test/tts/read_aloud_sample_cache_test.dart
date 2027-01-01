@@ -98,14 +98,14 @@ void main() {
   test(
     'a cancel during the save keeps nothing and leaves no staging',
     () async {
-      var checks = 0;
+      final staged = File('${cache.pathFor(key)}.tmp.$pid');
+      var stopped = false;
       await cache.write(
         key,
         Uint8List.fromList([1, 2]),
-        // The first ask (before the staging write) is still clear; the stop
-        // lands while the bytes are being saved.
-        isCancelled: () => ++checks > 1,
+        isCancelled: () => stopped = staged.existsSync(),
       );
+      expect(stopped, isTrue, reason: 'the stop sees the staged write');
       expect(await cache.read(key), isNull);
       expect(keptFiles(), isEmpty);
     },
@@ -141,7 +141,7 @@ void main() {
       text: 'sentence',
       voice: TtsVoice.male,
       sample: true,
-      engine: wrapper(inner),
+      prepare: (_) => wrapper(inner),
       emit: (event, payload) async => sent.add(
         '$requestId ${event.split('.').last} ${payload['cancelled']}',
       ),
@@ -181,6 +181,32 @@ void main() {
     await cache.write(two, Uint8List.fromList([3, 4]));
     expect(await cache.read(one), [1, 2]);
     expect(await cache.read(two), [3, 4]);
+  });
+
+  test('the first cache hit after restart cleans abandoned staging', () async {
+    await cache.write(key, Uint8List.fromList([1, 2]));
+    final abandoned = File('${cache.pathFor(key)}.tmp.123');
+    final unrelated = File('${cache.root}/notes.tmp.123');
+    await abandoned.writeAsBytes([3, 4]);
+    await unrelated.writeAsBytes([5, 6]);
+    final reopened = ReadAloudSampleCache(sanadHome: cache.sanadHome);
+
+    expect(await reopened.read(key), [1, 2]);
+    expect(await abandoned.exists(), isFalse);
+    expect(await unrelated.exists(), isTrue);
+  });
+
+  test('delimiters in tuple fields cannot alias a sample key', () {
+    String keyFor(String model, String voice) => ReadAloudSampleCache.keyFor(
+      templateId: 'template',
+      model: model,
+      voiceId: voice,
+      language: 'en',
+    );
+    expect(
+      cache.pathFor(keyFor('m|one', 'v')),
+      isNot(cache.pathFor(keyFor('m', 'one|v'))),
+    );
   });
 
   test('the oldest sample goes first when the folder is full', () async {

@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 
 import 'tts_engine.dart';
 
@@ -35,6 +36,8 @@ class ReadAloudSampleCache {
   ReadAloudSampleCache({required this.sanadHome});
 
   final String sanadHome;
+  static final _entryName = RegExp(r'^[0-9a-f]{64}\.pcm(?:\.tmp\.\d+)?$');
+  late final _recovered = _prune().catchError((Object _) => false);
 
   String get root => '$sanadHome/models/tts/samples';
 
@@ -43,8 +46,13 @@ class ReadAloudSampleCache {
     required String model,
     required String voiceId,
     required String language,
-  }) =>
-      '$templateId|$model|$voiceId|$language-v$kReadAloudSampleSentenceVersion';
+  }) => jsonEncode([
+    templateId,
+    model,
+    voiceId,
+    language,
+    kReadAloudSampleSentenceVersion,
+  ]);
 
   String pathFor(String key) => '$root/${sha256.convert(utf8.encode(key))}.pcm';
 
@@ -54,6 +62,8 @@ class ReadAloudSampleCache {
   Future<Uint8List?> read(String key) async {
     final file = File(pathFor(key));
     try {
+      await _recovered;
+      if (await file.length() > kReadAloudSampleCacheMaxBytes) return null;
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty || bytes.length.isOdd) return null;
       try {
@@ -75,16 +85,24 @@ class ReadAloudSampleCache {
     Uint8List pcm, {
     bool Function()? isCancelled,
   }) async {
-    if (pcm.isEmpty || pcm.length.isOdd) return;
+    if (pcm.isEmpty ||
+        pcm.length.isOdd ||
+        pcm.length > kReadAloudSampleCacheMaxBytes) {
+      return;
+    }
     if (isCancelled?.call() ?? false) return;
     final target = File(pathFor(key));
     final temp = File('${target.path}.tmp.$pid');
     try {
+      await _recovered;
+      if (isCancelled?.call() ?? false) return;
+      if (!await _prune(reserve: pcm.length)) return;
       await target.parent.create(recursive: true);
+      if (isCancelled?.call() ?? false) return;
       await temp.writeAsBytes(pcm, flush: true);
       if (isCancelled?.call() ?? false) return;
-      await temp.rename(target.path);
-      await _prune();
+      // The Stop check and promotion must run in the same event-loop turn.
+      temp.renameSync(target.path);
     } on Object {
       // A cache that cannot be written never fails a sample.
     } finally {
@@ -98,26 +116,28 @@ class ReadAloudSampleCache {
     }
   }
 
-  Future<void> _prune() async {
+  Future<bool> _prune({int reserve = 0}) async {
     final folder = Directory(root);
-    if (!folder.existsSync()) return;
+    if (!folder.existsSync()) return true;
     final files = <({File file, DateTime modified, int size})>[];
+    var total = reserve;
     await for (final entity in folder.list(followLinks: false)) {
       if (entity is! File) continue;
-      if (entity.path.contains('.tmp.')) {
+      final name = p.basename(entity.path);
+      if (!_entryName.hasMatch(name)) continue;
+      final stat = await entity.stat();
+      if (name.contains('.tmp.')) {
         try {
           await entity.delete();
         } on Object {
-          // A later prune tries again.
+          total += stat.size;
         }
         continue;
       }
-      if (!entity.path.endsWith('.pcm')) continue;
-      final stat = await entity.stat();
+      total += stat.size;
       files.add((file: entity, modified: stat.modified, size: stat.size));
     }
     files.sort((a, b) => a.modified.compareTo(b.modified));
-    var total = files.fold<int>(0, (sum, entry) => sum + entry.size);
     for (final entry in files) {
       if (total <= kReadAloudSampleCacheMaxBytes) break;
       try {
@@ -127,6 +147,7 @@ class ReadAloudSampleCache {
         // A later prune tries again.
       }
     }
+    return total <= kReadAloudSampleCacheMaxBytes;
   }
 }
 
@@ -138,11 +159,15 @@ class CachedReadAloudSampleEngine implements TtsEngine {
     required this.inner,
     required this.cache,
     required this.key,
+    this.cacheOnly = false,
+    this.beforeRequest,
   });
 
   final TtsEngine inner;
   final ReadAloudSampleCache cache;
   final String key;
+  final bool cacheOnly;
+  final void Function()? beforeRequest;
   final Set<String> _cancelled = <String>{};
 
   @override
@@ -158,9 +183,16 @@ class CachedReadAloudSampleEngine implements TtsEngine {
     try {
       final cached = await cache.read(key);
       if (_cancelled.remove(id)) return;
+      beforeRequest?.call();
       if (cached != null) {
         yield cached;
         return;
+      }
+      if (cacheOnly) {
+        throw const TtsException(
+          'sample_not_cached',
+          'overlapping sample was not kept',
+        );
       }
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in inner.speak(

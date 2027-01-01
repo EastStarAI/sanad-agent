@@ -1000,6 +1000,7 @@ void main() {
     test(
       'the local sample speaks the fixed sentence in the given voice',
       () async {
+        await source.write(const ReadAloudChoice.local(voice: 'male'));
         sample('s1', {
           'provider_id': kLocalReadAloudProviderId,
           'model': kLocalReadAloudModelId,
@@ -1022,8 +1023,8 @@ void main() {
         final done = await next(event: 'read_aloud.done', requestId: 's1');
         expect(done.payload['cancelled'], isFalse);
         expect(
-          source.readState().choice,
-          isNull,
+          source.readState().choice?.voice,
+          'male',
           reason: 'a sample never changes the stored choice',
         );
       },
@@ -1046,6 +1047,7 @@ void main() {
         contains('قصيرة من صوت القراءة'),
         reason: 'the fixed arabic sentence is what was asked for',
       );
+      press('s2', 2);
       transport.streams.single.controller
         ..add(
           _sse({
@@ -1066,15 +1068,110 @@ void main() {
       await transport.streams.single.controller.close();
       await next(event: 'read_aloud.done', requestId: 's1');
 
-      press('s2', 2);
       final audio = await next(event: 'read_aloud.audio', requestId: 's2');
       expect(base64Decode(audio.payload['pcm'] as String), [1, 2]);
       await next(event: 'read_aloud.done', requestId: 's2');
+      press('s3', 3);
+      await next(event: 'read_aloud.done', requestId: 's3');
       expect(
         transport.calls,
         hasLength(1),
         reason: 'the second hearing is free',
       );
+    });
+
+    test('an overlapping press never retries a cut paid answer', () async {
+      void press(String id, int seq) => sample(id, {
+        'provider_id': _geminiId,
+        'model': kGeminiFlashLiteTtsModel,
+        'voice': 'Puck',
+        'language': 'en',
+        'reading_id': 'r',
+        'seq': seq,
+      });
+      press('s1', 1);
+      await waited(() => transport.calls.isNotEmpty);
+      press('s2', 2);
+      await transport.streams.first.controller.close();
+      await next(event: 'read_aloud.error', requestId: 's1');
+      await waited(
+        () =>
+            transport.calls.length > 1 ||
+            emitted.any((row) => row.payload['request_id'] == 's2'),
+      );
+      expect(transport.calls, hasLength(1));
+      final reply = await next(requestId: 's2');
+      expect(reply.event, CanonicalEventTypes.readAloudError);
+      expect(reply.payload['code'], 'sample_not_cached');
+    });
+
+    test('stop ends a sample while its voice list is still pending', () async {
+      final started = Completer<void>();
+      final voices = Completer<CloudTtsGetAnswer>();
+      handler = ReadAloudCommandHandler(
+        sessions: ReadAloudSessionOwner(engine: FakeTtsEngine.new),
+        available: () => true,
+        providers: directory,
+        cloudTransport: transport,
+        getVoices: (_, _) {
+          started.complete();
+          return voices.future;
+        },
+      );
+      sample('s1', {
+        'provider_id': 'conn-eleven',
+        'model': 'eleven_v4',
+        'voice': 'fixtureVoice',
+        'language': 'en',
+        'reading_id': 'r',
+        'seq': 1,
+      });
+      await started.future;
+      send(CanonicalEventTypes.readAloudCancel, {
+        'request_id': 's1',
+        'reading_id': 'r',
+        'seq': 2,
+      });
+      await Future<void>.delayed(Duration.zero);
+      try {
+        expect(emitted.single.event, CanonicalEventTypes.readAloudDone);
+        expect(emitted.single.payload['cancelled'], isTrue);
+      } finally {
+        voices.complete(
+          CloudTtsGetAnswer(
+            200,
+            utf8.encode(
+              '{"voices":[{"voice_id":"fixtureVoice","name":"Fixture"}]}',
+            ),
+          ),
+        );
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(transport.calls, isEmpty);
+      expect(emitted, hasLength(1));
+    });
+
+    test('sign-in can become invalid during the cache lookup', () async {
+      final gatedCache = _GatedSampleCache(home);
+      sampleCache = gatedCache;
+      rebuild();
+      sample('s1', {
+        'provider_id': _geminiId,
+        'model': kGeminiFlashLiteTtsModel,
+        'voice': 'Puck',
+        'language': 'en',
+        'reading_id': 'r',
+        'seq': 1,
+      });
+      await gatedCache.started.future;
+      directory.invalidSignIn = true;
+      gatedCache.miss.complete(null);
+      final reply = await next(
+        event: CanonicalEventTypes.readAloudError,
+        requestId: 's1',
+      );
+      expect(reply.payload['code'], 'sign_in_invalid');
+      expect(transport.calls, isEmpty);
     });
 
     test('an unknown voice is refused before any request', () async {
@@ -1085,7 +1182,7 @@ void main() {
         'language': 'en',
       });
       final answer = await next(requestId: 's1');
-      expect(answer.event, 'error');
+      expect(answer.event, CanonicalEventTypes.readAloudError);
       expect(answer.payload['code'], 'unknown_voice');
       expect(transport.calls, isEmpty);
     });
@@ -1116,6 +1213,19 @@ void main() {
       expect(transport.calls, isEmpty);
     });
   });
+}
+
+class _GatedSampleCache extends ReadAloudSampleCache {
+  _GatedSampleCache(String home) : super(sanadHome: home);
+
+  final started = Completer<void>();
+  final miss = Completer<Uint8List?>();
+
+  @override
+  Future<Uint8List?> read(String key) {
+    started.complete();
+    return miss.future;
+  }
 }
 
 class _FakeVoiceStore extends TtsVoiceStore {

@@ -59,8 +59,10 @@ class _Request {
     this.text,
     this.voice,
     this.emit, {
-    this.engine,
+    this.prepare,
     this.sample = false,
+    this.sampleKey,
+    this.cacheOnly = false,
   });
 
   final Object client;
@@ -69,10 +71,11 @@ class _Request {
   final TtsVoice? voice;
   final ReadAloudEmit emit;
 
-  /// One request's own engine (a sample's given voice), or null for the
-  /// stored choice's engine. [sample] marks a voice sample, not a reading.
-  final TtsEngine? engine;
+  /// Resolves a sample's engine after admission, so preflight is cancellable.
+  final FutureOr<TtsEngine> Function(bool cacheOnly)? prepare;
   final bool sample;
+  final String? sampleKey;
+  final bool cacheOnly;
 
   final BytesBuilder sound = BytesBuilder(copy: false);
   Timer? flush;
@@ -166,8 +169,9 @@ class ReadAloudSessionOwner {
     required String text,
     required TtsVoice? voice,
     required ReadAloudEmit emit,
-    TtsEngine? engine,
+    FutureOr<TtsEngine> Function(bool cacheOnly)? prepare,
     bool sample = false,
+    String? sampleKey,
   }) {
     if (_live(client, requestId) != null) return;
     final ordered = _ordered(readingId, seq);
@@ -187,8 +191,15 @@ class ReadAloudSessionOwner {
       text,
       voice,
       emit,
-      engine: engine,
+      prepare: prepare,
       sample: sample,
+      sampleKey: sampleKey,
+      cacheOnly:
+          sampleKey != null &&
+          _queue.any(
+            (pending) =>
+                pending.sampleKey == sampleKey && !pending.ended.isCompleted,
+          ),
     );
     if (sample &&
         _queue.any(
@@ -288,7 +299,14 @@ class ReadAloudSessionOwner {
     // Request ids belong to the Clients and may repeat between them.
     final id = 'read-aloud-${_utterances++}';
     try {
-      final engine = request.engine ?? _engine();
+      final prepared = request.prepare?.call(request.cacheOnly) ?? _engine();
+      final engine = prepared is Future<TtsEngine>
+          ? await Future.any<TtsEngine?>([
+              prepared,
+              request.ended.future.then((_) => null),
+            ])
+          : prepared;
+      if (engine == null || request.ended.isCompleted) return;
       final sound = engine
           .speak(request.text, id: id, voice: request.voice!)
           .listen(
@@ -363,6 +381,13 @@ class ReadAloudSessionOwner {
       // reached its limit, never becomes another voice.
       'missing_key' => ReadAloudErrorCodes.missingKey,
       'limit' => ReadAloudErrorCodes.limit,
+      'provider_not_found' ||
+      'unsupported_provider' ||
+      'sign_in_invalid' ||
+      'unknown_model' ||
+      'unknown_voice' ||
+      'provider_changed' ||
+      'sample_not_cached' when request.sample => engineCode!,
       _ => ReadAloudErrorCodes.failed,
     };
     // The helper supplies both its raw code and message; neither is log data.

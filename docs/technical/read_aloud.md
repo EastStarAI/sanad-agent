@@ -580,16 +580,18 @@ proven before any synthesis — the same local checks and refusal codes as
 `unsupported_provider`, `missing_key`, `sign_in_invalid`, `unknown_model`,
 `unknown_voice`, `provider_changed`, `failed`); for an account provider the
 voice membership is proven by the binding's bounded voice-list GET, never by
-a paid POST. A stop that lands before the provider starts — while the cache
-lookup is pending, or while a complete answer is being saved — makes no
-request and keeps nothing. A stop after the answer started can still bill
-that one request; nothing incomplete is kept. A complete cloud answer is
-kept in `<sanadHome>/models/tts/samples/` under the SHA-256 of its key
-(template, model, voice, language and sentence version), the folder holds
-at most 2 MiB with the oldest files removed first, and the second hearing
-of the same sample costs nothing. Two presses at once serialize in the one
-queue: the first pays, the second is served from the cache. The local voice
-is never cached; it costs nothing to ask again.
+a paid POST. A stop during validation or cache lookup prevents the paid
+request. A stop after the answer started can still bill that one request;
+a stop during staging prevents promotion, and nothing incomplete is kept.
+Complete, cacheable cloud answers are kept in `<sanadHome>/models/tts/samples/`
+under the SHA-256 of an encoded tuple (template, model, voice, language and
+sentence version). The cache reserves room before staging (2 MiB total,
+oldest last-used samples evicted first) and removes abandoned staging files
+on first use after a restart. A cache hit costs nothing. An overlapping
+press for the same sample only reads the cache: if the first press leaves no
+complete cache entry, the overlapping press ends with `sample_not_cached`
+without a second paid request. The local voice is never cached; it costs
+nothing to ask again.
 
 ## Voice package commands (task 1397)
 
