@@ -164,12 +164,10 @@ class ModelsChangeKeys {
   static Key transcriptionOption(String id) => Key('models_change_transcription_$id');
   static Key imageOption(String id) => Key('models_change_image_option_$id');
   static Key transcriptionSource(String id) => Key('models_change_transcription_source_$id');
-  static const Key transcriptionGroqAddKey = Key(
-    'models_change_transcription_groq_add_key',
+  static const Key transcriptionAddProvider = Key(
+    'models_change_transcription_add_provider',
   );
-  static const Key transcriptionDeepgramAddKey = Key(
-    'models_change_transcription_deepgram_add_key',
-  );
+  static const Key searchAddProvider = Key('models_change_search_add_provider');
   static const Key readAloudLocalRow = Key('models_change_read_aloud_local');
   static const Key readAloudSearchField = Key('models_change_read_aloud_search');
   static const Key readAloudAddProvider = Key('models_change_read_aloud_add_provider');

@@ -4,13 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
-import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
-import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/open_add_provider.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/read_aloud/data/read_aloud_client.dart';
 import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
@@ -272,50 +270,20 @@ class _ProvidersPageState extends State<ProvidersPage> {
   }
 
   Future<void> _openAddProviderSheet({
-    String? initialTemplateId,
+    required DeviceConfig device,
     String? initialAbility,
   }) async {
-    final client = widget.providerSetupClient ?? getIt<ProviderSetupClient>();
-    final device = widget.device;
-    final tasks = _page?.tasks ?? const <ProviderPageTaskDto>[];
-    final cubit = ProviderSetupCubit(
-      client: client,
-      agent: device,
-      addFlow: true,
+    if (!mounted || widget.device.id != device.id) return;
+    if (!canOpenAddProvider(device, client: widget.providerSetupClient)) return;
+    await openAddProvider(
+      context,
+      device: device,
+      initialAbility: initialAbility ?? 'all',
+      client: widget.providerSetupClient,
+      tasks: _page?.tasks ?? const <ProviderPageTaskDto>[],
     );
-    try {
-      if (!mounted) return;
-      // Task 1277: the transcription row appears only when this Agent
-      // advertises selectTranscriptionSource; the send rides the existing
-      // dictation cubit for this device.
-      // Unregistered only in bare test harnesses; the app registers the
-      // store at startup. Absent advertisement reads as unsupported, and
-      // the dictation cubit (absent in those harnesses) is read only when
-      // the row it backs can actually appear.
-      final supportsSelection = getIt.isRegistered<DeviceCapabilitiesStore>()
-          ? getIt<DeviceCapabilitiesStore>().getForAgent(device.id).supportsDictationSourceSelection
-          : false;
-      final dictation = supportsSelection ? context.read<DictationCubit>() : null;
-      await showAddProviderSheet(
-        context: context,
-        cubit: cubit,
-        deviceName: device.name,
-        tasks: tasks,
-        initialTemplateId: initialTemplateId,
-        initialAbility: initialAbility,
-        supportsDictationSourceSelection: supportsSelection,
-        onUseTranscriptionSource: dictation == null
-            ? null
-            : (providerId, mode) => dictation.selectTranscriptionSource(
-                device: device,
-                providerId: providerId,
-                mode: mode,
-              ),
-      );
-    } finally {
-      await cubit.close();
-    }
-    if (mounted) await _load();
+    if (!mounted || widget.device.id != device.id) return;
+    await _load();
   }
 
   ProviderPageTaskDto? _taskFor(ProviderPageDto page, String ability) {
@@ -348,19 +316,23 @@ class _ProvidersPageState extends State<ProvidersPage> {
   Future<void> _openChatChangeSheet() async {
     final page = _page;
     if (page == null) return;
+    final device = widget.device;
     final chatTask = _taskFor(page, 'chat');
     final client = widget.providerSetupClient ?? getIt<ProviderSetupClient>();
     final changed = await showChatChangeSheet(
       context,
-      device: widget.device,
+      device: device,
       client: client,
       providers: _usableChatProviders(page),
       currentProviderId: chatTask?.providerInstanceId,
       currentModel: chatTask?.model,
       usageCubit: _usageCubit,
       deviceScope: _deviceScope,
+      onAddProvider: canOpenAddProvider(device, client: widget.providerSetupClient)
+          ? () => unawaited(_openAddProviderSheet(device: device, initialAbility: 'chat'))
+          : null,
     );
-    if (changed && mounted) await _load();
+    if (changed && mounted && widget.device.id == device.id) await _load();
   }
 
   Future<void> _openTranscriptionChangeSheet() async {
@@ -381,51 +353,50 @@ class _ProvidersPageState extends State<ProvidersPage> {
       pageClient: _pageClient,
       session: session,
       providers: page == null ? null : transcriptionProvidersForPage(page),
-      showGroqAddKey:
-          !_isOlderAgent &&
-          page != null &&
-          !page.providers.any((provider) => provider.templateId == 'groq'),
-      onAddGroqKey: () => unawaited(
-        _openAddProviderSheet(initialTemplateId: 'groq'),
-      ),
-      showDeepgramAddKey:
-          !_isOlderAgent &&
-          page != null &&
-          !page.providers.any((provider) => provider.templateId == 'deepgram'),
-      onAddDeepgramKey: () => unawaited(
-        _openAddProviderSheet(initialTemplateId: 'deepgram'),
-      ),
+      setupClient: widget.providerSetupClient,
+      onAddProvider: canOpenAddProvider(device, client: widget.providerSetupClient)
+          ? () => unawaited(_openAddProviderSheet(device: device, initialAbility: 'transcription'))
+          : null,
     );
     if (identical(_transcriptionSession, session)) _transcriptionSession = null;
     if (changed && mounted && widget.device.id == device.id) await _load();
   }
 
   Future<void> _openSearchChangeSheet() async {
+    final device = widget.device;
     final changed = await showSearchChangeSheet(
       context,
-      device: widget.device,
+      device: device,
       client: _settingsClient,
+      setupClient: widget.providerSetupClient,
+      isStillCurrent: () => mounted && widget.device.id == device.id,
+      onAddProvider: canOpenAddProvider(device, client: widget.providerSetupClient)
+          ? () => unawaited(_openAddProviderSheet(device: device, initialAbility: 'search'))
+          : null,
       // The window is opened from the Models and Providers page itself, so
       // its gear only closes it.
     );
-    if (changed && mounted) await _load();
+    if (changed && mounted && widget.device.id == device.id) await _load();
   }
 
   Future<void> _openImageGenerationChangeSheet() async {
+    final device = widget.device;
     final page = _page;
     final candidates = page?.imageCandidates ?? const <ProviderPageImageCandidateDto>[];
     final changed = await showImageGenerationChangeSheet(
       context,
-      device: widget.device,
+      device: device,
       client: _settingsClient,
       candidates: candidates,
       pageClient: _pageClient,
       usageCubit: _usageCubit ?? widget.usageCubit,
-      onAddProvider: () => unawaited(_openAddProviderSheet(initialAbility: 'image_generation')),
+      onAddProvider: canOpenAddProvider(device, client: widget.providerSetupClient)
+          ? () => unawaited(_openAddProviderSheet(device: device, initialAbility: 'image_generation'))
+          : null,
       // The window is opened from the Models and Providers page itself, so
       // its gear only closes it.
     );
-    if (changed && mounted) await _load();
+    if (changed && mounted && widget.device.id == device.id) await _load();
   }
 
   ReadAloudCubit? get _readAloudCubit => widget.readAloudCubit ?? context.read<ReadAloudCubit?>();
@@ -445,7 +416,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
       // A layout hint for opening the cached group, never the check mark.
       currentProviderId: task?.providerInstanceId ?? (task?.state == 'chosen' ? 'local' : ''),
       currentModel: task?.modelId ?? task?.model,
-      onAddProvider: () => unawaited(_openAddProviderSheet(initialAbility: 'read_aloud')),
+      onAddProvider: canOpenAddProvider(device, client: widget.providerSetupClient)
+          ? () => unawaited(_openAddProviderSheet(device: device, initialAbility: 'read_aloud'))
+          : null,
     );
     if (changed && mounted && widget.device.id == device.id) await _load();
   }
@@ -512,7 +485,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
           activeFilter: _activeFilter,
           availableFilters: filters,
           onFilterChanged: (filter) => setState(() => _activeFilter = filter),
-          onAddProvider: () => unawaited(_openAddProviderSheet(initialAbility: 'all')),
+          onAddProvider: widget.device.isOnline
+              ? () => unawaited(_openAddProviderSheet(device: widget.device, initialAbility: 'all'))
+              : null,
           onModels: () => unawaited(_openSanadModelsPage()),
           onManage: (provider) => unawaited(_openProviderManage(provider)),
         ),

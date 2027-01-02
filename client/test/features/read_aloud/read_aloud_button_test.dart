@@ -1417,6 +1417,7 @@ void main() {
     expect(tester.getSemantics(button).getSemanticsData().hasAction(SemanticsAction.longPress), isTrue);
     await longPress(tester);
     expect(voiceSheet, findsOneWidget);
+    expect(find.byKey(ModelsChangeKeys.readAloudAddProvider), findsNothing);
     expect(find.byKey(ModelsChangeKeys.readAloudModel('eghelper')), findsOneWidget);
     expect(agent.speaks, isEmpty);
     expect(tooltip(tester), 'Read aloud');

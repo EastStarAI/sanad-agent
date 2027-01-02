@@ -521,7 +521,7 @@ class ModelsProvidersSection extends StatelessWidget {
   final String activeFilter;
   final List<String> availableFilters;
   final ValueChanged<String> onFilterChanged;
-  final VoidCallback onAddProvider;
+  final VoidCallback? onAddProvider;
   final VoidCallback onModels;
   final ValueChanged<ProviderPageProviderDto> onManage;
 
@@ -587,7 +587,7 @@ class ModelsProvidersSection extends StatelessWidget {
         Row(
           children: [
             Expanded(child: sectionTitle),
-            addButton,
+            if (onAddProvider != null) addButton,
           ],
         ),
         const SizedBox(height: 12),

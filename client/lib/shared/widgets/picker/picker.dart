@@ -4,6 +4,7 @@
 /// Feature-free: callers pass slots and callbacks in.
 library;
 
+export 'picker_add_provider_row.dart';
 export 'picker_expand_toggle.dart';
 export 'picker_group.dart';
 export 'picker_provider_header.dart';

@@ -581,6 +581,18 @@ one sticky provider header, one group box and one row:
   `semanticsLabel` alone). Rows are at least 44 high; long titles wrap
   rather than being cut, and Latin names keep their order inside Arabic
   text.
+- `PickerAddProviderRow` — the one shared **Add provider** row at the
+  bottom of a picker window (voice, transcription, chat model, search):
+  a single-row group with the add mark and localized label, shown only
+  while the window's bound device is connected and the app exposes a
+  `ProviderSetupClient`. Tapping it closes the picker and opens the
+  shared Add provider flow on that window's ability filter for the same
+  device. Chat, search, and transcription check the picker still belongs to
+  that device and account at the tap, then close and open in the same step.
+  Absence of the client, an offline device, an older Agent that
+  cannot choose a transcription source, or a window without it shows no
+  row. Image generation keeps its existing **Add a provider** action under
+  the same visibility gate.
 - `PickerUsageRing` — the usage ring, orange from 70% used and red from
   90%, with tap-to-reveal details.
 
@@ -594,7 +606,9 @@ paid-or-free line — subscription, your key, or the unavailable reason; a
 provider with no model is one plain row with its icon), and one plain row
 per search provider (DuckDuckGo free without a key, Serper with its
 key-saved or needs-key line, the inline Serper key editor under its row,
-and the managed-externally state disabling entry). Both windows open at
+and the managed-externally state disabling entry; the search window also
+carries the shared Add provider row on its `search` filter while the
+device is connected and a setup client is available). Both windows open at
 once on the last answer read for that device in this run — held by
 `DeviceSettingsClient`/`ProviderPageClient` per device, never by the
 widget, and dropped when its device leaves the inventory or the account
@@ -606,8 +620,10 @@ windows leads to the Models and Providers page of this device, and opened
 from that page itself it only closes the window. The read-aloud voice
 window also uses these parts: one glass window with search, provider
 groups, model rows and nested voice rows, showing the last list read for
-the device before the quiet refresh. Remaining windows keep their existing
-code paths until their own tasks switch them over.
+the device before the quiet refresh. The chat, voice, transcription and
+search windows place the shared Add provider row at the bottom of their
+list; image generation keeps its existing **Add a provider** action under
+the same visibility gate.
 
 ### The chat model window
 
@@ -655,7 +671,11 @@ keys (`models_change_sheet_chat`, `models_change_close`,
 `models_change_search_field`, `models_change_retry`, `models_change_error`,
 `models_change_no_providers`, `ModelsChangeKeys.option` / `.group`), and the
 conversation window keeps `model_picker_*`, `model_option_*`,
-`recent_model_option_*` and `model_picker_load_more_*`.
+`recent_model_option_*` and `model_picker_load_more_*`. The shared Add
+provider row sits at the bottom of the list, remains visible in the empty
+and no-match search states, never joins the keyboard model list (so Enter
+never selects it), and opens the Add provider flow on the `chat` filter for
+the same bound device; it is hidden while the bound device is offline.
 
 Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
@@ -682,13 +702,20 @@ Transcription uses one shared glass picker window — opened by a mic
 long-press, a first-use press, transcription **Change**, or the built-in
 Sanad row's **Models** action. It lists the local Sanad models under a
 Sanad provider heading (audio never leaves the device) and, on an Agent
-that can choose the source, a **With your key** section: one provider
+that can choose the source when it has a connected provider or the Add
+provider row, a **With your key** section: one provider
 heading with its icon and count per connected provider usable for
 transcription, each row showing how the text arrives (batch or while
 speaking), and the check on the chosen provider heading and row. No
 cloud chip, place label, or brand icon before a model appears; Sanad is
-a provider heading like the others. Groq or Deepgram without a connection
-offer **Add key** into the Add provider flow for that provider. Pressing
+a provider heading like the others. On that source-selecting Agent one
+shared **Add provider** row sits at the bottom of the list and opens the
+Add provider flow on the `transcription` filter for the same device,
+whether or not Groq or Deepgram is already connected; it is hidden when
+the device is offline or the app has no setup client, and the **With your
+key** heading and cloud cost note appear only when a provider row or the
+button shows; an older Agent that cannot choose a source shows no such
+row. Pressing
 a provider row chooses it and closes on confirmation; pressing a Sanad
 model goes back to the internal model. A first-use press that confirms a
 choice continues straight into recording. The window re-reads on open and
@@ -740,7 +767,8 @@ change). **Manage**
 opens the provider manage page for that instance, **Models** opens the
 transcription picker, **Relink** a sign-in that needs auth, and **Complete** an
 unfinished setup: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here). When an account's usage reports that sign-in is required, its connection card shows red **Sign-in ended** with **Relink** and no green Connected mark, even if the stored instance is ready. A stored state of `needs_auth` on its own still shows **Sign in required**, and API-key connections never show **Sign-in ended**; the usage panel then keeps its message without a second reconnect button, a confirmed relink returns the card to **Connected**, and displaying the ended sign-in never changes the stored instance status; the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice, where a failed test shows as one short amber line carrying the reason alone in place of the green success line; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**
-opens the three-step Add provider surface even when instances exist: the same
+opens the three-step Add provider surface even when instances exist, and is hidden
+while the inspected device is offline. It opens the same
 shared bottom sheet as the other phone picker windows on phone (frame, drag,
 height cap and scrolling inside) and a small centered window on desktop. For
 the same device it opens at once with the remembered template list and
