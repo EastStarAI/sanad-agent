@@ -623,6 +623,7 @@ Future<void> _openSheet(
   bool supportsDictationSourceSelection = false,
   Future<bool> Function(String providerInstanceId, String mode)? onUseTranscriptionSource,
   String? initialAbility,
+  String? initialTemplateId,
   DeviceConfig? device,
 }) async {
   tester.view.physicalSize = Size(width, height);
@@ -656,6 +657,7 @@ Future<void> _openSheet(
                     cubit: cubit,
                     deviceName: 'Mac',
                     tasks: tasks,
+                    initialTemplateId: initialTemplateId,
                     initialAbility: initialAbility,
                     supportsDictationSourceSelection: supportsDictationSourceSelection,
                     onUseTranscriptionSource: onUseTranscriptionSource,
@@ -2483,6 +2485,86 @@ void main() {
       expect(backFake.removedIds, ['inst-1']);
       expect(backFake.instances, isEmpty);
     });
+
+    Future<void> expectPullDoesNotRise(
+      WidgetTester tester, {
+      int frames = 20,
+    }) async {
+      final sheet = find.byKey(const Key('add_provider_sheet'));
+      if (sheet.evaluate().isEmpty) return;
+      var previous = tester.getTopLeft(sheet).dy;
+      for (var i = 0; i < frames; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (sheet.evaluate().isEmpty) return;
+        final y = tester.getTopLeft(sheet).dy;
+        expect(
+          y,
+          greaterThanOrEqualTo(previous - 0.01),
+          reason: 'sheet rose from $previous to $y at frame $i',
+        );
+        previous = y;
+      }
+    }
+
+    testWidgets('pull-down on a protected attempt never rises while cleanup closes it', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient();
+      await _openSheet(tester, fake: fake);
+      await _openPick(tester, 'openai-codex');
+      expect(fake.instances, hasLength(1));
+      final gate = Completer<void>();
+      fake.firstRemoveGate = gate;
+      final sheet = find.byKey(const Key('add_provider_sheet'));
+      await tester.fling(
+        find.byKey(const Key('add_provider_header_title')),
+        const Offset(0, 600),
+        1200,
+      );
+      expect(sheet, findsOneWidget);
+      await expectPullDoesNotRise(tester, frames: 10);
+      gate.complete();
+      await expectPullDoesNotRise(tester, frames: 30);
+      await _wait(tester, steps: 12);
+      expect(sheet, findsNothing);
+      expect(fake.removedIds, ['inst-1']);
+      expect(fake.instances, isEmpty);
+    });
+
+    testWidgets('pull-down on the list step closes like the other picker windows', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient();
+      await _openSheet(tester, fake: fake);
+      final sheet = find.byKey(const Key('add_provider_sheet'));
+      await tester.fling(
+        find.byKey(const Key('add_provider_header_title')),
+        const Offset(0, 600),
+        1200,
+      );
+      await expectPullDoesNotRise(tester, frames: 30);
+      await _wait(tester, steps: 12);
+      expect(sheet, findsNothing);
+      expect(fake.removedIds, isEmpty);
+    });
+
+    testWidgets('returning to the list removes the dismiss guard', (tester) async {
+      final fake = _AddFakeClient();
+      await _openSheet(tester, fake: fake);
+      await _openPick(tester, 'groq');
+      await _tap(tester, find.byKey(const Key('add_provider_back')));
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+      final sheet = find.byKey(const Key('add_provider_sheet'));
+      await tester.fling(
+        find.byKey(const Key('add_provider_header_title')),
+        const Offset(0, 600),
+        1200,
+      );
+      await expectPullDoesNotRise(tester, frames: 30);
+      await _wait(tester, steps: 12);
+      expect(sheet, findsNothing);
+      expect(fake.removedIds, isEmpty);
+    });
   });
 
   group('first open caches templates and connections per device (1477)', () {
@@ -2524,6 +2606,41 @@ void main() {
       await _wait(tester, steps: 12);
       expect(find.textContaining('You have 2 accounts'), findsNothing);
       expect(find.textContaining('Already added'), findsNothing);
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+    });
+
+    testWidgets('a second opening with an initial template opens it from the remembered list', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient(
+        instances: [_instance(id: 'g1', templateId: 'groq', displayName: 'Groq')],
+      );
+      await _openSheet(tester, fake: fake);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      await _openSheet(tester, fake: fake, initialTemplateId: 'groq');
+      expect(find.byKey(const Key('add_provider_api_key_field')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsNothing);
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+    });
+
+    testWidgets('a second opening with an initial template opens it when the refresh fails', (
+      tester,
+    ) async {
+      final fake = _AddFakeClient(
+        instances: [_instance(id: 'g1', templateId: 'groq', displayName: 'Groq')],
+      );
+      await _openSheet(tester, fake: fake);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('add_provider_close')));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      fake.templatesError = StateError('offline');
+      await _openSheet(tester, fake: fake, initialTemplateId: 'groq');
+      expect(find.byKey(const Key('add_provider_api_key_field')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsNothing);
       await _tap(tester, find.byKey(const Key('add_provider_close')));
     });
 

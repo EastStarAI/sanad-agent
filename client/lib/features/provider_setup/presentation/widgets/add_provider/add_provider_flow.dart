@@ -101,6 +101,9 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   bool _deleteFailed = false;
   bool _doneFailed = false;
   bool _guardScheduled = false;
+  bool _initialFrameScheduled = false;
+  bool _pulledDown = false;
+  bool _leaving = false;
   ModalRoute<dynamic>? _dismissRoute;
   LocalHistoryEntry? _dismissGuard;
   Future<void>? _commitInFlight;
@@ -120,11 +123,15 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _dismissRoute = ModalRoute.of(context);
-    if (_dismissGuard == null && !_guardScheduled) {
-      _guardScheduled = true;
+    if (!_initialFrameScheduled) {
+      _initialFrameScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _guardScheduled = false;
-        if (mounted) _armDismissGuard();
+        if (!mounted) return;
+        // The remembered snapshot is emitted from load() in initState before
+        // the BlocConsumer listens, so apply the initial template once to the
+        // state already present after the first frame too.
+        _applyInitialTemplate(widget.cubit.state);
+        _syncDismissGuard();
       });
     }
   }
@@ -137,12 +144,52 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     super.dispose();
   }
 
+  bool get _hasDismissProtection =>
+      !_leaving &&
+      (_template != null ||
+          _deleteFailed ||
+          _commitInFlight != null ||
+          widget.cubit.state.provisionalInstanceId != null);
+
+  void _syncDismissGuard() {
+    if (!mounted) return;
+    if (_hasDismissProtection) {
+      _armDismissGuard();
+    } else {
+      _disarmDismissGuard();
+    }
+  }
+
+  void _scheduleGuardSync() {
+    if (_guardScheduled) return;
+    _guardScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _guardScheduled = false;
+      if (mounted) _syncDismissGuard();
+    });
+  }
+
+  void _disarmDismissGuard() {
+    final guard = _dismissGuard;
+    _dismissGuard = null;
+    if (guard != null) guard.remove();
+  }
+
+  void _bringSheetBack() {
+    _pulledDown = false;
+    // ignore: invalid_use_of_protected_member
+    final controller = _dismissRoute?.controller;
+    if (controller == null) return;
+    if (controller.value < 1.0) controller.forward();
+  }
+
   /// One local history entry stands between the route and every dismissal way
   /// (pull-down, barrier tap, system back) so all of them run `_close` instead
   /// of popping the sheet directly; a drag closes through `Navigator.pop`,
   /// which bypasses `PopScope`, so the route itself refuses the pop into here.
+  /// It is armed only while there is an attempt or commit to protect.
   void _armDismissGuard() {
-    if (!mounted || _dismissGuard != null) return;
+    if (!mounted || _dismissGuard != null || !_hasDismissProtection) return;
     final route = _dismissRoute ??= ModalRoute.of(context);
     if (route == null) return;
     late final LocalHistoryEntry entry;
@@ -151,11 +198,12 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       onRemove: () {
         if (!identical(_dismissGuard, entry)) return;
         _dismissGuard = null;
+        _pulledDown = true;
         // A sheet drag has already flung its route animation down before it
-        // asks to pop; a refused pop must bring the sheet back until the close
-        // path allows the real dismissal.
-        // ignore: invalid_use_of_protected_member
-        route.controller?.forward();
+        // asks to pop. Bring it back only when the close path must keep the
+        // sheet open (a commit is running, or cleanup later fails); a
+        // successful close lets the drag finish going down without a bounce.
+        if (_commitInFlight != null) _bringSheetBack();
         unawaited(_close());
       },
     );
@@ -164,26 +212,32 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   }
 
   void _releaseGuardAndLeave() {
-    final guard = _dismissGuard;
-    _dismissGuard = null;
-    if (guard != null) guard.remove();
+    _leaving = true;
+    _pulledDown = false;
+    _disarmDismissGuard();
     WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
   }
 
-  void _onStateChanged(BuildContext context, ProviderSetupState next) {
+  void _applyInitialTemplate(ProviderSetupState state) {
     final initialId = widget.initialTemplateId;
-    if (!_initialTemplatePicked && initialId != null && _template == null) {
-      for (final template in next.templates) {
-        if (template.name == initialId) {
-          _initialTemplatePicked = true;
-          _pickTemplate(template);
-          break;
-        }
+    if (_initialTemplatePicked || initialId == null || _template != null) {
+      return;
+    }
+    for (final template in state.templates) {
+      if (template.name == initialId) {
+        _initialTemplatePicked = true;
+        _pickTemplate(template);
+        break;
       }
     }
+  }
+
+  void _onStateChanged(BuildContext context, ProviderSetupState next) {
+    _applyInitialTemplate(next);
     if (next.provisionalDeleteFailed && !_deleteFailed && mounted) {
       setState(() => _deleteFailed = true);
     }
+    _scheduleGuardSync();
     if (next.status != ProviderSetupStatus.modelSelection) return;
     if (next.modelDiscoveryStatus == ModelDiscoveryStatus.failed ||
         next.modelDiscoveryStatus == ModelDiscoveryStatus.manual) {
@@ -211,6 +265,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       _doneFailed = false;
     });
     widget.onPickStepChanged?.call(false);
+    _scheduleGuardSync();
     final cubit = widget.cubit;
     cubit.clearVerificationError();
     cubit.selectTemplate(template);
@@ -254,16 +309,20 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       _doneFailed = false;
     });
     widget.onPickStepChanged?.call(true);
+    _syncDismissGuard();
   }
 
   Future<void> _close() async {
     if (_closing) return;
     _closing = true;
-    _armDismissGuard();
+    _syncDismissGuard();
     // A running commit (Use or Done) settles first; success keeps the
     // provider, its key and the assignment.
     final commit = _commitInFlight;
-    if (commit != null) await commit;
+    if (commit != null) {
+      if (_pulledDown) _bringSheetBack();
+      await commit;
+    }
     if (!mounted) return;
     if (_completed || _usedChat || _usedTranscription) {
       _releaseGuardAndLeave();
@@ -273,8 +332,9 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     if (!mounted) return;
     if (!ok) {
       _closing = false;
+      if (_pulledDown) _bringSheetBack();
       setState(() => _deleteFailed = true);
-      _armDismissGuard();
+      _syncDismissGuard();
       return;
     }
     _releaseGuardAndLeave();
