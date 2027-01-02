@@ -1537,6 +1537,68 @@ void main() {
       );
     });
 
+    testWidgets('a sample is asked in a language the voice lists (task 1482)', (tester) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      client.voicesByModel['gemini-1|flash-lite'] = [
+        {
+          'id': 'Autumn',
+          'name': 'Autumn',
+          'languages': ['en'],
+        },
+        {
+          'id': 'Noura',
+          'name': 'Noura',
+          'languages': ['ar-SA', 'ar'],
+        },
+        {
+          'id': 'Mona',
+          'name': 'Mona',
+          'languages': ['Egyptian'],
+        },
+        {'id': 'Puck', 'name': 'Puck', 'language': 'en'},
+      ];
+      await _pumpPage(tester, locale: const Locale('ar'), client: client);
+      await _openReadAloud(tester);
+      for (final (voice, language) in [('Autumn', 'en'), ('Noura', 'ar'), ('Mona', 'ar'), ('Puck', 'en')]) {
+        await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample(voice)));
+        await _frames(tester);
+        expect(_lastSample(client)['language'], language, reason: voice);
+        await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample(voice)));
+        await _frames(tester);
+      }
+    });
+
+    testWidgets('in an English app a multilingual voice is asked in English, an Arabic-only voice in Arabic', (
+      tester,
+    ) async {
+      final client = _FakeReadAloudClient(
+        FakeSanadSocketService(hardwareId: 'client')..setConnected(true),
+      );
+      client.voicesByModel['gemini-1|flash-lite'] = [
+        {
+          'id': 'Kore',
+          'name': 'Kore',
+          'languages': ['ar-EG', 'ar', 'en'],
+        },
+        {
+          'id': 'Noura',
+          'name': 'Noura',
+          'languages': ['ar-SA'],
+        },
+      ];
+      await _pumpPage(tester, locale: const Locale('en'), client: client);
+      await _openReadAloud(tester);
+      for (final (voice, language) in [('Kore', 'en'), ('Noura', 'ar')]) {
+        await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample(voice)));
+        await _frames(tester);
+        expect(_lastSample(client)['language'], language, reason: voice);
+        await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample(voice)));
+        await _frames(tester);
+      }
+    });
+
     testWidgets('another sample stops the first; closing the window stops it too', (tester) async {
       final h = await _pumpPage(tester);
       await _openReadAloud(tester);

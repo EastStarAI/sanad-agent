@@ -579,8 +579,9 @@ so no Gateway change is needed.
   because options never asks the account). It reads disk and the provider runtime only,
   never the network.
 - **`read_aloud.voices`** `{provider_id, model}` (`provider_id: local` or a
-  connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`
-  and `gender` only when the source states it. A fixed catalog answers locally
+  connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`,
+  `gender` only when the source states it, and `languages` (every
+  provider-stated token) only when the source states any. A fixed catalog answers locally
   for the requested model;
   an account provider performs the binding's bounded voice-list GET (the only
   command beside select that may await that list). Refusals: `invalid_request`,
@@ -751,8 +752,11 @@ Models row after a pick; the long press re-reads `read_aloud.state_result`.
 - **Notes and samples.** The cloud note (no price; omitted when there is no
   cloud provider) and the sample cost are the last lines of the list, after
   the Add provider row; only the blocked reason and select/sample action
-  errors pin under the list, so they are never hidden off-screen. Sample rules stay as above: one `read_aloud.sample` in the
-  interface language through the one app-scoped `ReadAloudCubit` and
+  errors pin under the list, so they are never hidden off-screen. Sample rules stay as above: one `read_aloud.sample`
+  in a language the voice lists — the interface language when the voice
+  lists it (or lists none), otherwise Arabic or English, whichever it
+  lists, with tags such as `ar-SA` and names such as `Egyptian` understood
+  (`readAloudSampleLanguage` in `read_aloud_catalogue.dart`) — through the one app-scoped `ReadAloudCubit` and
   `ReadAloudPlayer`; busy microphone and live reading refusals are localized;
   one press plays one sample; another sample, closing the window or leaving
   stops it; the local provider shows no cost note.
@@ -982,10 +986,20 @@ binding's key check. No live or paid request was made; fixtures only.
   strictly: RIFF/WAVE, a `fmt ` chunk of PCM (format 1), mono, 16-bit, 24 kHz
   — any other container, channel count, bit depth or sample rate is a clear
   `failed` before any sound — then the `data` chunk is streamed without a
-  resampler, unknown chunks are skipped with their pad byte, and an unfinished
-  RIFF container (including any trailing chunks) or a chunk outside its
-  declared boundary fails. The offline fixture is
-  `agent/test/tts/fixtures/groq_orpheus.wav`. **Long sentences:** the Agent
+  resampler and unknown chunks are skipped with their pad byte. Finite
+  declared sizes stay strict: a chunk outside its RIFF boundary, or a data
+  chunk that does not reach its declared length, fails. Groq's live answer
+  is streamed, though (proven live, task 1482): its RIFF size and its data
+  size are `0xFFFFFFFF`, meaning "until the answer ends", so PCM is emitted
+  as it arrives and an unbounded RIFF may equally carry a finite data
+  chunk. Completeness then rests on the complete HTTP frame the binding
+  requires (Content-Length reached or the chunked ending): a connection
+  cut mid-chunk still fails and is never kept as a complete sample, and the
+  decoder additionally demands the data chunk seen, at least one whole
+  sample and an even byte count. Any other chunk carrying `0xFFFFFFFF`
+  stays refused. The offline fixtures are
+  `agent/test/tts/fixtures/groq_orpheus.wav` and the cut real streamed
+  answer `agent/test/tts/fixtures/groq_streamed.wav`. **Long sentences:** the Agent
   splits a 201–250 character Client sentence at whitespace into two parts of
   at most 200 characters. It starts the second POST only after a complete
   first WAV and HTTP frame. Stop aborts the current POST and prevents any
