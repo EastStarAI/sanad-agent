@@ -37,6 +37,7 @@ Future<bool> showChatChangeSheet(
   String? currentModel,
   ProviderUsageCubit? usageCubit,
   ValueListenable<DeviceConfig>? deviceScope,
+  VoidCallback? onAddProvider,
 }) async {
   final changed = await showPickerWindow<bool>(
     context,
@@ -48,6 +49,7 @@ Future<bool> showChatChangeSheet(
       currentModel: currentModel,
       usageCubit: usageCubit,
       deviceScope: deviceScope,
+      onAddProvider: onAddProvider,
       isSheet: isSheet,
     ),
   );
@@ -64,6 +66,7 @@ class _ChatChangeSheet extends StatefulWidget {
     required this.usageCubit,
     required this.deviceScope,
     required this.isSheet,
+    this.onAddProvider,
   });
 
   final DeviceConfig device;
@@ -73,6 +76,7 @@ class _ChatChangeSheet extends StatefulWidget {
   final String? currentModel;
   final ProviderUsageCubit? usageCubit;
   final ValueListenable<DeviceConfig>? deviceScope;
+  final VoidCallback? onAddProvider;
   final bool isSheet;
 
   @override
@@ -122,6 +126,7 @@ class _ChatChangeSheetState extends State<_ChatChangeSheet> {
       client: widget.client,
       usageCubit: widget.usageCubit,
       deviceScope: widget.deviceScope,
+      onAddProvider: widget.onAddProvider,
       isSheet: widget.isSheet,
       openedFromProviderSettings: true,
       activeProviderId: widget.currentProviderId,

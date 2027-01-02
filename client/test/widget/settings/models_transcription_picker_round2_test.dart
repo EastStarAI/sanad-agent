@@ -589,6 +589,9 @@ void main() {
     await tester.pump();
     await tester.pump();
 
+    final l10n = AppLocalizations.of(tester.element(find.byKey(ModelsChangeKeys.transcriptionSheet)))!;
     expect(find.byKey(ModelsChangeKeys.transcriptionAddProvider), findsNothing);
+    expect(find.text(l10n.modelsChangeWithYourKey), findsNothing);
+    expect(find.text(l10n.modelsChangeTranscriptionCloudNote), findsNothing);
   });
 }

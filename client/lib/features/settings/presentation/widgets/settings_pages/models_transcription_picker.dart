@@ -40,6 +40,7 @@ Future<bool> showTranscriptionPicker(
   bool fromSettings = false,
   List<ProviderPageProviderDto>? providers,
   ProviderSetupClient? setupClient,
+  VoidCallback? onAddProvider,
   ProviderPageClient? pageClient,
   TranscriptionPickerSession? session,
 }) async {
@@ -53,6 +54,7 @@ Future<bool> showTranscriptionPicker(
       fromSettings: fromSettings,
       providers: providers,
       setupClient: setupClient,
+      onAddProvider: onAddProvider,
       pageClient: pageClient,
       session: session,
     ),
@@ -71,6 +73,7 @@ class TranscriptionPicker extends StatefulWidget {
     this.fromSettings = false,
     this.providers,
     this.setupClient,
+    this.onAddProvider,
     this.pageClient,
     this.session,
   });
@@ -87,6 +90,11 @@ class TranscriptionPicker extends StatefulWidget {
   /// The injected setup client; null resolves the registered one for the
   /// shared Add provider row.
   final ProviderSetupClient? setupClient;
+
+  /// Opener-owned Add provider action (the Models and Providers page routes it
+  /// through its own flow so the page re-reads with its tasks); null opens the
+  /// shared flow directly.
+  final VoidCallback? onAddProvider;
 
   /// Per-device provider-page cache/boundary; defaults to the registered one.
   final ProviderPageClient? pageClient;
@@ -475,6 +483,12 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
 
   void _addProvider() {
     if (!_ownership.ensureActive() || _closed) return;
+    final callback = widget.onAddProvider;
+    if (callback != null) {
+      _popPicker(false);
+      WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+      return;
+    }
     unawaited(
       openAddProvider(
         context,
@@ -593,7 +607,10 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       ? l10n.modelsChangeTranscriptionStreaming
       : l10n.modelsChangeTranscriptionBatch;
 
-  bool _hasCloudGroups(bool cloudSupported) => cloudSupported;
+  bool _hasCloudGroups(bool cloudSupported) =>
+      cloudSupported &&
+      (_providers.isNotEmpty ||
+          canOpenAddProvider(widget.device, client: widget.setupClient));
 
   List<Widget> _groupSlivers(
     BuildContext context,

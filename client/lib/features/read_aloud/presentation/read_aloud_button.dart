@@ -97,7 +97,9 @@ class ReadAloudButton extends StatelessWidget {
       currentProviderId: choice?.providerId ?? '',
       currentModel: choice?.model,
       currentVoice: choice?.voice,
-      onAddProvider: () => unawaited(_openAddProvider(context, device)),
+      onAddProvider: canOpenAddProvider(device)
+          ? () => unawaited(_openAddProvider(context, device))
+          : null,
     );
     // Learn what the sheet stored, so the next reading speaks it.
     if (changed && context.mounted) await cubit.refreshChoice(device);

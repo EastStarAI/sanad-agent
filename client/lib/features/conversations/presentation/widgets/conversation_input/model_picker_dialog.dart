@@ -105,6 +105,7 @@ class ModelPickerDialog extends StatefulWidget {
     this.openedFromProviderSettings = false,
     this.client,
     this.usageCubit,
+    this.onAddProvider,
     this.title,
     this.searchHint,
     this.chosenSubtitle,
@@ -140,6 +141,11 @@ class ModelPickerDialog extends StatefulWidget {
   final ProviderSetupClient? client;
 
   final ProviderUsageCubit? usageCubit;
+
+  /// Opener-owned Add provider action (the Settings chat sheet routes it
+  /// through the Models and Providers page so the page re-reads); null opens
+  /// the shared flow directly.
+  final VoidCallback? onAddProvider;
 
   final String? title;
   final String? searchHint;
@@ -428,6 +434,15 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   bool get _canAddProvider => canOpenAddProvider(_boundAgent, client: widget.client);
 
   void _addProvider() {
+    final callback = widget.onAddProvider;
+    if (callback != null) {
+      final route = _route ?? ModalRoute.of(context);
+      if (route != null && route.isCurrent) {
+        Navigator.of(context).pop();
+        WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+      }
+      return;
+    }
     unawaited(
       openAddProvider(
         context,

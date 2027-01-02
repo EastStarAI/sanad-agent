@@ -25,6 +25,7 @@ Future<bool> showSearchChangeSheet(
   required DeviceConfig device,
   required DeviceSettingsClient client,
   ProviderSetupClient? setupClient,
+  VoidCallback? onAddProvider,
   VoidCallback? onOpenDeviceSettings,
 }) async {
   final changed = await showPickerWindow<bool>(
@@ -35,6 +36,7 @@ Future<bool> showSearchChangeSheet(
         device: device,
         client: client,
         setupClient: setupClient,
+        onAddProvider: onAddProvider,
         isSheet: isSheet,
         onOpenDeviceSettings: onOpenDeviceSettings,
       ),
@@ -48,6 +50,7 @@ class _SearchPicker extends StatefulWidget {
     required this.device,
     required this.client,
     required this.setupClient,
+    required this.onAddProvider,
     required this.isSheet,
     required this.onOpenDeviceSettings,
   });
@@ -55,6 +58,7 @@ class _SearchPicker extends StatefulWidget {
   final DeviceConfig device;
   final DeviceSettingsClient client;
   final ProviderSetupClient? setupClient;
+  final VoidCallback? onAddProvider;
   final bool isSheet;
   final VoidCallback? onOpenDeviceSettings;
 
@@ -190,6 +194,14 @@ class _SearchPickerState extends State<_SearchPicker> {
   }
 
   void _addProvider() {
+    final callback = widget.onAddProvider;
+    if (callback != null) {
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isCurrent) return;
+      Navigator.of(context).pop();
+      WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+      return;
+    }
     unawaited(
       openAddProvider(
         context,

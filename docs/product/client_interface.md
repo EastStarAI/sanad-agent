@@ -589,7 +589,8 @@ one sticky provider header, one group box and one row:
   shared Add provider flow on that window's ability filter for the same
   device; absence of the client, an offline device, an older Agent that
   cannot choose a transcription source, or a window without it shows no
-  row. Image generation keeps its existing **Add a provider** action.
+  row. Image generation keeps its existing **Add a provider** action under
+  the same visibility gate.
 - `PickerUsageRing` — the usage ring, orange from 70% used and red from
   90%, with tap-to-reveal details.
 
@@ -619,7 +620,8 @@ window also uses these parts: one glass window with search, provider
 groups, model rows and nested voice rows, showing the last list read for
 the device before the quiet refresh. The chat, voice, transcription and
 search windows place the shared Add provider row at the bottom of their
-list; image generation keeps its existing **Add a provider** action.
+list; image generation keeps its existing **Add a provider** action under
+the same visibility gate.
 
 ### The chat model window
 
@@ -698,7 +700,8 @@ Transcription uses one shared glass picker window — opened by a mic
 long-press, a first-use press, transcription **Change**, or the built-in
 Sanad row's **Models** action. It lists the local Sanad models under a
 Sanad provider heading (audio never leaves the device) and, on an Agent
-that can choose the source, a **With your key** section: one provider
+that can choose the source when it has a connected provider or the Add
+provider row, a **With your key** section: one provider
 heading with its icon and count per connected provider usable for
 transcription, each row showing how the text arrives (batch or while
 speaking), and the check on the chosen provider heading and row. No
@@ -706,8 +709,11 @@ cloud chip, place label, or brand icon before a model appears; Sanad is
 a provider heading like the others. On that source-selecting Agent one
 shared **Add provider** row sits at the bottom of the list and opens the
 Add provider flow on the `transcription` filter for the same device,
-whether or not Groq or Deepgram is already connected; an older Agent that
-cannot choose a source shows no such row. Pressing
+whether or not Groq or Deepgram is already connected; it is hidden when
+the device is offline or the app has no setup client, and the **With your
+key** heading and cloud cost note appear only when a provider row or the
+button shows; an older Agent that cannot choose a source shows no such
+row. Pressing
 a provider row chooses it and closes on confirmation; pressing a Sanad
 model goes back to the internal model. A first-use press that confirms a
 choice continues straight into recording. The window re-reads on open and

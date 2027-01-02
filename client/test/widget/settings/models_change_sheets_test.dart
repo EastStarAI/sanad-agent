@@ -2378,7 +2378,7 @@ void main() {
         ),
         findsNothing,
       );
-      expect(find.byKey(ModelsChangeKeys.imageAddProvider), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.imageAddProvider), findsNothing);
 
       await tester.tap(find.byKey(ModelsChangeKeys.imageOption('openai-1')));
       await _frames(tester);
@@ -2536,7 +2536,7 @@ void main() {
       final action = find.byKey(ModelsPageKeys.taskAction('image_generation'));
       expect(find.descendant(of: action, matching: find.text(l10n.modelsActionChoose)), findsOneWidget);
       await _openImageGeneration(tester);
-      expect(find.byKey(ModelsChangeKeys.imageAddProvider), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.imageAddProvider), findsNothing);
       expect(
         find.descendant(
           of: find.byKey(ModelsChangeKeys.sheet('image_generation')),
