@@ -8,6 +8,7 @@ import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
@@ -15,6 +16,7 @@ import 'package:sanad_client/features/settings/presentation/widgets/settings_pag
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import '../../helpers/pump_app.dart';
 import 'support/models_page_fixtures.dart';
@@ -460,6 +462,37 @@ void main() {
     ]);
   });
 
+  testWidgets('the loaded page does not offer a dead Add provider action offline', (tester) async {
+    final device = DeviceConfig(id: modelsPageDevice.id, name: modelsPageDevice.name, isOnline: true);
+    final pageClient = ProviderPageClient(FakeModelsCommands(response: modelsPayload(page: pageJson())));
+    final settingsClient = FakeModelsSettings();
+    final setupClient = FakeProviderSetup(templates: providerTemplates(), instances: instanceJsons());
+    tester.view.physicalSize = const Size(1400, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    Future<void> showPage(DeviceConfig device) async {
+      await pumpTestApp(
+        tester,
+        child: ProvidersPage(
+          device: device,
+          pageClient: pageClient,
+          settingsClient: settingsClient,
+          providerSetupClient: setupClient,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await showPage(device);
+    expect(find.byKey(ModelsPageKeys.addProvider), findsOneWidget);
+    await showPage(device.copyWith(isOnline: false));
+    expect(find.byKey(ModelsPageKeys.providersCard), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.addProvider), findsNothing);
+    await showPage(device);
+    expect(find.byKey(ModelsPageKeys.addProvider), findsOneWidget);
+  });
+
   testWidgets('search row shows today provider and Change opens search sheet', (
     tester,
   ) async {
@@ -612,6 +645,94 @@ void main() {
     expect(
       find.byKey(const Key('add_provider_pick_row_opencode-go')),
       findsOneWidget,
+    );
+  });
+
+  testWidgets('a page picker opens one Add flow with the page tasks and reloads when it closes', (
+    tester,
+  ) async {
+    final dictation = modelsDictation();
+    final setup = FakeProviderSetup(
+      templates: providerTemplates(),
+      instances: instanceJsons(),
+      snapshot: ModelCacheSnapshotDto.fromJson(const {
+        'instances': [
+          {
+            'id': 'go',
+            'display_name': 'OpenCode Go',
+            'status': 'ready',
+            'is_default': true,
+            'cache_status': 'fetched',
+            'models': [
+              {'id': 'kimi-k2.7-code'},
+            ],
+          },
+        ],
+        'recent': [],
+      }),
+    );
+    final result = await pumpModelsPage(
+      tester,
+      setup: setup,
+      dictation: dictation.cubit,
+    );
+    final expectedTaskCount = (pageJson()['tasks'] as List).length;
+    int pageReads() => result.commands.payloads
+        .where((payload) => payload[ProviderPageClient.includePageField] == true)
+        .length;
+
+    Future<void> verifyWindow({
+      required String ability,
+      required Finder opener,
+      required Key addProviderKey,
+    }) async {
+      await tester.tap(opener);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      final add = tester.widget<PickerAddProviderRow>(find.byKey(addProviderKey));
+      add.onTap!();
+      add.onTap!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const Key('add_provider_dialog'), skipOffstage: false), findsOneWidget);
+      final flow = tester.widget<AddProviderFlow>(find.byType(AddProviderFlow));
+      expect(
+        flow.tasks.length,
+        expectedTaskCount,
+        reason: '$ability Add provider gets the page tasks',
+      );
+      final before = pageReads();
+      await tester.tap(find.byKey(const Key('add_provider_close')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('add_provider_dialog')), findsNothing);
+      expect(
+        pageReads(),
+        greaterThan(before),
+        reason: '$ability add flow ending re-reads the page',
+      );
+    }
+
+    await verifyWindow(
+      ability: 'transcription',
+      opener: find.byKey(ModelsPageKeys.taskAction('transcription')),
+      addProviderKey: ModelsChangeKeys.transcriptionAddProvider,
+    );
+    await verifyWindow(
+      ability: 'chat',
+      opener: find.byKey(ModelsPageKeys.taskAction('chat')),
+      addProviderKey: const Key('model_picker_add_provider'),
+    );
+    await verifyWindow(
+      ability: 'search',
+      opener: find.byKey(ModelsPageKeys.taskAction('search')),
+      addProviderKey: ModelsChangeKeys.searchAddProvider,
     );
   });
 

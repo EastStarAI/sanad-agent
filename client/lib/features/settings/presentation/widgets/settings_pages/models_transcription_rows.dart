@@ -419,41 +419,6 @@ class TranscriptionCloudRow extends StatelessWidget {
   }
 }
 
-/// One provider that has no connection yet: the row offers Add key instead of
-/// a choice, with the same subtitle that names how its text arrives.
-class TranscriptionAddKeyRow extends StatelessWidget {
-  const TranscriptionAddKeyRow({
-    super.key,
-    required this.providerKey,
-    required this.buttonKey,
-    required this.title,
-    required this.modeLabel,
-    required this.onAddKey,
-  });
-
-  final String providerKey;
-  final Key buttonKey;
-  final String title;
-  final String modeLabel;
-  final VoidCallback onAddKey;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return PickerRow(
-      key: ModelsChangeKeys.transcriptionSource(providerKey),
-      title: title,
-      subtitle: modeLabel,
-      trailing: OutlinedButton(
-        key: buttonKey,
-        onPressed: onAddKey,
-        child: Text(l10n.modelsChangeSearchAddKey),
-      ),
-      onTap: onAddKey,
-    );
-  }
-}
-
 /// Muted footer note of the transcription window.
 class TranscriptionNote extends StatelessWidget {
   const TranscriptionNote(this.text, {super.key});

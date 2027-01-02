@@ -14,6 +14,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/auth_session_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_options_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_ability_state_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
@@ -28,6 +29,13 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
+class _PickerRouteObserver extends NavigatorObserver {
+  int pushes = 0;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => pushes++;
+}
+
 class _PickerDeviceCubit extends Cubit<DeviceState> implements DeviceCubit {
   _PickerDeviceCubit(super.initialState);
   void update(DeviceState state) => emit(state);
@@ -38,6 +46,9 @@ class _PickerDeviceCubit extends Cubit<DeviceState> implements DeviceCubit {
 
 class _FakeProviderSetupClient extends ProviderSetupClient {
   ModelCacheSnapshotDto snapshotResult = const ModelCacheSnapshotDto(instances: [], recent: []);
+  List<ProviderTemplateDto> templatesResult = [];
+  final List<String?> templateAgentIds = [];
+  final List<String?> instanceAgentIds = [];
   List<RecentModelDto> recentListResult = [];
   ProviderUsageSupportDto usageSupportResult = const ProviderUsageSupportDto(support: {});
   ProviderUsageResultDto usageGetResult = const ProviderUsageResultDto(status: 'unsupported');
@@ -133,9 +144,15 @@ class _FakeProviderSetupClient extends ProviderSetupClient {
     DeviceConfig? agent,
   }) async => [];
   @override
-  Future<List<ProviderTemplateDto>> listTemplates({DeviceConfig? agent}) async => [];
+  Future<List<ProviderTemplateDto>> listTemplates({DeviceConfig? agent}) async {
+    templateAgentIds.add(agent?.id);
+    return templatesResult;
+  }
   @override
-  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async => [];
+  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async {
+    instanceAgentIds.add(agent?.id);
+    return [];
+  }
   @override
   Future<ProviderInstanceDto> createInstance({
     required String templateId,
@@ -209,9 +226,11 @@ Future<void> _openPicker(
   List<String>? providerOrder,
   bool settle = true,
   DeviceCubit? devices,
+  NavigatorObserver? observer,
   Locale locale = const Locale('en'),
 }) async {
   final app = MaterialApp(
+      navigatorObservers: [if (observer != null) observer],
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -248,6 +267,24 @@ Future<void> _openPicker(
     await tester.pump();
   }
 }
+
+ProviderTemplateDto _abilityTemplate({
+  required String name,
+  required String ability,
+  String? wire,
+}) => ProviderTemplateDto(
+  name: name,
+  displayName: name,
+  description: 'Cloud models',
+  authType: 'api_key',
+  authFlow: 'api_key',
+  apiMode: 'chat_completions',
+  supportsModelFetch: true,
+  disconnectable: true,
+  fallbackModels: const [],
+  aliases: const [],
+  abilities: [ProviderAbilityDeclarationDto(ability: ability, wire: wire)],
+);
 
 int _scrollOffsetOfPicker(WidgetTester tester) {
   final scrollable = find.descendant(
@@ -1448,5 +1485,122 @@ void main() {
     freshGate.complete(snapshotOf('fresh-a'));
     await tester.pumpAndSettle();
     expect(find.text('fresh-a'), findsOneWidget);
+  });
+
+  testWidgets('Add provider opens the chat filter for the bound device and stays on no match', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(402, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final agent = DeviceConfig(id: 'dev-a', name: 'Device A', isOnline: true);
+    fakeClient.snapshotResult = ModelCacheSnapshotDto(
+      instances: const [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'first-model')],
+        ),
+      ],
+      recent: const [],
+    );
+    fakeClient.templatesResult = [
+      _abilityTemplate(name: 'opencode-go', ability: 'chat'),
+      _abilityTemplate(name: 'groq', ability: 'transcription'),
+    ];
+    final selected = <String>[];
+    await _openPicker(
+      tester,
+      agent: agent,
+      onSelected: (providerId, modelId) async {
+        selected.add('$providerId/$modelId');
+        return true;
+      },
+    );
+    final l10n = AppLocalizations.of(tester.element(find.byType(ModelPickerDialog)))!;
+    final add = find.byKey(const Key('model_picker_add_provider'));
+    expect(add, findsOneWidget);
+    expect(
+      find.descendant(of: add, matching: find.text(l10n.modelsAddProvider)),
+      findsOneWidget,
+    );
+
+    await tester.enterText(find.byKey(const Key('model_picker_search_input')), 'no-such-model');
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.noModelsMatch('no-such-model')), findsOneWidget);
+    expect(add, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(selected, isEmpty, reason: 'the Add provider button is never a search result');
+
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.byType(ModelPickerDialog), findsNothing);
+    expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_pick_row_opencode-go')), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsNothing);
+    expect(fakeClient.templateAgentIds.last, agent.id);
+    expect(fakeClient.instanceAgentIds.last, agent.id);
+  });
+
+  testWidgets('Add provider handoff finishes at the tap and respects the device scope', (tester) async {
+    tester.view.physicalSize = const Size(402, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final a = DeviceConfig(id: 'dev-a', name: 'Device A', isOnline: true);
+    final b = DeviceConfig(id: 'dev-b', name: 'Device B', isOnline: true);
+    final scope = ValueNotifier<DeviceConfig?>(a);
+    addTearDown(scope.dispose);
+    final observer = _PickerRouteObserver();
+    fakeClient.templatesResult = [_abilityTemplate(name: 'opencode-go', ability: 'chat')];
+    await _openPicker(tester, agent: a, deviceScope: scope, observer: observer, onSelected: (_, _) async => true);
+    final add = find.byKey(const Key('model_picker_add_provider'));
+    final sheet = find.byKey(const Key('add_provider_sheet'));
+
+    scope.value = b;
+    final beforeStaleTap = observer.pushes;
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(observer.pushes, beforeStaleTap);
+    expect(sheet, findsNothing);
+
+    scope.value = a;
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    final beforeCurrentTap = observer.pushes;
+    await tester.tap(add);
+    expect(observer.pushes, beforeCurrentTap + 1, reason: 'the Add route is pushed before the next frame');
+    scope.value = b;
+    await tester.pumpAndSettle();
+    expect(sheet, findsOneWidget);
+    expect(fakeClient.templateAgentIds.last, a.id);
+  });
+
+  testWidgets('Add provider is hidden when the bound device is offline', (tester) async {
+    final offline = DeviceConfig(id: 'dev-a', name: 'Device A', isOnline: false);
+    fakeClient.snapshotResult = ModelCacheSnapshotDto(
+      instances: const [
+        ModelCacheInstanceDto(
+          id: 'provider-1',
+          displayName: 'Provider One',
+          status: 'ready',
+          isDefault: true,
+          cacheStatus: 'fetched',
+          models: [ModelCacheModelDto(id: 'first-model')],
+        ),
+      ],
+      recent: const [],
+    );
+    await _openPicker(tester, agent: offline, onSelected: (_, _) async => true);
+    expect(find.text('first-model'), findsOneWidget);
+    expect(find.byKey(const Key('model_picker_add_provider')), findsNothing);
   });
 }

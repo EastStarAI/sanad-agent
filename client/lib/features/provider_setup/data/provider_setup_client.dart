@@ -112,6 +112,12 @@ abstract class ProviderSetupClient {
     return (session: _pickerSession, generation: generation);
   }
 
+  /// Checks the original device and account when a picker hands off to Add provider.
+  bool Function() capturePickerOwnership({DeviceConfig? agent}) {
+    final binding = captureAddProviderRead(agent: agent);
+    return () => _pickerLive(_pickerDeviceKey(agent), binding.session, binding.generation);
+  }
+
   /// Remembers one Add provider picker snapshot for [agent]'s device. A device
   /// already dropped by the inventory boundary never gets a late write, and a
   /// read from a previous session or device generation is ignored.

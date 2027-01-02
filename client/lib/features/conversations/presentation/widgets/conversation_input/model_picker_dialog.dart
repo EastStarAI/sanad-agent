@@ -15,6 +15,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_model_
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/open_add_provider.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/shared/widgets/picker/picker.dart';
@@ -104,6 +105,7 @@ class ModelPickerDialog extends StatefulWidget {
     this.openedFromProviderSettings = false,
     this.client,
     this.usageCubit,
+    this.onAddProvider,
     this.title,
     this.searchHint,
     this.chosenSubtitle,
@@ -139,6 +141,11 @@ class ModelPickerDialog extends StatefulWidget {
   final ProviderSetupClient? client;
 
   final ProviderUsageCubit? usageCubit;
+
+  /// Opener-owned Add provider action (the Settings chat sheet routes it
+  /// through the Models and Providers page so the page re-reads); null opens
+  /// the shared flow directly.
+  final VoidCallback? onAddProvider;
 
   final String? title;
   final String? searchHint;
@@ -220,6 +227,7 @@ class ModelPickerDialog extends StatefulWidget {
 class _ModelPickerDialogState extends State<ModelPickerDialog> {
   TextEditingController? _searchController;
   late final ProviderRuntimeCubit _runtime;
+  late final bool Function() _ownsPicker;
   ProviderUsageCubit? _usage;
   late final DeviceConfig? _boundAgent;
   late final String _deviceKey;
@@ -255,6 +263,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         widget.usageCubit ??
         (getIt.isRegistered<ProviderUsageCubit>() ? getIt<ProviderUsageCubit>() : null);
     final client = widget.client ?? getIt<ProviderSetupClient>();
+    _ownsPicker = client.capturePickerOwnership(agent: _boundAgent);
     _runtime = ProviderRuntimeCubit(client: client, agent: _boundAgent);
     _scopeListened = widget.deviceScope;
     _scopeListened?.addListener(_onDeviceScopeChanged);
@@ -424,6 +433,43 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     return KeyEventResult.ignored;
   }
 
+  bool get _canAddProvider => canOpenAddProvider(_boundAgent, client: widget.client);
+
+  void _addProvider() {
+    _onDeviceScopeChanged();
+    if (_deviceCubit case final devices?) _onDeviceState(devices.state);
+    if (_closing || !_ownsPicker() || !_canAddProvider) return;
+    final callback = widget.onAddProvider;
+    if (callback != null) {
+      final route = _route ?? ModalRoute.of(context);
+      if (route != null && route.isCurrent) {
+        Navigator.of(context).pop();
+        callback();
+      }
+      return;
+    }
+    unawaited(
+      openAddProvider(
+        context,
+        device: _boundAgent,
+        initialAbility: 'chat',
+        client: widget.client,
+        closePicker: true,
+      ),
+    );
+  }
+
+  Widget? _addProviderSliver(AppLocalizations l10n) {
+    if (!_canAddProvider) return null;
+    return SliverToBoxAdapter(
+      child: PickerAddProviderRow(
+        key: const Key('model_picker_add_provider'),
+        label: l10n.modelsAddProvider,
+        onTap: _addProvider,
+      ),
+    );
+  }
+
   void _openProviderSettings() {
     if (widget.openedFromProviderSettings) {
       Navigator.of(context).pop();
@@ -552,6 +598,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
             ),
           ),
         ),
+        if (_addProviderSliver(l10n) case final add?) add,
       ];
     }
     if (state.loading && !state.hasAnswer) {
@@ -641,6 +688,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
             ),
           ),
         ),
+        if (_addProviderSliver(l10n) case final add?) add,
       ];
     }
 
@@ -717,6 +765,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         ),
       );
     }
+    if (_addProviderSliver(l10n) case final add?) slivers.add(add);
     slivers.add(SliverToBoxAdapter(child: SizedBox(height: widget.isSheet ? 20 : 12)));
     return slivers;
   }

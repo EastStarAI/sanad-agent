@@ -543,7 +543,7 @@ row's Models action. It is owned by
 `client/lib/features/settings/presentation/widgets/settings_pages/models_transcription_picker.dart`
 (`showTranscriptionPicker` / `TranscriptionPicker`) and built only from the
 shared picker parts (`showPickerWindow`, `PickerWindow`, `SliverPickerGroup`,
-`PickerRow`, `PickerProviderHeader`); its rows and helper cards live in
+`PickerRow`, `PickerProviderHeader`, `PickerAddProviderRow`); its rows and helper cards live in
 `models_transcription_rows.dart`. The old dictation model sheet, transcription
 Change sheet, dictation rows, and Sanad models page are removed.
 
@@ -597,14 +597,21 @@ each once: the on-device-use line (`modelsSanadNote`) and, when the cloud
 section shows, the cloud-cost line (`modelsChangeTranscriptionCloudNote`).
 
 On an Agent that announces source selection, the same list carries a **With
-your key** section below the Sanad provider group: one provider group per
+your key** section below the Sanad provider group when it has a provider row
+or the Add provider row (the heading and cloud cost note appear only then):
+one provider group per
 connected provider the page projection marks executable for transcription
 (with its icon, name, count pinned at the far edge of the header, and chosen
 check), a row whose title is the Agent-reported transcription model name when
 present (otherwise the provider's present text) and whose subtitle names how
 text arrives (batch for Groq, streaming for Deepgram), and the check on the
-chosen provider group and row. Providers with no connection offer **Add
-key** in their own group and enter the Add provider flow at that template.
+chosen provider group and row. On that same source-selecting Agent one
+shared **Add provider** row sits below the cloud groups and opens the Add
+provider flow on the `transcription` filter for the same device while the
+device is connected and a setup client is available, staying visible once
+Groq or Deepgram is connected; there are no per-provider Add
+key rows, and an older Agent without source selection shows neither the
+section nor the row.
 Selecting a model sends `select`; selecting a cloud source sends
 `selectTranscriptionSource` (and marks the pending row) and both are
 single-flight, close the window only when the daemon's `stt_status` confirms
@@ -1035,7 +1042,8 @@ settings. On `source_changed` the Client adopts the projection the refusal
 carries, ends the press with one localized line, and starts nothing until
 the next press. Without `supports_dictation_source_selection` (or, before
 the capability is fetched, without a source projection) `start` carries no
-new field and the transcription picker shows no source section. The
+new field and the transcription picker shows no source section and no
+shared Add provider row. The
 transcription picker's **With your key** section lists the connected
 providers the page projection marks usable for transcription (nothing assumes
 Groq is the only one) and chooses one with `selectTranscriptionSource`;
