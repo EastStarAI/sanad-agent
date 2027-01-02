@@ -15,11 +15,15 @@ class AddProviderPickView extends StatefulWidget {
     required this.templates,
     required this.instances,
     required this.onSelect,
+    this.initialAbility,
   });
 
   final List<ProviderTemplateDto> templates;
   final List<ProviderInstanceDto> instances;
   final ValueChanged<ProviderTemplateDto> onSelect;
+
+  /// Ability filter the list opens on, if the caller named one.
+  final String? initialAbility;
 
   @override
   State<AddProviderPickView> createState() => _AddProviderPickViewState();
@@ -27,8 +31,14 @@ class AddProviderPickView extends StatefulWidget {
 
 class _AddProviderPickViewState extends State<AddProviderPickView> {
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _filterScrollController = ScrollController();
+  final Map<String, GlobalKey> _filterKeys = {
+    for (final filter in _filters) filter: GlobalKey(),
+  };
+  late String _filter;
   String _query = '';
-  String _filter = 'all';
+  bool _revealScheduled = false;
+  bool _initialChipRevealed = false;
 
   static const List<String> _filters = [
     'all',
@@ -40,9 +50,41 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialAbility;
+    _filter = initial != null && _filters.contains(initial) ? initial : 'all';
+  }
+
+  @override
   void dispose() {
+    _filterScrollController.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// Brings the opening chip into view in the horizontal row once it is laid
+  /// out, in both writing directions.
+  void _scheduleInitialChipReveal() {
+    if (_initialChipRevealed || _revealScheduled) return;
+    _revealScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealScheduled = false;
+      if (!mounted || _initialChipRevealed) return;
+      final chipContext = _filterKeys[_filter]?.currentContext;
+      if (chipContext == null || !_filterScrollController.hasClients) return;
+      final box = chipContext.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) return;
+      final position = _filterScrollController.position;
+      if (!position.hasViewportDimension) return;
+      position.ensureVisible(
+        box,
+        alignment: 0.5,
+        duration: Duration.zero,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+      );
+      _initialChipRevealed = true;
+    });
   }
 
   bool _isCustom(ProviderTemplateDto template) => template.name == 'custom';
@@ -149,6 +191,7 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    _scheduleInitialChipReveal();
     final cloud = [
       for (final template in widget.templates)
         if (!_isCustom(template) && !_isLocal(template)) template,
@@ -209,11 +252,13 @@ class _AddProviderPickViewState extends State<AddProviderPickView> {
         ),
         const SizedBox(height: 10),
         SingleChildScrollView(
+          controller: _filterScrollController,
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
               for (final filter in _filters) ...[
                 AddProviderChip(
+                  key: _filterKeys[filter],
                   chipKey: Key('add_provider_filter_$filter'),
                   label: _filterLabel(l10n, filter),
                   selected: _filter == filter,

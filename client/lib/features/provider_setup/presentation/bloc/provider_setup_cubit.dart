@@ -105,13 +105,31 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
 
   /// Loads provider templates, instances, and current readiness.
   Future<void> load({bool forcePicker = false}) async {
-    emit(
-      state.copyWith(
-        status: ProviderSetupStatus.loading,
-        error: null,
-        loadingMessage: 'Loading providers...',
-      ),
-    );
+    // The Add provider window opens on the last snapshot read for this device
+    // and refreshes it silently; the loading view is only for a device with
+    // nothing known yet. A failed silent refresh keeps the remembered list.
+    final remembered = addFlow && forcePicker
+        ? _client.cachedAddProviderSnapshot(agent: agent)
+        : null;
+    if (remembered != null) {
+      _snapshot.emitSnapshot(
+        templates: remembered.templates,
+        instances: remembered.instances,
+        readiness: remembered.readiness,
+        status: ProviderSetupStatus.picker,
+      );
+    } else {
+      emit(
+        state.copyWith(
+          status: ProviderSetupStatus.loading,
+          error: null,
+          loadingMessage: 'Loading providers...',
+        ),
+      );
+    }
+    final addProviderRead = addFlow
+        ? _client.captureAddProviderRead(agent: agent)
+        : null;
     try {
       // templates/instances/readiness are independent read-only provider
       // queries handled ~concurrently by the agent; issue them in parallel so
@@ -119,11 +137,44 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       // (Windows provider-list path, plan 97g). Readiness ordering is
       // preserved: the snapshot is emitted only after all three succeed.
       final snapshot = await _snapshot.load();
+      if (isClosed) return;
+      if (addFlow && addProviderRead != null) {
+        _client.rememberAddProviderSnapshot(
+          AddProviderSnapshot(
+            templates: snapshot.templates,
+            instances: snapshot.instances,
+            readiness: snapshot.readiness,
+          ),
+          agent: agent,
+          session: addProviderRead.session,
+          generation: addProviderRead.generation,
+        );
+      }
       final targetStatus = providerSetupStatusFor(
         instances: snapshot.instances,
         readiness: snapshot.readiness,
         forcePicker: forcePicker,
       );
+      final stillAtPick =
+          state.selectedTemplate == null &&
+          state.selectedInstance == null &&
+          state.provisionalInstanceId == null &&
+          state.authSession == null &&
+          state.status == ProviderSetupStatus.picker;
+      if (remembered != null && !stillAtPick) {
+        // The user already moved past the picker while the quiet refresh ran:
+        // replace the lists without resetting the step they are on.
+        emit(
+          state.copyWith(
+            templates: snapshot.templates,
+            instances: snapshot.instances,
+            activeProvider: snapshot.readiness.activeProvider,
+            activeModel: snapshot.readiness.activeModel,
+            readiness: snapshot.readiness,
+          ),
+        );
+        return;
+      }
       _snapshot.emitSnapshot(
         templates: snapshot.templates,
         instances: snapshot.instances,
@@ -131,6 +182,8 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         status: targetStatus,
       );
     } catch (error) {
+      if (isClosed) return;
+      if (remembered != null) return;
       emit(
         state.copyWith(
           status: ProviderSetupStatus.error,
