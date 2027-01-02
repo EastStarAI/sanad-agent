@@ -26,6 +26,26 @@ const int kMaxCloudTtsAnswerBytes = 8 * 1024 * 1024;
 /// Longest one sentence may take from POST to the provider's own end.
 const Duration kCloudTtsAnswerDeadline = Duration(seconds: 60);
 
+/// A provider error code safe to carry into one log line.
+final RegExp _safeProviderCode = RegExp(r'^[a-z0-9_]{1,64}$');
+
+/// The `error.code` of a refusal body, or null when the body carries none:
+/// only the code is read, never the provider's message.
+String? _providerErrorCode(String body) {
+  try {
+    final decoded = jsonDecode(body);
+    if (decoded is Map) {
+      final error = decoded['error'];
+      if (error is Map && error['code'] is String) {
+        return error['code'] as String;
+      }
+    }
+  } on Object {
+    // A non-JSON refusal body maps by status alone.
+  }
+  return null;
+}
+
 /// Bounds of reading a failed status body.
 const Duration kCloudTtsErrorReadDeadline = Duration(seconds: 10);
 const int kMaxCloudTtsErrorBytes = 64 * 1024;
@@ -38,11 +58,16 @@ class CloudTtsCall {
     required this.body,
     this.requiresCompleteHttpFrame = false,
     this.requiredContentType,
+    this.providerTemplate,
   });
 
   final Uri uri;
   final Map<String, String> headers;
   final List<int> body;
+
+  /// The provider template of the binding that built this call, carried
+  /// only so a refusal can be logged with it; never sent anywhere.
+  final String? providerTemplate;
 
   /// Raw answers need a complete HTTP frame (Content-Length reached or the
   /// chunked encoding ended); a close-delimited end is ambiguous.
@@ -200,6 +225,7 @@ class CloudTtsEngine implements TtsEngine {
               body: utf8.encode(jsonEncode(spec.body)),
               requiresCompleteHttpFrame: binding.requiresCompleteHttpFrame,
               requiredContentType: spec.answerContentType,
+              providerTemplate: binding.templateId,
             );
           })
           .toList()
@@ -490,10 +516,24 @@ class _HttpCloudTtsStream implements CloudTtsStream {
 
   /// Maps a failed status without echoing the provider body or the key.
   TtsException _statusError(int status, String body) {
+    final rawCode = _providerErrorCode(body);
+    final safeCode = rawCode != null && _safeProviderCode.hasMatch(rawCode)
+        ? rawCode
+        : null;
+    TtsException refusal(String code, String message) => TtsException(
+      code,
+      message,
+      providerTemplate: _call.providerTemplate,
+      httpStatus: status,
+      providerCode: safeCode,
+    );
+    if (rawCode == 'model_terms_required') {
+      return refusal('terms_required', 'voice terms required');
+    }
     if (status == 429 ||
         (status == 403 && body.toLowerCase().contains('quota'))) {
-      return const TtsException('limit', 'voice limit reached');
+      return refusal('limit', 'voice limit reached');
     }
-    return TtsException('failed', 'voice request failed (HTTP $status)');
+    return refusal('failed', 'voice request failed (HTTP $status)');
   }
 }

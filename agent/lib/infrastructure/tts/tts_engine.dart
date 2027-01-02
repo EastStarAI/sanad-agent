@@ -19,10 +19,23 @@ enum TtsVoice {
 
 /// A typed read-aloud failure. [code] is stable and safe to branch on.
 class TtsException implements Exception {
-  const TtsException(this.code, this.message);
+  const TtsException(
+    this.code,
+    this.message, {
+    this.providerTemplate,
+    this.httpStatus,
+    this.providerCode,
+  });
 
   final String code;
   final String message;
+
+  /// Safe diagnostics of a provider refusal, for one log line: the provider
+  /// template, the HTTP status, and the provider's error code only when it
+  /// matched `^[a-z0-9_]{1,64}$`. Never provider text, spoken text or a key.
+  final String? providerTemplate;
+  final int? httpStatus;
+  final String? providerCode;
 
   @override
   String toString() => 'TtsException($code): $message';

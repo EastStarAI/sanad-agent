@@ -1581,6 +1581,17 @@ void main() {
       expect(find.textContaining('sample_not_cached'), findsNothing);
     });
 
+    testWidgets('terms_required shows its own sentence, never the raw code', (tester) async {
+      final h = await _pumpPage(tester);
+      await _openReadAloud(tester);
+      await tester.tap(find.byKey(ModelsChangeKeys.readAloudSample('Kore')));
+      await _frames(tester);
+      _sampleDone(h.client, code: 'terms_required');
+      await _frames(tester);
+      expect(find.text(_l10n(tester).readAloudTermsRequired), findsOneWidget);
+      expect(find.textContaining('terms_required'), findsNothing);
+    });
+
     testWidgets('a long list shows the blocked reason at once and the sample cost as its last lines', (
       tester,
     ) async {

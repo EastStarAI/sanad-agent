@@ -1856,6 +1856,7 @@
   "readAloudResume": "متابعة القراءة",
   "readAloudNotInstalled": "الصوت غير مثبّت على هذا الجهاز.",
   "readAloudUnsupportedLanguage": "لا يستطيع الصوت قراءة هذه اللغة.",
+  "readAloudTermsRequired": "يطلب المزود قبول شروط هذا الصوت أولاً. اقبلها من حسابك في موقع المزود، ثم جرّب من جديد.",
   "readAloudFailed": "تعذّرت القراءة بصوت عالٍ.",
   "messageCopiedToClipboard": "تم نسخ الرسالة إلى الحافظة",
   "copyFailedToClipboard": "تعذّر النسخ إلى الحافظة",

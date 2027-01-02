@@ -22,6 +22,7 @@ String readAloudCodeLabel(AppLocalizations l10n, String? code) => switch (code) 
   'reading_active' => l10n.modelsReadAloudReadingActive,
   'not_installed' => l10n.readAloudNotInstalled,
   'unsupported_language' => l10n.readAloudUnsupportedLanguage,
+  'terms_required' => l10n.readAloudTermsRequired,
   'download_failed' ||
   'storage_full' ||
   'checksum_mismatch' ||
