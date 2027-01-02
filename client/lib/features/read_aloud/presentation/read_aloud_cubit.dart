@@ -16,6 +16,7 @@ enum ReadAloudStatus { idle, loading, playing, paused }
 class ReadAloudState {
   const ReadAloudState({
     this.available = false,
+    this.ready = false,
     this.status = ReadAloudStatus.idle,
     this.answerId,
     this.blockTexts = const [],
@@ -25,8 +26,13 @@ class ReadAloudState {
     this.sampleError,
   });
 
-  /// The connected Agent declared that it can read aloud.
+  /// The speaker shows: the connected Agent knows read-aloud, its route is
+  /// live, and no voice call is active.
   final bool available;
+
+  /// A voice can speak now. Known but not ready keeps [available] and the
+  /// press opens the voice window instead of reading.
+  final bool ready;
   final ReadAloudStatus status;
   final String? answerId;
 
@@ -143,16 +149,20 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   /// does not answer (an older Agent has no such command).
   Future<bool?> askState(DeviceConfig device) => _client.state(device);
 
-  /// [capable] is the Agent's declaration; the button also needs a live route.
-  void setDevice(DeviceConfig? device, {required bool capable}) {
-    final available = capable && device != null && _client.isLive(device);
+  /// [known] is the Agent's read-aloud declaration; the button also needs a
+  /// live route. [ready] says a voice can speak now: ready turning false
+  /// stops a reading, but a known Agent keeps the speaker.
+  void setDevice(DeviceConfig? device, {required bool known, required bool ready}) {
+    final available = known && device != null && _client.isLive(device);
+    final liveReady = ready && available;
     if (device?.id != _device?.id) _choice = null;
-    if (device?.id != _device?.id || (state.available && !available)) stop();
+    if (device?.id != _device?.id || (state.ready && !liveReady) || (state.available && !available)) stop();
     _device = device;
-    if (available != state.available) {
+    if (available != state.available || liveReady != state.ready) {
       emit(
         ReadAloudState(
           available: available,
+          ready: liveReady,
           sampleVoice: state.sampleVoice,
           sampleError: state.sampleError,
         ),
@@ -162,7 +172,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
 
   /// Reads [blocks], the parsed blocks the renderer drew for [answerId].
   void start(String answerId, List<List<md.Node>> blocks) {
-    if (!state.available) return;
+    if (!state.available || !state.ready) return;
     stop();
     final device = _device;
     _sentences = spokenSentencesFromBlocks(blocks);
@@ -242,14 +252,21 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
     _client.close();
     _sample = null;
     if (state.status != ReadAloudStatus.idle || state.sampleVoice != null) {
-      emit(ReadAloudState(available: state.available));
+      emit(ReadAloudState(available: state.available, ready: state.ready));
     }
   }
 
   void _fail(String code) {
     final sample = _sample != null;
     stop();
-    emit(ReadAloudState(available: state.available, error: sample ? null : code, sampleError: sample ? code : null));
+    emit(
+      ReadAloudState(
+        available: state.available,
+        ready: state.ready,
+        error: sample ? null : code,
+        sampleError: sample ? code : null,
+      ),
+    );
   }
 
   void _silence() {
@@ -267,6 +284,7 @@ class ReadAloudCubit extends Cubit<ReadAloudState> {
   void _emit(ReadAloudStatus status) => emit(
     ReadAloudState(
       available: state.available,
+      ready: state.ready,
       status: status,
       sampleVoice: _sampleKey,
       answerId: _answerId,
