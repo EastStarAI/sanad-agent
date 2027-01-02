@@ -465,7 +465,8 @@ key. Every other failure renders `Retry` as a usage
 refresh. Both labels and every usage sentence are localized in `en` and `ar`.
 
 The `Usage & limits` disclosure is absent for unsupported instances. It renders
-only returned windows, with remaining percentage first, used percentage second,
+only returned windows, with the used percentage (derived from the remaining
+percentage when only that is sent),
 a local relative reset time with a full local timestamp tooltip, and an Updated
 footer. Positive reset-credit counts expose the daemon-owned reset flow; zero or
 unknown counts do not render a reset action.

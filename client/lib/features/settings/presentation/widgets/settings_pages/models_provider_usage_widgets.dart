@@ -27,8 +27,8 @@ bool providerUsageAnswerAuthRequired(ProviderUsageEntry? entry) {
 
 /// The sentence above the providers card, shown only while at least one
 /// visible row renders usage windows.
-class ProviderUsageRemainingNote extends StatelessWidget {
-  const ProviderUsageRemainingNote({
+class ProviderUsageUsedNote extends StatelessWidget {
+  const ProviderUsageUsedNote({
     super.key,
     required this.cubit,
     required this.deviceId,
@@ -54,7 +54,7 @@ class ProviderUsageRemainingNote extends StatelessWidget {
           key: ModelsPageKeys.usageNote,
           padding: const EdgeInsetsDirectional.only(start: 4, end: 4, bottom: 8),
           child: Text(
-            l10n.modelsUsageRemainingNote,
+            l10n.modelsUsageUsedNote,
             style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurfaceVariant),
           ),
         );

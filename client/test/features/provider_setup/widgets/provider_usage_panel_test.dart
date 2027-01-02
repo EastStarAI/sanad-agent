@@ -155,6 +155,52 @@ void main() {
     expect(find.text('Rolling window'), findsOneWidget);
   });
 
+  testWidgets('bar and percent show the used share, amber at 80 and red at 95', (
+    tester,
+  ) async {
+    seed(_entry(_snapshot(windows: const [
+      ProviderUsageWindowDto(type: 'session', label: 'Session', usedPercent: 30),
+      ProviderUsageWindowDto(type: 'weekly', label: 'Weekly', remainingPercent: 70),
+      ProviderUsageWindowDto(type: 'monthly', label: 'Monthly', usedPercent: 80),
+      ProviderUsageWindowDto(type: 'extra', label: 'Extra', usedPercent: 95),
+      ProviderUsageWindowDto(type: 'unknown', label: 'Unknown'),
+    ])));
+    await tester.pumpWidget(_wrap(cubit));
+    await tester.pump();
+
+    double barValue(String type) => tester
+        .widget<LinearProgressIndicator>(
+          find.byKey(Key('provider_usage_panel_bar_a_$type')),
+        )
+        .value!;
+    String percentText(String type) => tester
+        .widget<Text>(find.byKey(Key('provider_usage_panel_percent_a_$type')))
+        .data!;
+    Color barColor(String type) => (tester
+            .widget<LinearProgressIndicator>(
+              find.byKey(Key('provider_usage_panel_bar_a_$type')),
+            )
+            .valueColor
+        as AlwaysStoppedAnimation<Color>)
+        .value;
+
+    expect(barValue('session'), 0.3);
+    expect(percentText('session'), '30%');
+    // Only the remaining share sent: used is derived as 100 - remaining.
+    expect(barValue('weekly'), 0.3);
+    expect(percentText('weekly'), '30%');
+    expect(barColor('monthly'), const Color(0xFFB45309));
+    expect(percentText('monthly'), '80%');
+    final error = Theme.of(
+      tester.element(find.byKey(const Key('provider_usage_panel_window_a_extra'))),
+    ).colorScheme.error;
+    expect(barColor('extra'), error);
+    expect(percentText('extra'), '95%');
+    // No value at all: an empty bar, never a full one.
+    expect(barValue('unknown'), 0);
+    expect(percentText('unknown'), '0%');
+  });
+
   testWidgets('Refresh is disabled while a request is in flight', (
     tester,
   ) async {
@@ -186,7 +232,7 @@ void main() {
       tester
           .widget<Text>(find.byKey(const Key('provider_usage_panel_percent_a_weekly')))
           .data,
-      '58%',
+      '42%',
     );
     final refresh = tester.widget<IconButton>(
       find.byKey(const Key('provider_usage_panel_refresh_a')),
