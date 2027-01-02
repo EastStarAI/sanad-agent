@@ -12,10 +12,13 @@ asks the Agent to speak them and plays the sound.
 ## Button and lifetime
 
 A final answer shows one icon beside Copy while the presented Agent is online
-with a ready route, no voice call is active, and either declares the capability
-`read_aloud: true` or answers `read_aloud.state {request_id}` with
-`read_aloud.state_result {request_id, available: true}`; otherwise nothing is
-shown. The Gateway's capability projection drops `read_aloud`, so a phone over
+with a ready route, no voice call is active, and the Agent knows read-aloud:
+either the capability key `read_aloud` is present as a boolean or, over the
+cloud relay, `read_aloud.state {request_id}` is answered with a boolean
+`available` in `read_aloud.state_result`. The value is readiness: true means
+a voice can speak now, false means known but not ready, and the speaker
+still shows. An absent or malformed key, or an unanswered question, is an
+older Agent and shows nothing. The Gateway's capability projection drops `read_aloud`, so a phone over
 the cloud relay asks the Agent over the generic device command. That answer
 counts only for the present device, wire target and connection: losing or
 changing the route drops it, and a late answer of an old connection is ignored.
@@ -27,7 +30,13 @@ so an older Agent shows no button and no error. The icon is a
 speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
 and the speaker again at the end. It is the first footer action, followed by
 Copy, at the leading edge in either text direction.
-Pressing the loading mark pauses too. Nothing is read without a press. A long press on the button in any state (touch, mouse or semantics) opens the same one read-aloud voice window as the Models page Change action (`showReadAloudChangeSheet`, cards 885/1434) for this conversation's device, with the same changed-device guard; a running reading goes on while it is open, while opening the window from a paused reading stops that reading, and its Add provider row opens the same add-provider flow as from the Models page. After a successful delete, install or choice for this device the window refreshes the device's capabilities, so the cloud route re-asks `read_aloud.state` and the local route re-reads the declared capability at once. The window opens on the choice `read_aloud.state_result` states at that moment (provider, model, voice, beside `available`), the cubit re-reads it after a pick so the next reading uses it, and an unanswered state marks nothing. It shows the last voice list and voices cached for the device in the first frame and re-reads quietly, as described under [Choosing the voice](#choosing-the-voice-on-the-models-page-and-the-read-aloud-button-cards-861-885-1434).
+Pressing the loading mark pauses too. Nothing is read without a press. A press
+while known but not ready sends no speak command and opens the same voice
+window a long press opens; closing that window never starts a reading, and
+once it has stored a usable voice (or the Agent announces ready) the next
+press reads. Ready turning false during a reading stops the reading, but the
+speaker stays. A long press in any state (touch, mouse or semantics) opens the same one read-aloud voice window as the Models page Change action (`showReadAloudChangeSheet`, cards 885/1434) for this conversation's device, with the same changed-device guard; a running reading goes on while it is open, while opening the window from a paused reading stops that reading, and its Add provider row opens the same add-provider flow as from the Models page. After a successful delete, install or choice for this device the window refreshes the device's capabilities, so the cloud route re-asks `read_aloud.state` and the local route re-reads the declared capability at once.
+Samples in the window keep working while not ready. The window opens on the choice `read_aloud.state_result` states at that moment (provider, model, voice, beside `available`), the cubit re-reads it after a pick so the next reading uses it, and an unanswered state marks nothing. It shows the last voice list and voices cached for the device in the first frame and re-reads quietly, as described under [Choosing the voice](#choosing-the-voice-on-the-models-page-and-the-read-aloud-button-cards-861-885-1434).
 
 `ReadAloudScope` wraps the open conversation and owns the one cubit, so a
 second answer replaces the first, and another conversation, another device,
