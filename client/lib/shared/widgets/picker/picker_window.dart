@@ -22,7 +22,7 @@ const double kPickerPhoneBreakpoint = 640;
 class PickerWindow extends StatefulWidget {
   const PickerWindow({
     super.key,
-    required this.title,
+    this.title,
     this.slivers = const [],
     this.isSheet = false,
     this.fitContent = false,
@@ -42,10 +42,12 @@ class PickerWindow extends StatefulWidget {
     this.settingsKey = const Key('picker_window_settings_btn'),
     this.closeKey = const Key('picker_window_close_btn'),
     this.footer,
+    this.content,
   });
 
-  /// Title slot (leading side of the header row).
-  final Widget title;
+  /// Title slot (leading side of the header row); optional when [content]
+  /// replaces the default header.
+  final Widget? title;
 
   /// Scrolling body of the window.
   final List<Widget> slivers;
@@ -98,6 +100,12 @@ class PickerWindow extends StatefulWidget {
   /// still scrolls inside the cap.
   final bool fitContent;
 
+  /// Replaces the default header, search field and sliver body with one
+  /// caller-owned content widget, keeping the sheet grab handle and the
+  /// presentation's frame and height cap. The Add provider flow owns its step
+  /// header and inner scroll this way.
+  final Widget? content;
+
   @override
   State<PickerWindow> createState() => _PickerWindowState();
 }
@@ -138,32 +146,44 @@ class _PickerWindowState extends State<PickerWindow> {
     _onSearchChanged('');
   }
 
+  Widget _sheetHandle(ThemeData theme) => Padding(
+    padding: const EdgeInsets.only(top: 10, bottom: 10),
+    child: Center(
+      child: Container(
+        width: 38,
+        height: 4,
+        decoration: BoxDecoration(
+          color: theme.colorScheme.onSurfaceVariant.withValues(
+            alpha: 0.55,
+          ),
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context);
     final close = widget.onClose ?? () => Navigator.of(context).pop();
     final horizontal = widget.isSheet ? 16.0 : 18.0;
+    final content = widget.content;
+    if (content != null) {
+      return Column(
+        mainAxisSize: widget.fitContent ? MainAxisSize.min : MainAxisSize.max,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.isSheet) _sheetHandle(theme),
+          Flexible(child: content),
+        ],
+      );
+    }
     return Column(
       mainAxisSize: widget.fitContent ? MainAxisSize.min : MainAxisSize.max,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.isSheet)
-          Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 10),
-            child: Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.onSurfaceVariant.withValues(
-                    alpha: 0.55,
-                  ),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-          ),
+        if (widget.isSheet) _sheetHandle(theme),
         Padding(
           padding: EdgeInsets.fromLTRB(
             horizontal,
@@ -176,7 +196,7 @@ class _PickerWindowState extends State<PickerWindow> {
               Expanded(
                 child: DefaultTextStyle(
                   style: theme.textTheme.titleMedium!,
-                  child: widget.title,
+                  child: widget.title ?? const SizedBox.shrink(),
                 ),
               ),
               if (widget.onRefresh != null)

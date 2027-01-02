@@ -271,7 +271,10 @@ class _ProvidersPageState extends State<ProvidersPage> {
     if (mounted) await _load();
   }
 
-  Future<void> _openAddProviderSheet({String? initialTemplateId}) async {
+  Future<void> _openAddProviderSheet({
+    String? initialTemplateId,
+    String? initialAbility,
+  }) async {
     final client = widget.providerSetupClient ?? getIt<ProviderSetupClient>();
     final device = widget.device;
     final tasks = _page?.tasks ?? const <ProviderPageTaskDto>[];
@@ -299,6 +302,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
         deviceName: device.name,
         tasks: tasks,
         initialTemplateId: initialTemplateId,
+        initialAbility: initialAbility,
         supportsDictationSourceSelection: supportsSelection,
         onUseTranscriptionSource: dictation == null
             ? null
@@ -417,7 +421,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       candidates: candidates,
       pageClient: _pageClient,
       usageCubit: _usageCubit ?? widget.usageCubit,
-      onAddProvider: () => unawaited(_openAddProviderSheet()),
+      onAddProvider: () => unawaited(_openAddProviderSheet(initialAbility: 'image_generation')),
       // The window is opened from the Models and Providers page itself, so
       // its gear only closes it.
     );
@@ -441,7 +445,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       // A layout hint for opening the cached group, never the check mark.
       currentProviderId: task?.providerInstanceId ?? (task?.state == 'chosen' ? 'local' : ''),
       currentModel: task?.modelId ?? task?.model,
-      onAddProvider: () => unawaited(_openAddProviderSheet()),
+      onAddProvider: () => unawaited(_openAddProviderSheet(initialAbility: 'read_aloud')),
     );
     if (changed && mounted && widget.device.id == device.id) await _load();
   }
@@ -508,7 +512,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
           activeFilter: _activeFilter,
           availableFilters: filters,
           onFilterChanged: (filter) => setState(() => _activeFilter = filter),
-          onAddProvider: () => unawaited(_openAddProviderSheet()),
+          onAddProvider: () => unawaited(_openAddProviderSheet(initialAbility: 'all')),
           onModels: () => unawaited(_openSanadModelsPage()),
           onManage: (provider) => unawaited(_openProviderManage(provider)),
         ),

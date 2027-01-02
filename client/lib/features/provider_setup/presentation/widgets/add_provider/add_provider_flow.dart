@@ -18,6 +18,7 @@ import 'package:sanad_client/features/provider_setup/presentation/widgets/device
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
+import 'package:sanad_client/shared/widgets/picker/picker_window.dart';
 
 /// Plan 746c: the three-step Add provider surface. Phone shows it as a bottom
 /// sheet and desktop as a small centered window; both host this one flow.
@@ -39,6 +40,7 @@ class AddProviderFlow extends StatefulWidget {
     this.onPickStepChanged,
     this.supportsDictationSourceSelection = false,
     this.onUseTranscriptionSource,
+    this.initialAbility,
   });
 
   final ProviderSetupCubit cubit;
@@ -80,6 +82,9 @@ class AddProviderFlow extends StatefulWidget {
   /// Sends `selectTranscriptionSource` for one connection (task 1277).
   final Future<bool> Function(String providerInstanceId, String mode)? onUseTranscriptionSource;
 
+  /// Ability filter the pick step opens on (an existing filter id).
+  final String? initialAbility;
+
   @override
   State<AddProviderFlow> createState() => _AddProviderFlowState();
 }
@@ -93,9 +98,11 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   bool _completed = false;
   bool _closing = false;
   bool _initialTemplatePicked = false;
-  bool _allowPop = false;
   bool _deleteFailed = false;
   bool _doneFailed = false;
+  bool _guardScheduled = false;
+  ModalRoute<dynamic>? _dismissRoute;
+  LocalHistoryEntry? _dismissGuard;
   Future<void>? _commitInFlight;
 
   @override
@@ -107,6 +114,60 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
         widget.cubit.state.status != ProviderSetupStatus.loading) {
       unawaited(widget.cubit.load(forcePicker: true));
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dismissRoute = ModalRoute.of(context);
+    if (_dismissGuard == null && !_guardScheduled) {
+      _guardScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _guardScheduled = false;
+        if (mounted) _armDismissGuard();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    final guard = _dismissGuard;
+    _dismissGuard = null;
+    if (guard != null) guard.remove();
+    super.dispose();
+  }
+
+  /// One local history entry stands between the route and every dismissal way
+  /// (pull-down, barrier tap, system back) so all of them run `_close` instead
+  /// of popping the sheet directly; a drag closes through `Navigator.pop`,
+  /// which bypasses `PopScope`, so the route itself refuses the pop into here.
+  void _armDismissGuard() {
+    if (!mounted || _dismissGuard != null) return;
+    final route = _dismissRoute ??= ModalRoute.of(context);
+    if (route == null) return;
+    late final LocalHistoryEntry entry;
+    entry = LocalHistoryEntry(
+      impliesAppBarDismissal: false,
+      onRemove: () {
+        if (!identical(_dismissGuard, entry)) return;
+        _dismissGuard = null;
+        // A sheet drag has already flung its route animation down before it
+        // asks to pop; a refused pop must bring the sheet back until the close
+        // path allows the real dismissal.
+        // ignore: invalid_use_of_protected_member
+        route.controller?.forward();
+        unawaited(_close());
+      },
+    );
+    _dismissGuard = entry;
+    route.addLocalHistoryEntry(entry);
+  }
+
+  void _releaseGuardAndLeave() {
+    final guard = _dismissGuard;
+    _dismissGuard = null;
+    if (guard != null) guard.remove();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
   }
 
   void _onStateChanged(BuildContext context, ProviderSetupState next) {
@@ -198,14 +259,14 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   Future<void> _close() async {
     if (_closing) return;
     _closing = true;
+    _armDismissGuard();
     // A running commit (Use or Done) settles first; success keeps the
     // provider, its key and the assignment.
     final commit = _commitInFlight;
     if (commit != null) await commit;
     if (!mounted) return;
     if (_completed || _usedChat || _usedTranscription) {
-      setState(() => _allowPop = true);
-      WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+      _releaseGuardAndLeave();
       return;
     }
     final ok = await widget.cubit.cleanupProvisional();
@@ -213,10 +274,10 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     if (!ok) {
       _closing = false;
       setState(() => _deleteFailed = true);
+      _armDismissGuard();
       return;
     }
-    setState(() => _allowPop = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+    _releaseGuardAndLeave();
   }
 
   Future<void> _headerClose() async {
@@ -344,12 +405,9 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
     final finishTemplate = _template ?? widget.cubit.state.selectedTemplate;
     if (finishTemplate != null && !_declaresChat(finishTemplate)) {
       if (!mounted) return;
-      setState(() {
-        _completed = true;
-        _allowPop = true;
-      });
+      setState(() => _completed = true);
       widget.onCompleted?.call();
-      WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+      _releaseGuardAndLeave();
       return;
     }
     final selected = state.selectedModel?.trim();
@@ -378,12 +436,9 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
       }
     }
     if (!mounted) return;
-    setState(() {
-      _completed = true;
-      _allowPop = true;
-    });
+    setState(() => _completed = true);
     widget.onCompleted?.call();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _leave());
+    _releaseGuardAndLeave();
   }
 
   Future<void> _reloadModels() async {
@@ -401,12 +456,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
   Widget build(BuildContext context) {
     return BlocProvider<ProviderSetupCubit>.value(
       value: widget.cubit,
-      child: PopScope(
-        canPop: _allowPop,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) unawaited(_close());
-        },
-        child: BlocConsumer<ProviderSetupCubit, ProviderSetupState>(
+      child: BlocConsumer<ProviderSetupCubit, ProviderSetupState>(
           listener: _onStateChanged,
           builder: (context, state) {
             final l10n = AppLocalizations.of(context)!;
@@ -476,7 +526,6 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
             );
           },
         ),
-      ),
     );
   }
 
@@ -521,6 +570,7 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
         templates: state.templates,
         instances: state.instances,
         onSelect: _pickTemplate,
+        initialAbility: widget.initialAbility,
       );
     }
     if (state.status != ProviderSetupStatus.modelSelection) {
@@ -685,50 +735,34 @@ Future<void> showAddProviderSheet({
   VerificationPageLauncher? verificationLauncher,
   VoidCallback? onCompleted,
   String? initialTemplateId,
+  String? initialAbility,
   bool supportsDictationSourceSelection = false,
   Future<bool> Function(String providerInstanceId, String mode)? onUseTranscriptionSource,
 }) async {
   final screenWidth = MediaQuery.sizeOf(context).width;
   final isPhone = screenWidth < 600;
   if (isPhone) {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      enableDrag: false,
-      isDismissible: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: AppGlass.barrier,
-      builder: (sheetContext) {
-        final bottomInset = MediaQuery.viewInsetsOf(sheetContext).bottom;
-        return Padding(
-          padding: EdgeInsets.only(bottom: bottomInset),
-          child: Builder(
-            builder: (context) {
-              return GlassDialogSurface(
-                key: const Key('add_provider_sheet'),
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-                child: SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-                    child: AddProviderFlow(
-                      cubit: cubit,
-                      deviceName: deviceName,
-                      tasks: tasks,
-                      showGrab: true,
-                      verificationLauncher: verificationLauncher,
-                      onCompleted: onCompleted,
-                      initialTemplateId: initialTemplateId,
-                      supportsDictationSourceSelection: supportsDictationSourceSelection,
-                      onUseTranscriptionSource: onUseTranscriptionSource,
-                    ),
-                  ),
-                ),
-              );
-            },
+    await showPickerWindow<void>(
+      context,
+      builder: (sheetContext, isSheet) => PickerWindow(
+        key: const Key('add_provider_sheet'),
+        isSheet: isSheet,
+        fitContent: true,
+        content: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+          child: AddProviderFlow(
+            cubit: cubit,
+            deviceName: deviceName,
+            tasks: tasks,
+            verificationLauncher: verificationLauncher,
+            onCompleted: onCompleted,
+            initialTemplateId: initialTemplateId,
+            initialAbility: initialAbility,
+            supportsDictationSourceSelection: supportsDictationSourceSelection,
+            onUseTranscriptionSource: onUseTranscriptionSource,
           ),
-        );
-      },
+        ),
+      ),
     );
     return;
   }
@@ -763,6 +797,7 @@ Future<void> showAddProviderSheet({
                     verificationLauncher: verificationLauncher,
                     onCompleted: onCompleted,
                     initialTemplateId: initialTemplateId,
+                    initialAbility: initialAbility,
                     supportsDictationSourceSelection: supportsDictationSourceSelection,
                     onUseTranscriptionSource: onUseTranscriptionSource,
                   ),

@@ -130,6 +130,7 @@ class ReadAloudButton extends StatelessWidget {
         cubit: cubit,
         deviceName: device.name,
         tasks: const [],
+        initialAbility: 'read_aloud',
         supportsDictationSourceSelection: supportsSelection,
         onUseTranscriptionSource: dictation == null
             ? null
