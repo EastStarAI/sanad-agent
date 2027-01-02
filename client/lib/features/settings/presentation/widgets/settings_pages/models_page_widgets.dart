@@ -33,7 +33,7 @@ class ModelsPageKeys {
   static Key providerRow(String id) => Key('models_provider_row_$id');
   static Key providerAction(String id) => Key('models_provider_action_$id');
 
-  static const Key usageNote = Key('models_usage_remaining_note');
+  static const Key usageNote = Key('models_usage_used_note');
 
   /// The fixed middle column of a wide provider row holding the usage
   /// window lines; on a compact row the same lines sit under the marks.
@@ -521,7 +521,7 @@ class ModelsProvidersSection extends StatelessWidget {
   final String activeFilter;
   final List<String> availableFilters;
   final ValueChanged<String> onFilterChanged;
-  final VoidCallback onAddProvider;
+  final VoidCallback? onAddProvider;
   final VoidCallback onModels;
   final ValueChanged<ProviderPageProviderDto> onManage;
 
@@ -587,7 +587,7 @@ class ModelsProvidersSection extends StatelessWidget {
         Row(
           children: [
             Expanded(child: sectionTitle),
-            addButton,
+            if (onAddProvider != null) addButton,
           ],
         ),
         const SizedBox(height: 12),
@@ -609,7 +609,7 @@ class ModelsProvidersSection extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         if (usageCubit != null && device != null)
-          ProviderUsageRemainingNote(
+          ProviderUsageUsedNote(
             cubit: usageCubit!,
             deviceId: device!.id,
             instanceIds: [

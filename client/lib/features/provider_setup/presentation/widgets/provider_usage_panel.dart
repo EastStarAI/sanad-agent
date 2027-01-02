@@ -9,10 +9,10 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
-/// The reusable provider usage row group: header (`Remaining of usage`, last
-/// update and Refresh), one row per window with the remaining percentage, a
-/// fixed-width bar, the percentage and the reset time, and the reset-credit
-/// action behind today's confirmation and idempotency-key flow.
+/// The reusable provider usage row group: header (`Usage`, last update and
+/// Refresh), one row per window with the used percentage, a fixed-width bar,
+/// the percentage and the reset time, and the reset-credit action behind
+/// today's confirmation and idempotency-key flow.
 ///
 /// Providers without usage render nothing (`unsupported`/`hidden`). Loading
 /// keeps the header; a failed refresh keeps the visible snapshot and offers a
@@ -310,10 +310,10 @@ class ProviderUsageWindowRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final remaining = _remaining();
-    final percent = remaining.clamp(0.0, 100.0);
-    final color = _barColor(context, remaining);
-    final textColor = remaining <= 20 ? color : theme.colorScheme.onSurface;
+    final used = _used();
+    final percent = used.clamp(0.0, 100.0);
+    final color = _barColor(context, used);
+    final textColor = used >= 80 ? color : theme.colorScheme.onSurface;
     return Padding(
       key: Key('provider_usage_panel_window_${instanceId}_${window.type}'),
       padding: const EdgeInsets.only(bottom: 5),
@@ -348,7 +348,7 @@ class ProviderUsageWindowRow extends StatelessWidget {
           SizedBox(
             width: 38,
             child: Text(
-              l10n.providerManageRemainingPercent(_formatPercent(remaining)),
+              l10n.providerManageUsedPercent(_formatPercent(used)),
               key: Key('provider_usage_panel_percent_${instanceId}_${window.type}'),
               maxLines: 1,
               textAlign: TextAlign.right,
@@ -398,11 +398,12 @@ class ProviderUsageWindowRow extends StatelessWidget {
     };
   }
 
-  double _remaining() {
-    if (window.remainingPercent != null) return window.remainingPercent!;
-    if (window.usedPercent != null) {
-      return (100.0 - window.usedPercent!).clamp(0.0, 100.0);
+  double _used() {
+    if (window.usedPercent != null) return window.usedPercent!.clamp(0.0, 100.0);
+    if (window.remainingPercent != null) {
+      return (100.0 - window.remainingPercent!).clamp(0.0, 100.0);
     }
+    // Unknown value: no used share to show, so the bar stays empty.
     return 0;
   }
 
@@ -410,13 +411,13 @@ class ProviderUsageWindowRow extends StatelessWidget {
     return value == value.roundToDouble() ? value.toInt().toString() : value.toStringAsFixed(1);
   }
 
-  Color _barColor(BuildContext context, double remaining) {
+  Color _barColor(BuildContext context, double used) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    if (remaining <= 5) {
+    if (used >= 95) {
       return dark ? const Color(0xFFFB7185) : theme.colorScheme.error;
     }
-    if (remaining <= 20) {
+    if (used >= 80) {
       // No theme role carries the approved warning amber; keep it readable
       // on both brightnesses instead of fixing the dark value.
       return dark ? const Color(0xFFF0B95A) : const Color(0xFFB45309);

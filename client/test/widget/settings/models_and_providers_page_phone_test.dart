@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_widgets.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/provider_manage_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_page_widgets.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import 'support/models_page_fixtures.dart';
 
@@ -70,6 +72,17 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+        expect(find.byType(PickerWindow), findsOneWidget);
+        final allChip = find.byKey(const Key('add_provider_filter_all'));
+        expect(allChip.hitTestable(), findsOneWidget);
+        expect(
+          tester
+              .widget<AddProviderChip>(
+                find.ancestor(of: allChip, matching: find.byType(AddProviderChip)),
+              )
+              .selected,
+          isTrue,
+        );
         expect(
           find.byKey(const Key('add_provider_pick_row_opencode-go')),
           findsOneWidget,
@@ -153,4 +166,32 @@ void main() {
       });
     }
   }
+
+  testWidgets('phone Add provider is the shared picker sheet and pulls down closed', (
+    tester,
+  ) async {
+    final setup = FakeProviderSetup(
+      templates: providerTemplates(),
+      instances: instanceJsons(),
+    );
+    await pumpModelsPage(tester, size: const Size(390, 844), setup: setup);
+    await tester.ensureVisible(find.byKey(ModelsPageKeys.addProvider));
+    await tester.pump();
+    await tester.tap(find.byKey(ModelsPageKeys.addProvider));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(PickerWindow), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+
+    await tester.fling(
+      find.byKey(const Key('add_provider_header_title')),
+      const Offset(0, 600),
+      1200,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byKey(const Key('add_provider_sheet')), findsNothing);
+    expect(find.byKey(ModelsPageKeys.addProvider), findsOneWidget);
+  });
 }

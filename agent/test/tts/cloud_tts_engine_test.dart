@@ -460,6 +460,63 @@ void main() {
   });
 
   test(
+    'a model_terms_required refusal is terms_required with safe diagnostics',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var status = 400;
+      var body =
+          '{"error":{"code":"model_terms_required",'
+          '"message":"accept at https://example.test/x sentence"}}';
+      server.listen((incoming) async {
+        incoming.response
+          ..statusCode = status
+          ..write(body);
+        await incoming.response.close();
+      });
+      Future<TtsException> run() async {
+        final stream = HttpCloudTtsTransport().open(
+          CloudTtsCall(
+            uri: Uri.parse(
+              'http://${server.address.address}:${server.port}/tts',
+            ),
+            headers: const {kGeminiTtsApiKeyHeader: _key},
+            body: utf8.encode('{}'),
+            providerTemplate: 'groq',
+          ),
+        );
+        try {
+          await stream.bytes.drain<void>();
+        } on TtsException catch (error) {
+          return error;
+        }
+        throw StateError('expected a failure');
+      }
+
+      final terms = await run();
+      expect(terms.code, 'terms_required');
+      expect(terms.providerTemplate, 'groq');
+      expect(terms.httpStatus, 400);
+      expect(terms.providerCode, 'model_terms_required');
+      expect(terms.message, isNot(contains('example.test')));
+      expect(terms.message, isNot(contains(_key)));
+
+      body = '{"error":{"code":"model_terms_required_x","message":"no"}}';
+      expect((await run()).code, 'failed');
+
+      body = '{"error":{"code":"Bad Code https://example.test","message":""}}';
+      status = 500;
+      final other = await run();
+      expect(other.code, 'failed');
+      expect(other.providerCode, isNull);
+
+      body = '{}';
+      status = HttpStatus.tooManyRequests;
+      expect((await run()).code, 'limit');
+    },
+  );
+
+  test(
     'cancel aborts, drops late bytes and closes the output stream',
     () async {
       final transport = _FakeTransport();

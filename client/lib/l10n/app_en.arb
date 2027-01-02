@@ -3075,7 +3075,7 @@
   "modelsActionModels": "Models",
   "modelsActionComplete": "Complete",
   "modelsActionRelink": "Relink",
-  "modelsUsageRemainingNote": "The percent is what is left, with the reset time beside it",
+  "modelsUsageUsedNote": "The percent is what is used, with the reset time beside it",
   "modelsUsageSignInEnded": "Sign-in ended",
   "modelsUsageSetupIncomplete": "Setup is not complete",
   "modelsUsageLoadFailed": "Usage could not be loaded.",
@@ -3184,9 +3184,9 @@
   "providerManageDefaultModel": "Default model",
   "providerManageNoModel": "Not selected",
   "providerManageAutoFailover": "Use automatically if another provider fails",
-  "providerManageUsageTitle": "Remaining of usage",
-  "providerManageRemainingPercent": "{percent}%",
-  "@providerManageRemainingPercent": {
+  "providerManageUsageTitle": "Usage",
+  "providerManageUsedPercent": "{percent}%",
+  "@providerManageUsedPercent": {
     "placeholders": {
       "percent": {
         "type": "String"
@@ -3436,6 +3436,7 @@
   "readAloudResume": "Resume reading",
   "readAloudNotInstalled": "The voice is not installed on this device.",
   "readAloudUnsupportedLanguage": "The voice cannot read this language.",
+  "readAloudTermsRequired": "The provider asks you to accept this voice's terms first. Accept them in your account on the provider's site, then try again.",
   "readAloudFailed": "Reading aloud failed.",
   "messageCopiedToClipboard": "Message copied to clipboard",
   "copyFailedToClipboard": "Failed to copy to clipboard",

@@ -2,11 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transport.dart';
+import 'package:sanad_client/features/dictation/domain/dictation_transcription_source.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transport_resolver.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_ability_state_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_change_shell.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_transcription_picker.dart';
@@ -27,10 +32,11 @@ class _UnusedResolver implements DictationResolver {
 }
 
 class _RecordingCubit extends DictationCubit {
-  _RecordingCubit()
+  _RecordingCubit({bool? Function(String deviceId)? sourceSelectionSupported})
     : super(
         resolver: _UnusedResolver(),
         capture: SilentDictationCapture(),
+        sourceSelectionSupported: sourceSelectionSupported,
       );
 
   int refreshes = 0;
@@ -139,10 +145,29 @@ Map<String, dynamic> _cloudPage({
   return base;
 }
 
+ProviderTemplateDto _abilityTemplate({
+  required String name,
+  required String ability,
+  String? wire,
+}) => ProviderTemplateDto(
+  name: name,
+  displayName: name,
+  description: 'Cloud models',
+  authType: 'api_key',
+  authFlow: 'api_key',
+  apiMode: 'chat_completions',
+  supportsModelFetch: true,
+  disconnectable: true,
+  fallbackModels: const [],
+  aliases: const [],
+  abilities: [ProviderAbilityDeclarationDto(ability: ability, wire: wire)],
+);
+
 Future<void> _openPicker(
   WidgetTester tester, {
   required DictationCubit cubit,
   ProviderPageClient? pageClient,
+  ProviderSetupClient? setupClient,
 }) async {
   await pumpTestApp(
     tester,
@@ -155,6 +180,7 @@ Future<void> _openPicker(
           device: modelsPageDevice,
           cubit: cubit,
           pageClient: pageClient,
+          setupClient: setupClient,
         ),
         child: const Text('open'),
       ),
@@ -475,5 +501,97 @@ void main() {
       ),
     );
     await tester.pump();
+  });
+
+  testWidgets('one Add provider button opens the add flow on the transcription filter for the bound device', (
+    tester,
+  ) async {
+    final setup = FakeProviderSetup(
+      instances: instanceJsons(),
+      templates: [
+        _abilityTemplate(name: 'groq', ability: 'transcription', wire: 'batch'),
+        _abilityTemplate(name: 'transform', ability: 'chat'),
+      ],
+    );
+    getIt.registerLazySingleton<ProviderSetupClient>(() => setup);
+    addTearDown(() => getIt.unregister<ProviderSetupClient>());
+    tester.view.physicalSize = const Size(402, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final dictation = modelsDictation();
+    await _openPicker(tester, cubit: dictation.cubit);
+    dictation.transport.controller.add(
+      _status(
+        selected: 'whisper-ar',
+        source: _internalSource,
+        models: [_model(id: 'whisper-ar', name: 'Whisper Arabic')],
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    final add = find.byKey(ModelsChangeKeys.transcriptionAddProvider);
+    expect(add, findsOneWidget);
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
+    expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+    expect(find.byKey(const Key('add_provider_pick_row_transform')), findsNothing);
+    expect(setup.templateAgentIds.last, modelsPageDevice.id);
+    expect(setup.instanceAgentIds.last, modelsPageDevice.id);
+  });
+
+  testWidgets('an older Agent that cannot choose the transcription source shows no Add provider button', (
+    tester,
+  ) async {
+    final setup = FakeProviderSetup(
+      instances: instanceJsons(),
+      templates: [_abilityTemplate(name: 'groq', ability: 'transcription')],
+    );
+    getIt.registerLazySingleton<ProviderSetupClient>(() => setup);
+    addTearDown(() => getIt.unregister<ProviderSetupClient>());
+    final cubit = _RecordingCubit(sourceSelectionSupported: (_) => false);
+    addTearDown(cubit.close);
+
+    await _openPicker(tester, cubit: cubit);
+    cubit.show(
+      const DictationModelStatus(
+        source: DictationTranscriptionSource(
+          source: 'internal',
+          providerName: 'Sanad',
+          place: 'inside_sanad',
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(ModelsChangeKeys.transcriptionAddProvider), findsNothing);
+  });
+
+  testWidgets('no Add provider button when the app has no ProviderSetupClient', (
+    tester,
+  ) async {
+    final dictation = modelsDictation();
+    await _openPicker(tester, cubit: dictation.cubit);
+    dictation.transport.controller.add(
+      _status(
+        selected: 'whisper-ar',
+        source: _internalSource,
+        models: [_model(id: 'whisper-ar', name: 'Whisper Arabic')],
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    final l10n = AppLocalizations.of(tester.element(find.byKey(ModelsChangeKeys.transcriptionSheet)))!;
+    expect(find.byKey(ModelsChangeKeys.transcriptionAddProvider), findsNothing);
+    expect(find.text(l10n.modelsChangeWithYourKey), findsNothing);
+    expect(find.text(l10n.modelsChangeTranscriptionCloudNote), findsNothing);
   });
 }

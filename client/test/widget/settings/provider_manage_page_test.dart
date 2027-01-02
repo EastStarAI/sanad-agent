@@ -699,9 +699,9 @@ void main() {
         findsOneWidget,
       );
     }
-    expect(find.text('97%'), findsOneWidget);
-    expect(find.text('51%'), findsOneWidget);
-    expect(find.text('62%'), findsOneWidget);
+    expect(find.text('3%'), findsOneWidget);
+    expect(find.text('49%'), findsOneWidget);
+    expect(find.text('38%'), findsOneWidget);
     expect(find.text(l10n.providerManageUsedNow), findsOneWidget);
     expect(find.text('deepseek-v4.1-flash'), findsOneWidget);
     expect(

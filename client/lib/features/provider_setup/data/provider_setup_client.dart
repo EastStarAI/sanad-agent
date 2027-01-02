@@ -26,6 +26,21 @@ class ModelPickerCatalogRetired implements Exception {
   const ModelPickerCatalogRetired();
 }
 
+/// The last Add provider picker answer read for one device in this run of the
+/// app: templates, connections, and readiness. Held in memory only, carries no
+/// secret, and is dropped with the device's picker answers.
+class AddProviderSnapshot {
+  const AddProviderSnapshot({
+    required this.templates,
+    required this.instances,
+    required this.readiness,
+  });
+
+  final List<ProviderTemplateDto> templates;
+  final List<ProviderInstanceDto> instances;
+  final ProviderReadinessDto readiness;
+}
+
 /// One in-flight picker catalog read and the transport binding it started
 /// on. The map slot doubles as the read's publish token: a read that a
 /// newer-binding successor replaced is no longer the slot holder and must
@@ -45,6 +60,7 @@ abstract class ProviderSetupClient {
   /// the updating line; [DeviceCubit] drops answers of devices that leave the
   /// inventory or on sign-out, and retires late reads.
   final Map<String, ModelPickerCatalogAnswer> _pickerAnswers = {};
+  final Map<String, AddProviderSnapshot> _addProviderSnapshots = {};
   final Map<String, _PickerCatalogFlight> _pickerReads = {};
   final Map<String, int> _pickerGenerations = {};
   Set<String>? _livePickerDevices;
@@ -76,6 +92,46 @@ abstract class ProviderSetupClient {
     return _pickerAnswers[key];
   }
 
+  /// The last Add provider picker snapshot read for [agent]'s device, null
+  /// until that device has been read this run.
+  AddProviderSnapshot? cachedAddProviderSnapshot({DeviceConfig? agent}) {
+    final key = _pickerDeviceKey(agent);
+    if (!(_livePickerDevices?.contains(key) ?? true)) return null;
+    return _addProviderSnapshots[key];
+  }
+
+  /// Captures the picker session and device generation at the start of an Add
+  /// provider read. Pass both to [rememberAddProviderSnapshot] so a read
+  /// retired by sign-out or by removal and re-add of the device is never
+  /// remembered.
+  ({int session, int generation}) captureAddProviderRead({
+    DeviceConfig? agent,
+  }) {
+    final key = _pickerDeviceKey(agent);
+    final generation = _pickerGenerations.putIfAbsent(key, () => 0);
+    return (session: _pickerSession, generation: generation);
+  }
+
+  /// Checks the original device and account when a picker hands off to Add provider.
+  bool Function() capturePickerOwnership({DeviceConfig? agent}) {
+    final binding = captureAddProviderRead(agent: agent);
+    return () => _pickerLive(_pickerDeviceKey(agent), binding.session, binding.generation);
+  }
+
+  /// Remembers one Add provider picker snapshot for [agent]'s device. A device
+  /// already dropped by the inventory boundary never gets a late write, and a
+  /// read from a previous session or device generation is ignored.
+  void rememberAddProviderSnapshot(
+    AddProviderSnapshot snapshot, {
+    DeviceConfig? agent,
+    required int session,
+    required int generation,
+  }) {
+    final key = _pickerDeviceKey(agent);
+    if (!_pickerLive(key, session, generation)) return;
+    _addProviderSnapshots[key] = snapshot;
+  }
+
   /// Drops the kept picker answers of devices not in [liveDeviceIds].
   ///
   /// [reset] clears every answer (even one of a retained local inventory) and
@@ -85,6 +141,7 @@ abstract class ProviderSetupClient {
     _livePickerDevices = liveDeviceIds;
     final keys = <String>{
       ..._pickerAnswers.keys,
+      ..._addProviderSnapshots.keys,
       ..._pickerReads.keys,
       ..._pickerGenerations.keys,
     };
@@ -92,6 +149,7 @@ abstract class ProviderSetupClient {
       if (reset || !liveDeviceIds.contains(key)) {
         _pickerGenerations[key] = (_pickerGenerations[key] ?? 0) + 1;
         _pickerAnswers.remove(key);
+        _addProviderSnapshots.remove(key);
         _pickerReads.remove(key)?.future?.ignore();
       }
     }

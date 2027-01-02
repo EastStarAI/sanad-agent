@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_brand_icon.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/open_add_provider.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
@@ -22,6 +25,9 @@ Future<bool> showSearchChangeSheet(
   BuildContext context, {
   required DeviceConfig device,
   required DeviceSettingsClient client,
+  ProviderSetupClient? setupClient,
+  VoidCallback? onAddProvider,
+  bool Function()? isStillCurrent,
   VoidCallback? onOpenDeviceSettings,
 }) async {
   final changed = await showPickerWindow<bool>(
@@ -31,6 +37,9 @@ Future<bool> showSearchChangeSheet(
       child: _SearchPicker(
         device: device,
         client: client,
+        setupClient: setupClient,
+        onAddProvider: onAddProvider,
+        isStillCurrent: isStillCurrent,
         isSheet: isSheet,
         onOpenDeviceSettings: onOpenDeviceSettings,
       ),
@@ -43,12 +52,18 @@ class _SearchPicker extends StatefulWidget {
   const _SearchPicker({
     required this.device,
     required this.client,
+    required this.setupClient,
+    required this.onAddProvider,
+    required this.isStillCurrent,
     required this.isSheet,
     required this.onOpenDeviceSettings,
   });
 
   final DeviceConfig device;
   final DeviceSettingsClient client;
+  final ProviderSetupClient? setupClient;
+  final VoidCallback? onAddProvider;
+  final bool Function()? isStillCurrent;
   final bool isSheet;
   final VoidCallback? onOpenDeviceSettings;
 
@@ -70,6 +85,7 @@ class _SecretTextEditingController extends TextEditingController {
 
 class _SearchPickerState extends State<_SearchPicker> {
   final _SecretTextEditingController _keyController = _SecretTextEditingController();
+  late final bool Function()? _ownsPicker;
   DeviceSettingsSnapshot? _settings;
   bool _updating = false;
   bool _loadFailed = false;
@@ -83,6 +99,9 @@ class _SearchPickerState extends State<_SearchPicker> {
   @override
   void initState() {
     super.initState();
+    final setup = widget.setupClient ??
+        (getIt.isRegistered<ProviderSetupClient>() ? getIt<ProviderSetupClient>() : null);
+    _ownsPicker = setup?.capturePickerOwnership(agent: widget.device);
     _settings = widget.client.cachedSnapshotFor(widget.device);
     unawaited(_reload());
   }
@@ -181,6 +200,31 @@ class _SearchPickerState extends State<_SearchPicker> {
       _keyError = null;
       _keyController.clear();
     });
+  }
+
+  void _addProvider() {
+    if (_ownsPicker?.call() != true ||
+        widget.isStillCurrent?.call() == false ||
+        !canOpenAddProvider(widget.device, client: widget.setupClient)) {
+      return;
+    }
+    final callback = widget.onAddProvider;
+    if (callback != null) {
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isCurrent) return;
+      Navigator.of(context).pop();
+      callback();
+      return;
+    }
+    unawaited(
+      openAddProvider(
+        context,
+        device: widget.device,
+        initialAbility: 'search',
+        client: widget.setupClient,
+        closePicker: true,
+      ),
+    );
   }
 
   Widget _keyEditor(AppLocalizations l10n, DeviceSettingsSnapshot settings) {
@@ -328,6 +372,17 @@ class _SearchPickerState extends State<_SearchPicker> {
           },
         ),
       ]);
+      if (canOpenAddProvider(widget.device, client: widget.setupClient)) {
+        slivers.add(
+          SliverToBoxAdapter(
+            child: PickerAddProviderRow(
+              key: ModelsChangeKeys.searchAddProvider,
+              label: l10n.modelsAddProvider,
+              onTap: _addProvider,
+            ),
+          ),
+        );
+      }
     }
 
     return PickerWindow(

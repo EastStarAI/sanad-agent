@@ -71,7 +71,8 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
   /// The presented cloud route the Agent's `read_aloud.state` answer belongs
   /// to, that answer, and the route whose one question is in flight. The
   /// capability projection drops `read_aloud`, so a phone over the cloud relay
-  /// asks; only the present route's answer counts.
+  /// asks; only the present route's answer counts. A null answer is
+  /// unanswered (unknown); an answered false is known but not ready.
   Object? _route;
   bool? _stateAvailable;
   Object? _askedRoute;
@@ -110,6 +111,7 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
     ToastUtils.showError(context, switch (state.error) {
       'not_installed' => l10n.readAloudNotInstalled,
       'unsupported_language' => l10n.readAloudUnsupportedLanguage,
+      'terms_required' => l10n.readAloudTermsRequired,
       _ => l10n.readAloudFailed,
     });
   }
@@ -135,9 +137,9 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
     if (!mounted) return;
     final deviceId = widget.deviceId ?? '';
     final device = _presented(deviceId);
-    final declared = context.read<DeviceCapabilitiesCubit>().state.getForAgent(deviceId).supportsReadAloud;
+    final declared = context.read<DeviceCapabilitiesCubit>().state.getForAgent(deviceId);
     final inCall = context.read<VoiceStreamCubit>().state.isSessionActive;
-    final route = device == null || declared ? null : _cubit.cloudRoute(device);
+    final route = device == null || declared.readAloudKnown ? null : _cubit.cloudRoute(device);
     final changed = route != _route;
     if (changed) {
       // The old route's answer and question are retired: a local route only
@@ -147,7 +149,11 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
       _askedRoute = null;
       _askGeneration++;
     }
-    _cubit.setDevice(device, capable: (declared || _stateAvailable == true) && !inCall);
+    _cubit.setDevice(
+      device,
+      known: (declared.readAloudKnown || _stateAvailable != null) && !inCall,
+      ready: (declared.supportsReadAloud || _stateAvailable == true) && !inCall,
+    );
     if (device != null && route != null && (changed || refreshed)) _askState(device, route);
   }
 

@@ -4,23 +4,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 // ignore: depend_on_referenced_packages
 import 'package:markdown/markdown.dart' as md;
-import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
-import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
-import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
-import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
-import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/open_add_provider.dart';
 import 'package:sanad_client/features/read_aloud/presentation/read_aloud_cubit.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_read_aloud_change_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 
 /// The one read-aloud control of a final answer: speaker, loading, pause and
-/// resume. Absent while the connected Agent cannot read aloud. A long press
-/// in any state opens the voice choice for this conversation's device; a
-/// running reading goes on while it is open.
+/// resume. Absent while the connected Agent does not know read-aloud. While
+/// no voice is ready, a press opens the voice choice instead of speaking,
+/// like a long press in any state; a running reading goes on while it is open.
 class ReadAloudButton extends StatelessWidget {
   const ReadAloudButton({super.key, required this.answerId, required this.drawnBlocks});
 
@@ -31,12 +26,13 @@ class ReadAloudButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = context.select<ReadAloudCubit?, ReadAloudStatus?>((cubit) {
+    final selection = context.select<ReadAloudCubit?, (ReadAloudStatus, bool)?>((cubit) {
       final state = cubit?.state;
       if (state == null || !state.available) return null;
-      return state.answerId == answerId ? state.status : ReadAloudStatus.idle;
+      return (state.answerId == answerId ? state.status : ReadAloudStatus.idle, state.ready);
     });
-    if (status == null) return const SizedBox.shrink();
+    if (selection == null) return const SizedBox.shrink();
+    final (status, ready) = selection;
     final cubit = context.read<ReadAloudCubit>();
     final l10n = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
@@ -44,7 +40,7 @@ class ReadAloudButton extends StatelessWidget {
       ReadAloudStatus.idle => (
         l10n.readAloud,
         Icons.volume_up_outlined,
-        () => cubit.start(answerId, drawnBlocks()),
+        () => ready ? cubit.start(answerId, drawnBlocks()) : unawaited(_openSheet(context, cubit)),
       ),
       ReadAloudStatus.loading => (l10n.readAloudLoading, null, cubit.pause),
       ReadAloudStatus.playing => (l10n.readAloudPause, Icons.pause_circle_outline, cubit.pause),
@@ -101,46 +97,15 @@ class ReadAloudButton extends StatelessWidget {
       currentProviderId: choice?.providerId ?? '',
       currentModel: choice?.model,
       currentVoice: choice?.voice,
-      onAddProvider: () => unawaited(_openAddProvider(context, device)),
+      onAddProvider: canOpenAddProvider(device)
+          ? () => unawaited(_openAddProvider(context, device))
+          : null,
     );
     // Learn what the sheet stored, so the next reading speaks it.
     if (changed && context.mounted) await cubit.refreshChoice(device);
   }
 
   /// The same Add provider flow the Models page opens, for this device.
-  Future<void> _openAddProvider(BuildContext context, DeviceConfig device) async {
-    if (!context.mounted || !getIt.isRegistered<ProviderSetupClient>()) return;
-    final cubit = ProviderSetupCubit(
-      client: getIt<ProviderSetupClient>(),
-      agent: device,
-      addFlow: true,
-    );
-    try {
-      final supportsSelection = getIt.isRegistered<DeviceCapabilitiesStore>()
-          ? getIt<DeviceCapabilitiesStore>().getForAgent(device.id).supportsDictationSourceSelection
-          : false;
-      DictationCubit? dictation;
-      try {
-        dictation = supportsSelection ? context.read<DictationCubit>() : null;
-      } on ProviderNotFoundException {
-        dictation = null;
-      }
-      await showAddProviderSheet(
-        context: context,
-        cubit: cubit,
-        deviceName: device.name,
-        tasks: const [],
-        supportsDictationSourceSelection: supportsSelection,
-        onUseTranscriptionSource: dictation == null
-            ? null
-            : (providerId, mode) => dictation!.selectTranscriptionSource(
-                device: device,
-                providerId: providerId,
-                mode: mode,
-              ),
-      );
-    } finally {
-      await cubit.close();
-    }
-  }
+  Future<void> _openAddProvider(BuildContext context, DeviceConfig device) =>
+      openAddProvider(context, device: device, initialAbility: 'read_aloud');
 }

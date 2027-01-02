@@ -19,6 +19,10 @@ Map<String, dynamic> readAloudVoiceWire(CloudTtsVoice voice) => {
   'id': voice.id,
   'name': voice.name,
   if (voice.gender != null) 'gender': voice.gender,
+  // The provider-stated language tokens (tags such as `ar-SA`/`en-us` and
+  // names such as `Egyptian`); omitted when the source states none, so the
+  // Client can ask a sample in a language this voice actually lists.
+  if (voice.languages.isNotEmpty) 'languages': voice.languages,
 };
 
 String? localReadAloudVoiceName(String voice) {
