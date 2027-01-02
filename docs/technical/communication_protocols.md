@@ -354,7 +354,9 @@ The Gateway capability projection drops `read_aloud`, so a hosted Client (the ph
 
 Task 1384 adds the voice-list and choice commands below. They travel on the same
 explicit-device command envelope (`device_command` / `execute_command`) as every other device command
-and are routed by the Agent on both the local and the cloud connection, with no Gateway change. A Client\nshows the read-aloud button when `capabilities.read_aloud` is present as a boolean; only the value\ntrue reads at once (see [Read Aloud](read_aloud.md)). Every refusal of these commands is
+and are routed by the Agent on both the local and the cloud connection, with no Gateway change. A Client
+shows the read-aloud button when `capabilities.read_aloud` is present as a boolean; only the value
+true reads at once (see [Read Aloud](read_aloud.md)). Every refusal of these commands is
 an `error` event with the request's `request_id`, a typed `code` and a message; one typed code is used
 for an unknown field type or a missing required field (`invalid_request`).
 
