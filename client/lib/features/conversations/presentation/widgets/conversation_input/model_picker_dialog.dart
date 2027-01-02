@@ -227,6 +227,7 @@ class ModelPickerDialog extends StatefulWidget {
 class _ModelPickerDialogState extends State<ModelPickerDialog> {
   TextEditingController? _searchController;
   late final ProviderRuntimeCubit _runtime;
+  late final bool Function() _ownsPicker;
   ProviderUsageCubit? _usage;
   late final DeviceConfig? _boundAgent;
   late final String _deviceKey;
@@ -262,6 +263,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         widget.usageCubit ??
         (getIt.isRegistered<ProviderUsageCubit>() ? getIt<ProviderUsageCubit>() : null);
     final client = widget.client ?? getIt<ProviderSetupClient>();
+    _ownsPicker = client.capturePickerOwnership(agent: _boundAgent);
     _runtime = ProviderRuntimeCubit(client: client, agent: _boundAgent);
     _scopeListened = widget.deviceScope;
     _scopeListened?.addListener(_onDeviceScopeChanged);
@@ -434,12 +436,15 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   bool get _canAddProvider => canOpenAddProvider(_boundAgent, client: widget.client);
 
   void _addProvider() {
+    _onDeviceScopeChanged();
+    if (_deviceCubit case final devices?) _onDeviceState(devices.state);
+    if (_closing || !_ownsPicker() || !_canAddProvider) return;
     final callback = widget.onAddProvider;
     if (callback != null) {
       final route = _route ?? ModalRoute.of(context);
       if (route != null && route.isCurrent) {
         Navigator.of(context).pop();
-        WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+        callback();
       }
       return;
     }

@@ -29,6 +29,13 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
+class _PickerRouteObserver extends NavigatorObserver {
+  int pushes = 0;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => pushes++;
+}
+
 class _PickerDeviceCubit extends Cubit<DeviceState> implements DeviceCubit {
   _PickerDeviceCubit(super.initialState);
   void update(DeviceState state) => emit(state);
@@ -219,9 +226,11 @@ Future<void> _openPicker(
   List<String>? providerOrder,
   bool settle = true,
   DeviceCubit? devices,
+  NavigatorObserver? observer,
   Locale locale = const Locale('en'),
 }) async {
   final app = MaterialApp(
+      navigatorObservers: [if (observer != null) observer],
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -1540,6 +1549,39 @@ void main() {
     expect(find.byKey(const Key('add_provider_pick_row_groq')), findsNothing);
     expect(fakeClient.templateAgentIds.last, agent.id);
     expect(fakeClient.instanceAgentIds.last, agent.id);
+  });
+
+  testWidgets('Add provider handoff finishes at the tap and respects the device scope', (tester) async {
+    tester.view.physicalSize = const Size(402, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final a = DeviceConfig(id: 'dev-a', name: 'Device A', isOnline: true);
+    final b = DeviceConfig(id: 'dev-b', name: 'Device B', isOnline: true);
+    final scope = ValueNotifier<DeviceConfig?>(a);
+    addTearDown(scope.dispose);
+    final observer = _PickerRouteObserver();
+    fakeClient.templatesResult = [_abilityTemplate(name: 'opencode-go', ability: 'chat')];
+    await _openPicker(tester, agent: a, deviceScope: scope, observer: observer, onSelected: (_, _) async => true);
+    final add = find.byKey(const Key('model_picker_add_provider'));
+    final sheet = find.byKey(const Key('add_provider_sheet'));
+
+    scope.value = b;
+    final beforeStaleTap = observer.pushes;
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(observer.pushes, beforeStaleTap);
+    expect(sheet, findsNothing);
+
+    scope.value = a;
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    final beforeCurrentTap = observer.pushes;
+    await tester.tap(add);
+    expect(observer.pushes, beforeCurrentTap + 1, reason: 'the Add route is pushed before the next frame');
+    scope.value = b;
+    await tester.pumpAndSettle();
+    expect(sheet, findsOneWidget);
+    expect(fakeClient.templateAgentIds.last, a.id);
   });
 
   testWidgets('Add provider is hidden when the bound device is offline', (tester) async {

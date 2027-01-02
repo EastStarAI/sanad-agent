@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_brand_icon.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -26,6 +27,7 @@ Future<bool> showSearchChangeSheet(
   required DeviceSettingsClient client,
   ProviderSetupClient? setupClient,
   VoidCallback? onAddProvider,
+  bool Function()? isStillCurrent,
   VoidCallback? onOpenDeviceSettings,
 }) async {
   final changed = await showPickerWindow<bool>(
@@ -37,6 +39,7 @@ Future<bool> showSearchChangeSheet(
         client: client,
         setupClient: setupClient,
         onAddProvider: onAddProvider,
+        isStillCurrent: isStillCurrent,
         isSheet: isSheet,
         onOpenDeviceSettings: onOpenDeviceSettings,
       ),
@@ -51,6 +54,7 @@ class _SearchPicker extends StatefulWidget {
     required this.client,
     required this.setupClient,
     required this.onAddProvider,
+    required this.isStillCurrent,
     required this.isSheet,
     required this.onOpenDeviceSettings,
   });
@@ -59,6 +63,7 @@ class _SearchPicker extends StatefulWidget {
   final DeviceSettingsClient client;
   final ProviderSetupClient? setupClient;
   final VoidCallback? onAddProvider;
+  final bool Function()? isStillCurrent;
   final bool isSheet;
   final VoidCallback? onOpenDeviceSettings;
 
@@ -80,6 +85,7 @@ class _SecretTextEditingController extends TextEditingController {
 
 class _SearchPickerState extends State<_SearchPicker> {
   final _SecretTextEditingController _keyController = _SecretTextEditingController();
+  late final bool Function()? _ownsPicker;
   DeviceSettingsSnapshot? _settings;
   bool _updating = false;
   bool _loadFailed = false;
@@ -93,6 +99,9 @@ class _SearchPickerState extends State<_SearchPicker> {
   @override
   void initState() {
     super.initState();
+    final setup = widget.setupClient ??
+        (getIt.isRegistered<ProviderSetupClient>() ? getIt<ProviderSetupClient>() : null);
+    _ownsPicker = setup?.capturePickerOwnership(agent: widget.device);
     _settings = widget.client.cachedSnapshotFor(widget.device);
     unawaited(_reload());
   }
@@ -194,12 +203,17 @@ class _SearchPickerState extends State<_SearchPicker> {
   }
 
   void _addProvider() {
+    if (_ownsPicker?.call() != true ||
+        widget.isStillCurrent?.call() == false ||
+        !canOpenAddProvider(widget.device, client: widget.setupClient)) {
+      return;
+    }
     final callback = widget.onAddProvider;
     if (callback != null) {
       final route = ModalRoute.of(context);
       if (route == null || !route.isCurrent) return;
       Navigator.of(context).pop();
-      WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+      callback();
       return;
     }
     unawaited(

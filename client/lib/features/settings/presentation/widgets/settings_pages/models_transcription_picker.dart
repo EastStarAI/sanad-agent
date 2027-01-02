@@ -482,13 +482,17 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   }
 
   void _addProvider() {
-    if (!_ownership.ensureActive() || _closed) return;
+    if (!_ownership.ensureActive() ||
+        _closed ||
+        !canOpenAddProvider(widget.device, client: widget.setupClient)) {
+      return;
+    }
     final callback = widget.onAddProvider;
     if (callback != null) {
       final route = _pickerRoute ?? ModalRoute.of(context);
       if (route == null || !route.isCurrent) return;
       _popPicker(false);
-      WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+      callback();
       return;
     }
     unawaited(

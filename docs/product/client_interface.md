@@ -587,7 +587,9 @@ one sticky provider header, one group box and one row:
   while the window's bound device is connected and the app exposes a
   `ProviderSetupClient`. Tapping it closes the picker and opens the
   shared Add provider flow on that window's ability filter for the same
-  device; absence of the client, an offline device, an older Agent that
+  device. Chat, search, and transcription check the picker still belongs to
+  that device and account at the tap, then close and open in the same step.
+  Absence of the client, an offline device, an older Agent that
   cannot choose a transcription source, or a window without it shows no
   row. Image generation keeps its existing **Add a provider** action under
   the same visibility gate.

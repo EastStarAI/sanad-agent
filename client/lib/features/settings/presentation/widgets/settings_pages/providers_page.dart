@@ -369,6 +369,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
       device: device,
       client: _settingsClient,
       setupClient: widget.providerSetupClient,
+      isStillCurrent: () => mounted && widget.device.id == device.id,
       onAddProvider: canOpenAddProvider(device, client: widget.providerSetupClient)
           ? () => unawaited(_openAddProviderSheet(device: device, initialAbility: 'search'))
           : null,

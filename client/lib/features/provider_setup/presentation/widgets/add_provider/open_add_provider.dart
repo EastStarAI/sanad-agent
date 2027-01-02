@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
@@ -90,13 +88,5 @@ Future<void> openAddProvider(
   final route = ModalRoute.of(context);
   if (host == null || route == null || !route.isCurrent) return;
   navigator.pop();
-  final done = Completer<void>();
-  WidgetsBinding.instance.addPostFrameCallback((_) async {
-    try {
-      await run(host);
-    } finally {
-      done.complete();
-    }
-  });
-  await done.future;
+  await run(host);
 }
