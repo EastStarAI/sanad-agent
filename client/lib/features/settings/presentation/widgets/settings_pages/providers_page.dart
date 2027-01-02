@@ -484,9 +484,9 @@ class _ProvidersPageState extends State<ProvidersPage> {
           activeFilter: _activeFilter,
           availableFilters: filters,
           onFilterChanged: (filter) => setState(() => _activeFilter = filter),
-          onAddProvider: () => unawaited(
-            _openAddProviderSheet(device: widget.device, initialAbility: 'all'),
-          ),
+          onAddProvider: widget.device.isOnline
+              ? () => unawaited(_openAddProviderSheet(device: widget.device, initialAbility: 'all'))
+              : null,
           onModels: () => unawaited(_openSanadModelsPage()),
           onManage: (provider) => unawaited(_openProviderManage(provider)),
         ),

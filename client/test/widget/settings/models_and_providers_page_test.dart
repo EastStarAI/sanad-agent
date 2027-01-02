@@ -461,6 +461,37 @@ void main() {
     ]);
   });
 
+  testWidgets('the loaded page does not offer a dead Add provider action offline', (tester) async {
+    final device = DeviceConfig(id: modelsPageDevice.id, name: modelsPageDevice.name, isOnline: true);
+    final pageClient = ProviderPageClient(FakeModelsCommands(response: modelsPayload(page: pageJson())));
+    final settingsClient = FakeModelsSettings();
+    final setupClient = FakeProviderSetup(templates: providerTemplates(), instances: instanceJsons());
+    tester.view.physicalSize = const Size(1400, 2200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    Future<void> showPage(DeviceConfig device) async {
+      await pumpTestApp(
+        tester,
+        child: ProvidersPage(
+          device: device,
+          pageClient: pageClient,
+          settingsClient: settingsClient,
+          providerSetupClient: setupClient,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await showPage(device);
+    expect(find.byKey(ModelsPageKeys.addProvider), findsOneWidget);
+    await showPage(device.copyWith(isOnline: false));
+    expect(find.byKey(ModelsPageKeys.providersCard), findsOneWidget);
+    expect(find.byKey(ModelsPageKeys.addProvider), findsNothing);
+    await showPage(device);
+    expect(find.byKey(ModelsPageKeys.addProvider), findsOneWidget);
+  });
+
   testWidgets('search row shows today provider and Change opens search sheet', (
     tester,
   ) async {
