@@ -659,19 +659,10 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
     if (widget.onAddProvider != null) {
       slivers.add(
         SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
-            child: PickerGroup(
-              children: [
-                PickerRow(
-                  key: ModelsChangeKeys.readAloudAddProvider,
-                  centerSingleLine: true,
-                  title: l10n.modelsAddProvider,
-                  leading: Icon(Symbols.add, size: 18, color: Theme.of(context).colorScheme.primary),
-                  onTap: _addProvider,
-                ),
-              ],
-            ),
+          child: PickerAddProviderRow(
+            key: ModelsChangeKeys.readAloudAddProvider,
+            label: l10n.modelsAddProvider,
+            onTap: _addProvider,
           ),
         ),
       );

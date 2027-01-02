@@ -7,6 +7,7 @@ import 'package:sanad_client/core/presentation/bloc/appearance/appearance_state.
 import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_ability_state_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_template_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/models_image_generation_change_sheet.dart';
@@ -68,6 +69,24 @@ Map<String, dynamic> _sttStatus({
   'models': models,
   if (install != null) 'install': install,
 };
+
+ProviderTemplateDto _abilityTemplate({
+  required String name,
+  required String ability,
+  String? wire,
+}) => ProviderTemplateDto(
+  name: name,
+  displayName: name,
+  description: 'Cloud models',
+  authType: 'api_key',
+  authFlow: 'api_key',
+  apiMode: 'chat_completions',
+  supportsModelFetch: true,
+  disconnectable: true,
+  fallbackModels: const [],
+  aliases: const [],
+  abilities: [ProviderAbilityDeclarationDto(ability: ability, wire: wire)],
+);
 
 Map<String, dynamic> _pageWithGroq() {
   final page = pageJson();
@@ -902,26 +921,15 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
     });
 
-    testWidgets('Groq without a connection at 360 in Arabic: Add key opens the flow at Groq', (
+    testWidgets('at 360 in Arabic: one shared Add provider button opens the transcription filter', (
       tester,
     ) async {
       final dictation = modelsDictation();
       final setup = FakeProviderSetup(
         instances: instanceJsons(),
         templates: [
-          ...providerTemplates(),
-          const ProviderTemplateDto(
-            name: 'groq',
-            displayName: 'Groq',
-            description: 'Cloud models',
-            authType: 'api_key',
-            authFlow: 'api_key',
-            apiMode: 'chat_completions',
-            supportsModelFetch: true,
-            disconnectable: true,
-            fallbackModels: [],
-            aliases: [],
-          ),
+          _abilityTemplate(name: 'groq', ability: 'transcription', wire: 'batch'),
+          _abilityTemplate(name: 'opencode-go', ability: 'chat'),
         ],
       );
       await pumpModelsPage(
@@ -935,21 +943,25 @@ void main() {
       dictation.transport.controller.add(_statusWithSource(_internalSource));
       await _frames(tester);
 
-      expect(find.byKey(ModelsChangeKeys.transcriptionGroqAddKey), findsOneWidget);
-      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionGroqAddKey));
+      final l10n = _l10n(tester);
+      final add = find.byKey(ModelsChangeKeys.transcriptionAddProvider);
+      expect(add, findsOneWidget);
+      expect(
+        find.descendant(of: add, matching: find.text(l10n.modelsAddProvider)),
+        findsOneWidget,
+      );
+      expect(find.byKey(ModelsChangeKeys.transcriptionSource('groq-add-key')), findsNothing);
+      await tester.ensureVisible(add);
+      await tester.tap(add);
       await _frames(tester);
       await tester.pump(const Duration(seconds: 1));
+
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
       expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
-      // The deep link preselects Groq: its key step is already open, not the
-      // template picker.
-      expect(find.byKey(const Key('add_provider_api_key_field')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('add_provider_sheet')),
-          matching: find.text('Groq'),
-        ),
-        findsWidgets,
-      );
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_opencode-go')), findsNothing);
+      expect(setup.templateAgentIds.last, modelsPageDevice.id);
+      expect(setup.instanceAgentIds.last, modelsPageDevice.id);
     });
 
     testWidgets('Deepgram connected row streams and selects with streaming mode', (
@@ -986,65 +998,45 @@ void main() {
       expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
     });
 
-    testWidgets('Deepgram without a connection: Add key opens its key step', (tester) async {
+    testWidgets('existing transcription providers keep the shared Add provider button', (
+      tester,
+    ) async {
       final dictation = modelsDictation();
       final setup = FakeProviderSetup(
         instances: instanceJsons(),
         templates: [
-          ...providerTemplates(),
-          const ProviderTemplateDto(
-            name: 'deepgram',
-            displayName: 'Deepgram',
-            description: 'Cloud models',
-            authType: 'api_key',
-            authFlow: 'api_key',
-            apiMode: 'chat_completions',
-            supportsModelFetch: true,
-            disconnectable: true,
-            fallbackModels: [],
-            aliases: [],
-          ),
+          _abilityTemplate(name: 'groq', ability: 'transcription', wire: 'batch'),
+          _abilityTemplate(name: 'deepgram', ability: 'transcription', wire: 'streaming'),
+          _abilityTemplate(name: 'opencode-go', ability: 'chat'),
         ],
       );
       await pumpModelsPage(
         tester,
         size: const Size(402, 900),
         setup: setup,
-        locale: const Locale('ar'),
-        payload: modelsPayload(page: _pageWithGroq()),
+        payload: modelsPayload(page: _pageWithDeepgram()),
         dictation: dictation.cubit,
       );
       await _openTranscription(tester, width: 402);
-      dictation.transport.controller.add(_statusWithSource(_groqSource));
+      dictation.transport.controller.add(_statusWithSource(_internalSource));
       await _frames(tester);
 
-      final l10n = _l10n(tester);
-      expect(
-        find.descendant(
-          of: find.byKey(ModelsChangeKeys.transcriptionDeepgramAddKey),
-          matching: find.text(l10n.modelsChangeSearchAddKey),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(ModelsChangeKeys.transcriptionSource('deepgram-add-key')),
-          matching: find.text('النص يصل أثناء الكلام'),
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(ModelsChangeKeys.transcriptionDeepgramAddKey));
+      final add = find.byKey(ModelsChangeKeys.transcriptionAddProvider);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSource('groq-1')), findsOneWidget);
+      expect(find.byKey(ModelsChangeKeys.transcriptionSource('deepgram-1')), findsOneWidget);
+      expect(add, findsOneWidget);
+      await tester.ensureVisible(add);
+      await tester.tap(add);
       await _frames(tester);
       await tester.pump(const Duration(seconds: 1));
+
+      expect(find.byKey(ModelsChangeKeys.transcriptionSheet), findsNothing);
       expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
-      expect(find.byKey(const Key('add_provider_api_key_field')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('add_provider_sheet')),
-          matching: find.text('Deepgram'),
-        ),
-        findsWidgets,
-      );
+      expect(find.byKey(const Key('add_provider_pick_row_groq')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_deepgram')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_opencode-go')), findsNothing);
+      expect(setup.templateAgentIds.last, modelsPageDevice.id);
+      expect(setup.instanceAgentIds.last, modelsPageDevice.id);
     });
 
     testWidgets('with-your-key section at 360 in English', (tester) async {
@@ -1945,6 +1937,41 @@ void main() {
       await _frames(tester);
       expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
       expect(find.byType(ProvidersPage), findsOneWidget);
+    });
+
+    testWidgets('shared Add provider button opens the search filter for the bound device', (
+      tester,
+    ) async {
+      final setup = FakeProviderSetup(
+        instances: instanceJsons(),
+        templates: [
+          _abilityTemplate(name: 'serper', ability: 'search'),
+          _abilityTemplate(name: 'opencode-go', ability: 'chat'),
+        ],
+      );
+      await pumpModelsPage(
+        tester,
+        size: const Size(390, 844),
+        setup: setup,
+        payload: modelsPayload(page: pageJson(searchProvider: 'ddg')),
+        settings: FakeModelsSettings(),
+      );
+      await _openSearch(tester);
+
+      expect(find.byKey(ModelsChangeKeys.serperAddKey), findsOneWidget);
+      final add = find.byKey(ModelsChangeKeys.searchAddProvider);
+      expect(add, findsOneWidget);
+      await tester.ensureVisible(add);
+      await tester.tap(add);
+      await _frames(tester);
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.byKey(ModelsChangeKeys.searchSheet), findsNothing);
+      expect(find.byKey(const Key('add_provider_sheet')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_serper')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_pick_row_opencode-go')), findsNothing);
+      expect(setup.templateAgentIds.last, modelsPageDevice.id);
+      expect(setup.instanceAgentIds.last, modelsPageDevice.id);
     });
   });
 

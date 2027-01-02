@@ -52,8 +52,8 @@ class AddProviderFlow extends StatefulWidget {
   final VoidCallback? onCompleted;
   final VoidCallback? onClose;
 
-  /// Template to open the flow on once the catalog loads (for example Groq
-  /// from the transcription sheet's Add key row); null opens the picker.
+  /// Template to open the flow on once the catalog loads (for example a
+  /// transcription provider deep link); null opens the picker.
   final String? initialTemplateId;
 
   /// 1282 review: a host that renders its own header on the pick step (the

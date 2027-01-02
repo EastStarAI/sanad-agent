@@ -663,7 +663,7 @@ was (coming soon, no action).
 Both Change on that row and a long press on the read-aloud button open one
 window (`models_read_aloud_change_sheet.dart` → `models_read_aloud_voice_window.dart`)
 built from the shared picker parts (`PickerWindow`, `SliverPickerGroup`,
-`PickerProviderHeader`, `PickerRow`) in the glass presentation, with the
+`PickerProviderHeader`, `PickerRow`, `PickerAddProviderRow`) in the glass presentation, with the
 settings gear opening this device's provider settings. Change reloads the
 Models row after a pick; the long press re-reads `read_aloud.state_result`.
 
@@ -751,7 +751,8 @@ Models row after a pick; the long press re-reads `read_aloud.state_result`.
   and failed reads show the shared retry card with localized text.
 - **Notes and samples.** The cloud note (no price; omitted when there is no
   cloud provider) and the sample cost are the last lines of the list, after
-  the Add provider row; only the blocked reason and select/sample action
+  the shared Add provider row (shown while the device is connected and a
+  setup client is available); only the blocked reason and select/sample action
   errors pin under the list, so they are never hidden off-screen. Sample rules stay as above: one `read_aloud.sample`
   in a language the voice lists — the interface language when the voice
   lists it (or lists none), otherwise Arabic or English, whichever it

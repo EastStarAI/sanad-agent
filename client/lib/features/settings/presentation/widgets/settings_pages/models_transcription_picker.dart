@@ -8,46 +8,38 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
-import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
-import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/add_provider_flow.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/open_add_provider.dart';
 import 'package:sanad_client/features/settings/data/models/provider_page_dto.dart';
 import 'package:sanad_client/features/settings/data/provider_page_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
-import 'package:sanad_client/shared/widgets/picker/picker_group.dart';
-import 'package:sanad_client/shared/widgets/picker/picker_window.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import 'models_change_shell.dart';
 import 'models_transcription_picker_ownership.dart';
 import 'models_transcription_rows.dart';
 
-const String _addKeyPrefix = 'add-key:';
-
 /// Opens the transcription picker: one glass window listing the local Sanad
 /// models and, on an Agent that can choose the source, the cloud providers
-/// under **With your key**. Returns true when a choice was confirmed (so a
-/// first-use press can continue into recording).
+/// under **With your key** followed by one shared Add provider row. Returns
+/// true when a choice was confirmed (so a first-use press can continue into
+/// recording).
 ///
-/// [providers] and the two add-key flags come from the Models and Providers
-/// page when it already holds the page answer; otherwise the window reads the
-/// provider page itself when the app registered its client. Add key without an
-/// explicit callback opens the same Add provider flow here, starting at that
-/// provider.
+/// [providers] comes from the Models and Providers page when it already holds
+/// the page answer; otherwise the window reads the provider page itself when
+/// the app registered its client. The Add provider row opens the shared Add
+/// provider flow on the transcription filter for this device.
 Future<bool> showTranscriptionPicker(
   BuildContext context, {
   required DeviceConfig device,
   required DictationCubit cubit,
   bool fromSettings = false,
   List<ProviderPageProviderDto>? providers,
-  bool showGroqAddKey = false,
-  bool showDeepgramAddKey = false,
-  VoidCallback? onAddGroqKey,
-  VoidCallback? onAddDeepgramKey,
+  ProviderSetupClient? setupClient,
   ProviderPageClient? pageClient,
   TranscriptionPickerSession? session,
 }) async {
@@ -60,63 +52,12 @@ Future<bool> showTranscriptionPicker(
       isSheet: isSheet,
       fromSettings: fromSettings,
       providers: providers,
-      showGroqAddKey: showGroqAddKey,
-      showDeepgramAddKey: showDeepgramAddKey,
-      onAddGroqKey: onAddGroqKey,
-      onAddDeepgramKey: onAddDeepgramKey,
+      setupClient: setupClient,
       pageClient: pageClient,
       session: session,
     ),
   );
-  if (result is String && result.startsWith(_addKeyPrefix)) {
-    final template = result.substring(_addKeyPrefix.length);
-    if (context.mounted) {
-      await _openAddProviderFlow(context, device, cubit, template);
-    }
-    return false;
-  }
   return result == true;
-}
-
-/// The Open provider flow for one transcription provider template, using the
-/// app's setup client. Absent registration (bare harnesses) does nothing.
-Future<void> _openAddProviderFlow(
-  BuildContext context,
-  DeviceConfig device,
-  DictationCubit cubit,
-  String templateId,
-) async {
-  if (!getIt.isRegistered<ProviderSetupClient>()) return;
-  final setup = ProviderSetupCubit(
-    client: getIt<ProviderSetupClient>(),
-    agent: device,
-    addFlow: true,
-  );
-  try {
-    final supportsSelection = getIt.isRegistered<DeviceCapabilitiesStore>()
-        ? getIt<DeviceCapabilitiesStore>()
-              .getForAgent(device.id)
-              .supportsDictationSourceSelection
-        : false;
-    if (!context.mounted) return;
-    await showAddProviderSheet(
-      context: context,
-      cubit: setup,
-      deviceName: device.name,
-      tasks: const [],
-      initialTemplateId: templateId,
-      supportsDictationSourceSelection: supportsSelection,
-      onUseTranscriptionSource: supportsSelection
-          ? (providerId, mode) => cubit.selectTranscriptionSource(
-              device: device,
-              providerId: providerId,
-              mode: mode,
-            )
-          : null,
-    );
-  } finally {
-    await setup.close();
-  }
 }
 
 /// The one transcription picker window. Place it directly in tests; callers
@@ -129,10 +70,7 @@ class TranscriptionPicker extends StatefulWidget {
     this.isSheet = false,
     this.fromSettings = false,
     this.providers,
-    this.showGroqAddKey = false,
-    this.showDeepgramAddKey = false,
-    this.onAddGroqKey,
-    this.onAddDeepgramKey,
+    this.setupClient,
     this.pageClient,
     this.session,
   });
@@ -145,10 +83,10 @@ class TranscriptionPicker extends StatefulWidget {
   /// Connected providers when the opener already read the page; null makes
   /// the window seed from the cached provider-page snapshot.
   final List<ProviderPageProviderDto>? providers;
-  final bool showGroqAddKey;
-  final bool showDeepgramAddKey;
-  final VoidCallback? onAddGroqKey;
-  final VoidCallback? onAddDeepgramKey;
+
+  /// The injected setup client; null resolves the registered one for the
+  /// shared Add provider row.
+  final ProviderSetupClient? setupClient;
 
   /// Per-device provider-page cache/boundary; defaults to the registered one.
   final ProviderPageClient? pageClient;
@@ -185,8 +123,6 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   int _preparingRefreshes = 0;
 
   List<ProviderPageProviderDto> _providers = const [];
-  bool _showGroqAddKey = false;
-  bool _showDeepgramAddKey = false;
 
   ProviderPageClient? _pageClient;
   ProviderPageDto? _providerPage;
@@ -215,8 +151,6 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       ..onClosed = _handleOwnershipClosed
       ..bind();
     _providers = widget.providers ?? const [];
-    _showGroqAddKey = widget.showGroqAddKey;
-    _showDeepgramAddKey = widget.showDeepgramAddKey;
     final cached = _pageClient?.cachedSnapshotFor(widget.device);
     if (cached?.page != null && widget.providers == null) {
       _applyProviderPage(cached!.page!);
@@ -261,8 +195,6 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
   void _applyProviderPage(ProviderPageDto page) {
     _providerPage = page;
     _providers = transcriptionProvidersForPage(page);
-    _showGroqAddKey = !page.providers.any((provider) => provider.templateId == 'groq');
-    _showDeepgramAddKey = !page.providers.any((provider) => provider.templateId == 'deepgram');
   }
 
   void _startProviderRead() {
@@ -541,17 +473,18 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
     );
   }
 
-  void _requestAddKey({required String templateId, VoidCallback? callback}) {
+  void _addProvider() {
     if (!_ownership.ensureActive() || _closed) return;
-    if (callback != null) {
-      _popPicker(false);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _closed || !_ownership.isActive) return;
-        callback();
-      });
-      return;
-    }
-    _popPicker('$_addKeyPrefix$templateId');
+    unawaited(
+      openAddProvider(
+        context,
+        device: widget.device,
+        initialAbility: 'transcription',
+        client: widget.setupClient,
+        dictation: widget.cubit,
+        closePicker: true,
+      ),
+    );
   }
 
   Future<void> _confirmAndDelete(DictationModelOption option) async {
@@ -660,9 +593,7 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
       ? l10n.modelsChangeTranscriptionStreaming
       : l10n.modelsChangeTranscriptionBatch;
 
-  bool _hasCloudGroups(bool cloudSupported) =>
-      cloudSupported &&
-      (_providers.isNotEmpty || _showGroqAddKey || _showDeepgramAddKey);
+  bool _hasCloudGroups(bool cloudSupported) => cloudSupported;
 
   List<Widget> _groupSlivers(
     BuildContext context,
@@ -778,46 +709,13 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
           ),
         );
       }
-      if (_showGroqAddKey) {
+      if (canOpenAddProvider(widget.device, client: widget.setupClient)) {
         slivers.add(
-          SliverPickerGroup(
-            itemCount: 1,
-            headerName: 'Groq',
-            headerIcon: const TranscriptionProviderIcon(
-              providerId: 'groq',
-              displayName: 'Groq',
-            ),
-            itemBuilder: (context, index) => TranscriptionAddKeyRow(
-              providerKey: 'groq-add-key',
-              buttonKey: ModelsChangeKeys.transcriptionGroqAddKey,
-              title: 'Groq',
-              modeLabel: l10n.modelsChangeTranscriptionBatch,
-              onAddKey: () => _requestAddKey(
-                templateId: 'groq',
-                callback: widget.onAddGroqKey,
-              ),
-            ),
-          ),
-        );
-      }
-      if (_showDeepgramAddKey) {
-        slivers.add(
-          SliverPickerGroup(
-            itemCount: 1,
-            headerName: 'Deepgram',
-            headerIcon: const TranscriptionProviderIcon(
-              providerId: 'deepgram',
-              displayName: 'Deepgram',
-            ),
-            itemBuilder: (context, index) => TranscriptionAddKeyRow(
-              providerKey: 'deepgram-add-key',
-              buttonKey: ModelsChangeKeys.transcriptionDeepgramAddKey,
-              title: 'Deepgram',
-              modeLabel: l10n.modelsChangeTranscriptionStreaming,
-              onAddKey: () => _requestAddKey(
-                templateId: 'deepgram',
-                callback: widget.onAddDeepgramKey,
-              ),
+          SliverToBoxAdapter(
+            child: PickerAddProviderRow(
+              key: ModelsChangeKeys.transcriptionAddProvider,
+              label: l10n.modelsAddProvider,
+              onTap: _addProvider,
             ),
           ),
         );
@@ -856,9 +754,7 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
     final cloudSupported =
         widget.cubit.sourceSelectionSupportedFor(widget.device.id) ||
         _providerPage != null ||
-        _providers.isNotEmpty ||
-        _showGroqAddKey ||
-        _showDeepgramAddKey;
+        _providers.isNotEmpty;
     final neverRead =
         cached == null &&
         model.fetchedAt == null &&

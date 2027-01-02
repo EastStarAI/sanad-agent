@@ -173,6 +173,8 @@ class FakeProviderSetup extends ProviderSetupClient {
 
   final List<Map<String, dynamic>> instances;
   final List<ProviderTemplateDto> templates;
+  final List<String?> templateAgentIds = [];
+  final List<String?> instanceAgentIds = [];
   ModelCacheSnapshotDto? snapshot;
   Completer<ModelCacheSnapshotDto>? snapshotGate;
   Object? snapshotError;
@@ -182,11 +184,16 @@ class FakeProviderSetup extends ProviderSetupClient {
   final List<String> refreshed = [];
 
   @override
-  Future<List<ProviderTemplateDto>> listTemplates({DeviceConfig? agent}) async => templates;
+  Future<List<ProviderTemplateDto>> listTemplates({DeviceConfig? agent}) async {
+    templateAgentIds.add(agent?.id);
+    return templates;
+  }
 
   @override
-  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async =>
-      instances.map(ProviderInstanceDto.fromJson).toList();
+  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async {
+    instanceAgentIds.add(agent?.id);
+    return instances.map(ProviderInstanceDto.fromJson).toList();
+  }
 
   @override
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {

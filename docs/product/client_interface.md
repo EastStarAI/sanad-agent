@@ -581,6 +581,15 @@ one sticky provider header, one group box and one row:
   `semanticsLabel` alone). Rows are at least 44 high; long titles wrap
   rather than being cut, and Latin names keep their order inside Arabic
   text.
+- `PickerAddProviderRow` — the one shared **Add provider** row at the
+  bottom of a picker window (voice, transcription, chat model, search):
+  a single-row group with the add mark and localized label, shown only
+  while the window's bound device is connected and the app exposes a
+  `ProviderSetupClient`. Tapping it closes the picker and opens the
+  shared Add provider flow on that window's ability filter for the same
+  device; absence of the client, an offline device, an older Agent that
+  cannot choose a transcription source, or a window without it shows no
+  row. Image generation keeps its existing **Add a provider** action.
 - `PickerUsageRing` — the usage ring, orange from 70% used and red from
   90%, with tap-to-reveal details.
 
@@ -594,7 +603,9 @@ paid-or-free line — subscription, your key, or the unavailable reason; a
 provider with no model is one plain row with its icon), and one plain row
 per search provider (DuckDuckGo free without a key, Serper with its
 key-saved or needs-key line, the inline Serper key editor under its row,
-and the managed-externally state disabling entry). Both windows open at
+and the managed-externally state disabling entry; the search window also
+carries the shared Add provider row on its `search` filter while the
+device is connected and a setup client is available). Both windows open at
 once on the last answer read for that device in this run — held by
 `DeviceSettingsClient`/`ProviderPageClient` per device, never by the
 widget, and dropped when its device leaves the inventory or the account
@@ -606,8 +617,9 @@ windows leads to the Models and Providers page of this device, and opened
 from that page itself it only closes the window. The read-aloud voice
 window also uses these parts: one glass window with search, provider
 groups, model rows and nested voice rows, showing the last list read for
-the device before the quiet refresh. Remaining windows keep their existing
-code paths until their own tasks switch them over.
+the device before the quiet refresh. The chat, voice, transcription and
+search windows place the shared Add provider row at the bottom of their
+list; image generation keeps its existing **Add a provider** action.
 
 ### The chat model window
 
@@ -655,7 +667,11 @@ keys (`models_change_sheet_chat`, `models_change_close`,
 `models_change_search_field`, `models_change_retry`, `models_change_error`,
 `models_change_no_providers`, `ModelsChangeKeys.option` / `.group`), and the
 conversation window keeps `model_picker_*`, `model_option_*`,
-`recent_model_option_*` and `model_picker_load_more_*`.
+`recent_model_option_*` and `model_picker_load_more_*`. The shared Add
+provider row sits at the bottom of the list, remains visible in the empty
+and no-match search states, never joins the keyboard model list (so Enter
+never selects it), and opens the Add provider flow on the `chat` filter for
+the same bound device; it is hidden while the bound device is offline.
 
 Instances that support account-usage queries expose a **Usage & limits**
 section. ChatGPT Subscription currently reports its Session and Weekly
@@ -687,8 +703,11 @@ heading with its icon and count per connected provider usable for
 transcription, each row showing how the text arrives (batch or while
 speaking), and the check on the chosen provider heading and row. No
 cloud chip, place label, or brand icon before a model appears; Sanad is
-a provider heading like the others. Groq or Deepgram without a connection
-offer **Add key** into the Add provider flow for that provider. Pressing
+a provider heading like the others. On that source-selecting Agent one
+shared **Add provider** row sits at the bottom of the list and opens the
+Add provider flow on the `transcription` filter for the same device,
+whether or not Groq or Deepgram is already connected; an older Agent that
+cannot choose a source shows no such row. Pressing
 a provider row chooses it and closes on confirmation; pressing a Sanad
 model goes back to the internal model. A first-use press that confirms a
 choice continues straight into recording. The window re-reads on open and

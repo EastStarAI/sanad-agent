@@ -15,6 +15,7 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_model_
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/add_provider/open_add_provider.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 import 'package:sanad_client/shared/widgets/picker/picker.dart';
@@ -424,6 +425,31 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
     return KeyEventResult.ignored;
   }
 
+  bool get _canAddProvider => canOpenAddProvider(_boundAgent, client: widget.client);
+
+  void _addProvider() {
+    unawaited(
+      openAddProvider(
+        context,
+        device: _boundAgent,
+        initialAbility: 'chat',
+        client: widget.client,
+        closePicker: true,
+      ),
+    );
+  }
+
+  Widget? _addProviderSliver(AppLocalizations l10n) {
+    if (!_canAddProvider) return null;
+    return SliverToBoxAdapter(
+      child: PickerAddProviderRow(
+        key: const Key('model_picker_add_provider'),
+        label: l10n.modelsAddProvider,
+        onTap: _addProvider,
+      ),
+    );
+  }
+
   void _openProviderSettings() {
     if (widget.openedFromProviderSettings) {
       Navigator.of(context).pop();
@@ -552,6 +578,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
             ),
           ),
         ),
+        if (_addProviderSliver(l10n) case final add?) add,
       ];
     }
     if (state.loading && !state.hasAnswer) {
@@ -641,6 +668,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
             ),
           ),
         ),
+        if (_addProviderSliver(l10n) case final add?) add,
       ];
     }
 
@@ -717,6 +745,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         ),
       );
     }
+    if (_addProviderSliver(l10n) case final add?) slivers.add(add);
     slivers.add(SliverToBoxAdapter(child: SizedBox(height: widget.isSheet ? 20 : 12)));
     return slivers;
   }
