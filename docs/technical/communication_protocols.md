@@ -418,8 +418,9 @@ for an unknown field type or a missing required field (`invalid_request`).
     only; no network.
 - **Command: `read_aloud.voices`**
   - `{"request_id", "provider_id", "model"}`; `provider_id` is `"local"` or a connection UUID.
-    Answers `read_aloud.voices_result` `{request_id, voices: [{id, name, gender?}]}`; `gender` is
-    present only when the source states it. A fixed catalog answers locally; an account provider
+    Answers `read_aloud.voices_result` `{request_id, voices: [{id, name, gender?, languages?}]}`;
+    `gender` is present only when the source states it, and `languages` (every provider-stated
+    token) only when the source states any. A fixed catalog answers locally; an account provider
     performs its binding's bounded voice-list GET. Refusals: `invalid_request`, `provider_not_found`,
     `unsupported_provider`, `unknown_model`, `missing_key`, `sign_in_invalid`, `provider_changed`,
     `failed`. Discard a pending account result if the connection is removed or its key changes.

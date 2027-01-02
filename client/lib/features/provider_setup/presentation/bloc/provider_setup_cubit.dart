@@ -127,6 +127,9 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
         ),
       );
     }
+    final addProviderRead = addFlow
+        ? _client.captureAddProviderRead(agent: agent)
+        : null;
     try {
       // templates/instances/readiness are independent read-only provider
       // queries handled ~concurrently by the agent; issue them in parallel so
@@ -135,7 +138,7 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
       // preserved: the snapshot is emitted only after all three succeed.
       final snapshot = await _snapshot.load();
       if (isClosed) return;
-      if (addFlow) {
+      if (addFlow && addProviderRead != null) {
         _client.rememberAddProviderSnapshot(
           AddProviderSnapshot(
             templates: snapshot.templates,
@@ -143,6 +146,8 @@ class ProviderSetupCubit extends Cubit<ProviderSetupState> {
             readiness: snapshot.readiness,
           ),
           agent: agent,
+          session: addProviderRead.session,
+          generation: addProviderRead.generation,
         );
       }
       final targetStatus = providerSetupStatusFor(

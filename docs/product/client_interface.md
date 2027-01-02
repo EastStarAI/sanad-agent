@@ -740,11 +740,18 @@ change). **Manage**
 opens the provider manage page for that instance, **Models** opens the
 transcription picker, **Relink** a sign-in that needs auth, and **Complete** an
 unfinished setup: a header with back, the provider name, and rename; a connection card that adapts to the key, account, or server-address shape (status and detail, key editor or reconnect, and for address shapes the editable server address and connection type; the address Edit action appears only when the Agent announces it can change address and credential together, and an older Agent shows the address with a localized reason it cannot be edited here). When an account's usage reports that sign-in is required, its connection card shows red **Sign-in ended** with **Relink** and no green Connected mark, even if the stored instance is ready. A stored state of `needs_auth` on its own still shows **Sign in required**, and API-key connections never show **Sign-in ended**; the usage panel then keeps its message without a second reconnect button, a confirmed relink returns the card to **Connected**, and displaying the ended sign-in never changes the stored instance status; the reusable usage panel with refresh and reset-credit actions when the provider supports usage; settings for the chat switch (turning chat off on the default provider offers only replacement providers that can run — chat-enabled and runtime-ready per the Agent's shared readiness decision — and when none is ready offers only leaving chat unassigned with its warning), the default model picker, and the per-provider auto-failover switch; Test connection with the shared test-result notice, where a failed test shows as one short amber line carrying the reason alone in place of the green success line; and Delete with the default-provider warning, or, for the only provider, a warning that no provider will remain. Every change saves immediately through the existing provider clients, a failed save reverts its switch and names the cause, and an address origin change with a stored key asks for the key again or offers saving without a key (which removes it). **Add provider**
-opens the three-step Add provider surface even when instances exist: a bottom
-sheet on phone and a small centered window on desktop. Step 1 searches and
-filters templates by ability, grouped into account/key, local server, and
-another OpenAI- or Anthropic-compatible address; rows mark accounts already
-added and allow another account for the same provider. Step 2 shows only what
+opens the three-step Add provider surface even when instances exist: the same
+shared bottom sheet as the other phone picker windows on phone (frame, drag,
+height cap and scrolling inside) and a small centered window on desktop. For
+the same device it opens at once with the remembered template list and
+connections, then refreshes quietly; that remembered list never shows for
+another device, and a failed quiet refresh keeps it. Step 1 opens on the ability filter
+for the surface it was opened from — All from the Models and Providers page,
+read-aloud from a voice window, and image generation from an image window — and
+the user can switch filters while it searches templates by ability, grouped
+into account/key, local server, and another OpenAI- or Anthropic-compatible
+address; rows mark accounts already added and allow another account for the
+same provider. Step 2 shows only what
 the provider needs — API key with show/hide and a where-to-find link only for a
 provider with a documented key page, sign-in code with copy and waiting state,
 local server address with optional key, or address, connection method, and

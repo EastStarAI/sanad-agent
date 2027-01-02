@@ -100,14 +100,29 @@ abstract class ProviderSetupClient {
     return _addProviderSnapshots[key];
   }
 
-  /// Remembers one Add provider picker snapshot for [agent]'s device. A device
-  /// already dropped by the inventory boundary never gets a late write.
-  void rememberAddProviderSnapshot(
-    AddProviderSnapshot snapshot, {
+  /// Captures the picker session and device generation at the start of an Add
+  /// provider read. Pass both to [rememberAddProviderSnapshot] so a read
+  /// retired by sign-out or by removal and re-add of the device is never
+  /// remembered.
+  ({int session, int generation}) captureAddProviderRead({
     DeviceConfig? agent,
   }) {
     final key = _pickerDeviceKey(agent);
-    if (!(_livePickerDevices?.contains(key) ?? true)) return;
+    final generation = _pickerGenerations.putIfAbsent(key, () => 0);
+    return (session: _pickerSession, generation: generation);
+  }
+
+  /// Remembers one Add provider picker snapshot for [agent]'s device. A device
+  /// already dropped by the inventory boundary never gets a late write, and a
+  /// read from a previous session or device generation is ignored.
+  void rememberAddProviderSnapshot(
+    AddProviderSnapshot snapshot, {
+    DeviceConfig? agent,
+    required int session,
+    required int generation,
+  }) {
+    final key = _pickerDeviceKey(agent);
+    if (!_pickerLive(key, session, generation)) return;
     _addProviderSnapshots[key] = snapshot;
   }
 

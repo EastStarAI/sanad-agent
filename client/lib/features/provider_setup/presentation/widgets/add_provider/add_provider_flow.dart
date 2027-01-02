@@ -204,6 +204,10 @@ class _AddProviderFlowState extends State<AddProviderFlow> {
         // sheet open (a commit is running, or cleanup later fails); a
         // successful close lets the drag finish going down without a bounce.
         if (_commitInFlight != null) _bringSheetBack();
+        // Keep the route guarded for every repeated dismissal while the
+        // attempt or commit is still there; a later _close() call returning
+        // early must not leave the sheet with no guard left.
+        _armDismissGuard();
         unawaited(_close());
       },
     );
