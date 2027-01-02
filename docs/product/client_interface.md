@@ -713,14 +713,14 @@ built-in row shows its installed-model count there; a row with neither shows
 no second line, and no row carries a connection-state word), then the ability
 chips beside that line on wide layouts and under it on phone width. A provider
 that supports usage then shows one line per usage window — window name
-(session, week, or month), bar, percent left, and time until the reset — using
+(session, week, or month), bar, percent used, and time until the reset — using
 the same window row as the manage page, so every bar in the list starts and
 ends at the same place whether a provider reports two windows or three; on
 wide layouts the lines sit in the fixed middle column, and on phone width
-they span the row under the ability marks. The percent is what is left: at
-20 percent or less the bar and percent turn amber, and at the manage page's
-lowest band they turn red. Above the list, only while at least one row shows
-usage, one sentence says the percent is what is left with the reset time
+they span the row under the ability marks. The percent is what is used: at
+80 percent used or more the bar and percent turn amber, and at 95 percent
+used or more they turn red. Above the list, only while at least one row shows
+usage, one sentence says the percent is what is used with the reset time
 beside it. Under the marks, a row that needs attention shows one line:
 sign-in ended in red (the row action is **Relink**), setup not complete in
 amber (the row action is **Complete**), or usage could not be loaded with a

@@ -291,11 +291,11 @@ void main() {
 
         // The sentence above the list, only because usage is shown.
         final note = locale == const Locale('ar')
-            ? 'نسبة الاستهلاك هي المتبقي، وبجانبها موعد إعادة الضبط.'
-            : 'The percent is what is left, with the reset time beside it';
+            ? 'النسبة هي المستهلك، وبجانبها موعد إعادة الضبط.'
+            : 'The percent is what is used, with the reset time beside it';
         expect(find.text(note), findsOneWidget);
         expect(
-          find.byKey(const Key('models_usage_remaining_note')),
+          find.byKey(const Key('models_usage_used_note')),
           findsOneWidget,
         );
 
@@ -306,10 +306,10 @@ void main() {
           expect(find.byKey(_window('work', type)), findsOneWidget);
           expect(find.byKey(_window('personal', type)), findsOneWidget);
         }
-        expect(find.text('97%'), findsOneWidget);
-        expect(find.text('62%'), findsOneWidget);
-        expect(find.text('0%'), findsOneWidget);
-        expect(find.text('14%'), findsOneWidget);
+        expect(find.text('3%'), findsOneWidget);
+        expect(find.text('38%'), findsOneWidget);
+        expect(find.text('100%'), findsOneWidget);
+        expect(find.text('86%'), findsOneWidget);
 
         // Every bar starts and ends at the same place, two or three windows.
         final bars = [
@@ -349,11 +349,11 @@ void main() {
     final error = Theme.of(
       tester.element(find.byKey(_window('personal', 'session'))),
     ).colorScheme.error;
-    expect(percentColor('personal', 'session'), error); // 0% red
+    expect(percentColor('personal', 'session'), error); // 100% used: red
     expect(
       percentColor('personal', 'weekly'),
       const Color(0xFFB45309),
-    ); // 14% amber (light theme of pumpTestApp)
+    ); // 86% used: amber (light theme of pumpTestApp)
     final normal = percentColor('go', 'session');
     expect(normal, isNot(error));
     expect(normal, isNot(const Color(0xFFB45309)));
@@ -418,7 +418,7 @@ void main() {
         findsOneWidget,
       );
       // No usage row shows yet, so no sentence above the list.
-      expect(find.byKey(const Key('models_usage_remaining_note')), findsNothing);
+      expect(find.byKey(const Key('models_usage_used_note')), findsNothing);
       // Row actions carry Relink / Complete (existing provider.state mapping).
       expect(
         find.descendant(
@@ -454,11 +454,11 @@ void main() {
       await tester.tap(retry);
       await _settle(tester);
       expect(find.byKey(_window('kimi', 'session')), findsOneWidget);
-      expect(find.text('77%'), findsOneWidget);
+      expect(find.text('23%'), findsOneWidget);
       expect(setup.getCalls.where((id) => id == 'kimi').length, 2);
       expect(setup.getCalls.where((id) => id == 'work').length, 1);
       expect(
-        find.byKey(const Key('models_usage_remaining_note')),
+        find.byKey(const Key('models_usage_used_note')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
@@ -495,7 +495,7 @@ void main() {
       expect(find.byKey(_window(id, 'session')), findsOneWidget, reason: id);
     }
     expect(find.byKey(_window('kimi', 'session')), findsNothing);
-    expect(find.byKey(const Key('models_usage_remaining_note')), findsOneWidget);
+    expect(find.byKey(const Key('models_usage_used_note')), findsOneWidget);
     expect(setup.getCalls.length, ids.length);
 
     // Rebuilds and resizes issue no new requests.
@@ -539,7 +539,7 @@ void main() {
     }
 
     await pumpFor(modelsPageDevice);
-    expect(find.text('11%'), findsNothing);
+    expect(find.text('89%'), findsNothing);
     await pumpFor(
       DeviceConfig(
         id: 'dev-2',
@@ -551,8 +551,8 @@ void main() {
     setup.gate!.complete();
     setup.gate = null;
     await _settle(tester);
-    expect(find.text('88%'), findsOneWidget);
-    expect(find.text('11%'), findsNothing);
+    expect(find.text('12%'), findsOneWidget);
+    expect(find.text('89%'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -591,14 +591,14 @@ void main() {
     expect(find.byType(ProviderManagePage), findsOneWidget);
     setup.supportGate!.complete();
     await _settle(tester);
-    expect(find.text('25%'), findsWidgets);
+    expect(find.text('75%'), findsWidgets);
 
     await tester.tap(find.byKey(ProviderManageKeys.back));
     await _settle(tester);
     expect(
       find.descendant(
         of: find.byKey(ModelsPageKeys.providerRow('work')),
-        matching: find.text('25%'),
+        matching: find.text('75%'),
       ),
       findsOneWidget,
     );
@@ -646,14 +646,14 @@ void main() {
 
     setup.supportGate!.complete();
     await _settle(tester);
-    expect(find.text('25%'), findsWidgets);
+    expect(find.text('75%'), findsWidgets);
 
     await tester.tap(find.byKey(ProviderManageKeys.back));
     await _settle(tester);
     expect(
       find.descendant(
         of: find.byKey(ModelsPageKeys.providerRow('work')),
-        matching: find.text('25%'),
+        matching: find.text('75%'),
       ),
       findsOneWidget,
     );
@@ -752,10 +752,10 @@ void main() {
       size: const Size(402, 2000),
     );
     await _settle(tester);
-    expect(find.text('21%'), findsOneWidget);
+    expect(find.text('79%'), findsOneWidget);
 
     // The provider session expires; the same refresh the panel button
-    // issues answers auth_required and the cached 21% is retained with the
+    // issues answers auth_required and the cached 79% is retained with the
     // sign-in-ended attention on the list row behind Manage.
     setup.results['work'] = const ProviderUsageResultDto(
       status: 'auth_required',
@@ -800,7 +800,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(ProviderManagePage),
-        matching: find.text('66%'),
+        matching: find.text('34%'),
       ),
       findsOneWidget,
     );
@@ -808,9 +808,9 @@ void main() {
     await tester.tap(find.byKey(ProviderManageKeys.back));
     await _settle(tester);
     expect(find.text('Sign-in ended'), findsNothing);
-    expect(find.text('21%'), findsNothing);
+    expect(find.text('79%'), findsNothing);
     expect(
-      find.descendant(of: listRow, matching: find.text('66%')),
+      find.descendant(of: listRow, matching: find.text('34%')),
       findsOneWidget,
     );
     expect(
@@ -939,7 +939,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(ProviderManagePage),
-        matching: find.text('66%'),
+        matching: find.text('34%'),
       ),
       findsOneWidget,
     );
@@ -1146,12 +1146,12 @@ void main() {
               reason: '$where reset "$reset" wrapped past one line',
             );
           }
-          final percent = find.descendant(of: scope, matching: find.text('100%'));
-          expect(percent, findsOneWidget, reason: '$where percent 100%');
+          final percent = find.descendant(of: scope, matching: find.text('93%'));
+          expect(percent, findsOneWidget, reason: '$where percent 93%');
           final percentElement = tester.element(percent);
           final percentPainter = TextPainter(
             text: TextSpan(
-              text: '100%',
+              text: '93%',
               style: DefaultTextStyle.of(percentElement).style.merge(
                 tester.widget<Text>(percent).style,
               ),
@@ -1161,7 +1161,7 @@ void main() {
           expect(
             percentPainter.width,
             lessThanOrEqualTo(tester.getSize(percent).width),
-            reason: '$where percent 100% needs ${percentPainter.width} pt',
+            reason: '$where percent 93% needs ${percentPainter.width} pt',
           );
           percentPainter.dispose();
           for (final type in ['session', 'weekly', 'monthly']) {
