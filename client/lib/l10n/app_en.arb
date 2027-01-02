@@ -3436,6 +3436,7 @@
   "readAloudResume": "Resume reading",
   "readAloudNotInstalled": "The voice is not installed on this device.",
   "readAloudUnsupportedLanguage": "The voice cannot read this language.",
+  "readAloudTermsRequired": "The provider asks you to accept this voice's terms first. Accept them in your account on the provider's site, then try again.",
   "readAloudFailed": "Reading aloud failed.",
   "messageCopiedToClipboard": "Message copied to clipboard",
   "copyFailedToClipboard": "Failed to copy to clipboard",

@@ -642,13 +642,15 @@ void main() {
     ToastUtils.debugOnShowError = shown.add;
     await pump(tester);
     // Task 1374: missing_key, limit and an unknown future code all show the
-    // general failure text and never break the read-aloud button.
+    // general failure text and never break the read-aloud button. Task 1478:
+    // terms_required has its own sentence.
     for (final (index, code) in [
       'not_installed',
       'unsupported_language',
       'failed',
       'missing_key',
       'limit',
+      'terms_required',
       'an_unknown_future_code',
     ].indexed) {
       await tap(tester);
@@ -663,6 +665,7 @@ void main() {
       'Reading aloud failed.',
       'Reading aloud failed.',
       'Reading aloud failed.',
+      "The provider asks you to accept this voice's terms first. Accept them in your account on the provider's site, then try again.",
       'Reading aloud failed.',
     ]);
     await tester.pump(const Duration(seconds: 20));

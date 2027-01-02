@@ -110,6 +110,7 @@ class _ReadAloudScopeState extends State<ReadAloudScope> {
     ToastUtils.showError(context, switch (state.error) {
       'not_installed' => l10n.readAloudNotInstalled,
       'unsupported_language' => l10n.readAloudUnsupportedLanguage,
+      'terms_required' => l10n.readAloudTermsRequired,
       _ => l10n.readAloudFailed,
     });
   }

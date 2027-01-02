@@ -878,7 +878,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
   void _acceptDictationClient(WebSocket socket) {
     // Local dictation: microphone PCM in, transcript events out. Recognition
     // runs in this daemon, on an isolate, never in the client.
-    _logger.info('🎙️ [dictation] local dictation client connected');
+    _logger.info('🎙️ [dictation] dictation client connected on this device');
     unawaited(
       _dictationService.handleSocket(socket).catchError((Object error) {
         _logger.warning('dictation socket failed: $error');

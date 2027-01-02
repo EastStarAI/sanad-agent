@@ -56,8 +56,9 @@ The Agent answers with `read_aloud.audio {request_id, seq, sample_rate, pcm}`
 (base64 of 16-bit little-endian mono) and exactly one
 `read_aloud.done {request_id, cancelled}` or `read_aloud.error {request_id,
 code}`, where the code is `not_installed`, `unsupported_language`,
-`missing_key`, `limit`, `reading_active` (a sample asked while a reading of
-the same Client is live), or `failed`.
+`missing_key`, `limit`, `terms_required` (the provider refuses the voice
+until the account accepts that model's terms), `reading_active` (a sample
+asked while a reading of the same Client is live), or `failed`.
 
 On the local connection the next sentence is asked for when the present one
 starts to sound, never further ahead. Over the cloud relay at most one sentence
@@ -369,9 +370,10 @@ On the released local path:
   event is sent to the closed socket.
 - **Codes.** Engine `not_installed` stays `not_installed`;
   `nothing_to_pronounce` and `unsupported_language` become
-  `unsupported_language`; the cloud voice's `missing_key` and `limit` keep
-  their own codes; every other failure, a text that is empty or longer than
-  `kReadAloudMaxTextLength`, and an unknown voice become `failed`.
+  `unsupported_language`; the cloud voice's `missing_key`, `limit` and
+  `terms_required` keep their own codes; every other failure, a text that is
+  empty or longer than `kReadAloudMaxTextLength`, and an unknown voice become
+  `failed`.
 
 ### Helper protocol (version 1)
 
@@ -507,8 +509,13 @@ own end: an empty answer, metadata only, a cut stream, an unreadable event or a
 refused format is `failed`, with no retry. All parts of a sentence share a
 size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
 (`kCloudTtsAnswerDeadline`, 60 s); past either the request is aborted and the
-sentence fails without a retry. A 429, or a 403 whose body mentions quota, is
-the typed `limit`; a missing connection or key is `missing_key`. A text longer
+sentence fails without a retry. A refusal whose JSON `error.code` is exactly
+`model_terms_required` is the typed `terms_required`; a 429, or a 403 whose
+body mentions quota, is the typed `limit`; a missing connection or key is
+`missing_key`. A provider refusal logs one warning with the provider template
+and HTTP status and the provider's error code only when it matches
+`^[a-z0-9_]{1,64}$` — never the provider's message, the spoken text, a URL or
+the key — and the generic "Read aloud failed" line is not logged for it. A text longer
 than the binding's `maxCharacters` is `failed` before any request unless Groq
 can split it as described below. The Agent refuses a detectable script
 mismatch before any paid call (`unsupported_language`). It does not guess
