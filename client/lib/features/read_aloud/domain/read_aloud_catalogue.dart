@@ -10,6 +10,7 @@ class ReadAloudVoice {
     required this.name,
     this.gender,
     this.language,
+    this.languages = const [],
   });
 
   final String id;
@@ -21,6 +22,47 @@ class ReadAloudVoice {
 
   /// Provider-stated language or accent token, when the wire carries one.
   final String? language;
+
+  /// Every provider-stated language token (tags such as `ar-SA`/`en-us` and
+  /// names such as `Egyptian`), as the Agent binding lists them; empty when
+  /// the source states none (or an older Agent sent only [language]).
+  final List<String> languages;
+}
+
+/// The sample language (`ar` or `en`) for [voice] in an app whose language
+/// is [appLanguage]: the app language when the voice lists it (or lists no
+/// language at all), otherwise whichever of `ar`/`en` the voice lists.
+///
+/// Provider tokens arrive as tags (`ar`, `ar-SA`, `ar-EG`, `en-us`) and as
+/// names (`Egyptian`, `egyptian-arabic`, `Arabic`): an Arabic token matches
+/// the Agent's own reading (exact/`ar-`/`ar_` prefix or an `arabic`/
+/// `egypt` name), an English one likewise. A voice listing neither keeps
+/// the app language, as before.
+String readAloudSampleLanguage(String appLanguage, ReadAloudVoice voice) {
+  final app = appLanguage == 'ar' ? 'ar' : 'en';
+  var arabic = false;
+  var english = false;
+  for (final raw in [
+    ...voice.languages,
+    if (voice.language case final token?) token,
+  ]) {
+    final token = raw.trim().toLowerCase();
+    if (token == 'ar' ||
+        token.startsWith('ar-') ||
+        token.startsWith('ar_') ||
+        token.contains('arabic') ||
+        token.contains('egypt')) {
+      arabic = true;
+    }
+    if (token == 'en' || token.startsWith('en-') || token.startsWith('en_') || token.contains('english')) {
+      english = true;
+    }
+  }
+  if (app == 'ar' && arabic) return 'ar';
+  if (app == 'en' && english) return 'en';
+  if (arabic) return 'ar';
+  if (english) return 'en';
+  return app;
 }
 
 class ReadAloudModel {
@@ -137,6 +179,18 @@ String? _languageOf(Map raw) {
   return null;
 }
 
+List<String> _languagesOf(Map raw) {
+  final languages = raw['languages'];
+  final tokens = <String>[
+    if (languages is List)
+      for (final entry in languages)
+        if (_text(entry) case final tag?) tag,
+  ];
+  if (tokens.isNotEmpty) return tokens;
+  final direct = _text(raw['language']);
+  return direct == null ? const [] : [direct];
+}
+
 List<ReadAloudModel> _modelsOf(Object? raw) => [
   if (raw is List)
     for (final entry in raw)
@@ -158,6 +212,7 @@ List<ReadAloudVoice> parseReadAloudVoices(Object? raw) => [
           name: _text(entry['name']) ?? _text(entry['id'])!,
           gender: _text(entry['gender']),
           language: _languageOf(entry),
+          languages: _languagesOf(entry),
         ),
 ];
 
