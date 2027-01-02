@@ -192,21 +192,32 @@ enum _WavPhase { riff, chunkHeader, fmt, skip, data, done }
 
 /// Reads the Groq WAV answer strictly: RIFF/WAVE, a `fmt ` chunk of PCM mono
 /// 16-bit 24 kHz, then the `data` chunk streamed. Any other container, header
-/// or sample rate is a clear failure; the data chunk must reach its declared
-/// length before the answer ends.
+/// or sample rate is a clear failure.
+///
+/// Groq streams its WAV (live-proven, task 1482): the RIFF size and/or the
+/// `data` size is 0xFFFFFFFF, meaning "until the answer ends". PCM is then
+/// emitted as it arrives and [close] succeeds when data was seen, at least
+/// one whole sample came, and the byte count is even; completeness is the
+/// caller's complete HTTP frame (`requiresCompleteHttpFrame`), never this
+/// decoder alone. Finite sizes keep the strict declared-length checks, and
+/// any other chunk with the 0xFFFFFFFF size stays refused.
 class _GroqWavDecoder implements CloudTtsDecoder {
   static const int _riffBytes = 12;
   static const int _chunkHeaderBytes = 8;
   static const int _maxFmtBytes = 1024;
+  static const int _unboundedSize = 0xFFFFFFFF;
 
   final List<int> _pending = <int>[];
   _WavPhase _phase = _WavPhase.riff;
   int _fmtBytes = 0;
   int _skipBytes = 0;
   int _dataRemaining = 0;
+  int _dataBytes = 0;
   int _riffRemaining = 0;
   bool _fmtSeen = false;
   bool _dataSeen = false;
+  bool _riffUnbounded = false;
+  bool _dataUnbounded = false;
 
   @override
   List<Uint8List> add(List<int> bytes) {
@@ -244,13 +255,19 @@ class _GroqWavDecoder implements CloudTtsDecoder {
           if (_skipBytes == 0) _nextChunk();
           break;
         case _WavPhase.data:
-          final take = min(_dataRemaining, bytes.length - index);
+          // An unbounded data chunk owns every remaining byte; pieces keep
+          // arrival order, so a sample split across network pieces stays
+          // aligned when the caller concatenates them.
+          final take = _dataUnbounded
+              ? bytes.length - index
+              : min(_dataRemaining, bytes.length - index);
           if (take > 0) {
             sound.add(Uint8List.fromList(bytes.sublist(index, index + take)));
             index += take;
             _dataRemaining -= take;
+            _dataBytes += take;
           }
-          if (_dataRemaining == 0) _nextChunk();
+          if (!_dataUnbounded && _dataRemaining == 0) _nextChunk();
           break;
         case _WavPhase.done:
           throw const TtsException('failed', 'bytes after RIFF WAVE end');
@@ -267,12 +284,16 @@ class _GroqWavDecoder implements CloudTtsDecoder {
         'voice answer is not a RIFF WAVE file',
       );
     }
-    _riffRemaining = _uint32(_pending, 4) - 4; // WAVE tag already read.
+    final riffSize = _uint32(_pending, 4);
+    _riffUnbounded = riffSize == _unboundedSize;
+    _riffRemaining = riffSize - 4; // WAVE tag already read.
     _nextChunk();
   }
 
   void _nextChunk() {
-    if (_riffRemaining == 0) {
+    if (_riffUnbounded) {
+      _phase = _WavPhase.chunkHeader;
+    } else if (_riffRemaining == 0) {
       _phase = _WavPhase.done;
     } else if (_riffRemaining < _chunkHeaderBytes) {
       throw const TtsException('failed', 'invalid RIFF WAVE size');
@@ -284,10 +305,17 @@ class _GroqWavDecoder implements CloudTtsDecoder {
   void _parseChunkHeader() {
     final id = String.fromCharCodes(_pending.sublist(0, 4));
     final size = _uint32(_pending, 4);
+    final unboundedData = id == 'data' && size == _unboundedSize;
+    if (size == _unboundedSize && !unboundedData) {
+      // Only the data chunk may run to the answer end.
+      throw const TtsException('failed', 'unsupported voice answer format');
+    }
     final paddedSize = size + (size & 1);
-    _riffRemaining -= _chunkHeaderBytes + paddedSize;
-    if (_riffRemaining < 0) {
-      throw const TtsException('failed', 'WAV chunk extends past RIFF end');
+    if (!unboundedData && !_riffUnbounded) {
+      _riffRemaining -= _chunkHeaderBytes + paddedSize;
+      if (_riffRemaining < 0) {
+        throw const TtsException('failed', 'WAV chunk extends past RIFF end');
+      }
     }
     if (id == 'fmt ') {
       if (_fmtSeen || size < 16 || size > _maxFmtBytes) {
@@ -299,11 +327,16 @@ class _GroqWavDecoder implements CloudTtsDecoder {
     }
     if (id == 'data') {
       // 16-bit mono PCM needs whole samples, and a data chunk before the fmt
-      // cannot be decoded.
-      if (!_fmtSeen || _dataSeen || size <= 0 || size.isOdd) {
+      // cannot be decoded. An unbounded size runs to the answer end and is
+      // judged whole/even on close instead.
+      if (!_fmtSeen ||
+          _dataSeen ||
+          (!unboundedData && (size <= 0 || size.isOdd))) {
         throw const TtsException('failed', 'unsupported voice answer format');
       }
       _dataSeen = true;
+      _dataUnbounded = unboundedData;
+      if (unboundedData) _riffUnbounded = true;
       _dataRemaining = size;
       _phase = _WavPhase.data;
       return;
@@ -350,6 +383,21 @@ class _GroqWavDecoder implements CloudTtsDecoder {
 
   @override
   void close() {
+    if (_riffUnbounded) {
+      // The answer end is the data end: at least one whole sample, even
+      // byte count. A still-open finite data chunk in an unbounded RIFF
+      // also lands here and fails the same way.
+      if (!_dataSeen ||
+          _dataBytes < 2 ||
+          _dataBytes.isOdd ||
+          (!_dataUnbounded && _dataRemaining > 0)) {
+        throw const TtsException(
+          'failed',
+          'voice answer ended before the WAV data completed',
+        );
+      }
+      return;
+    }
     if (_phase != _WavPhase.done || !_dataSeen) {
       throw const TtsException(
         'failed',

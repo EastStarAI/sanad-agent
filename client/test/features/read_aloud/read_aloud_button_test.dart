@@ -460,6 +460,59 @@ void main() {
     expect(button, findsNothing);
   });
 
+  testWidgets('a malformed read_aloud flag shows no button on the local route', (tester) async {
+    await pump(tester, declared: const {'read_aloud': 'true'}, localDevice: true);
+    await settle(tester);
+    expect(button, findsNothing);
+  });
+
+  testWidgets('known but not ready: the speaker shows and a press opens the voice window', (tester) async {
+    await pump(tester, declared: const {'read_aloud': false});
+    expect(button, findsOneWidget);
+    expect(tooltip(tester), 'Read aloud');
+
+    agent.cloud.autoAnswerReadAloudCatalogue = true;
+    agent.cloud.autoReadAloudChoice ??= {'provider_id': 'local', 'model': 'eghelper', 'voice': 'male'};
+    await tap(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    await settle(tester);
+    await settle(tester);
+    final sheet = find.byKey(const Key('models_change_sheet_read_aloud'));
+    expect(sheet, findsOneWidget);
+    expect(agent.speaks, isEmpty, reason: 'a press with no voice ready sends no speak command');
+
+    Navigator.of(tester.element(sheet)).pop();
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    expect(agent.speaks, isEmpty, reason: 'closing the window never starts reading by itself');
+
+    // The Agent announces ready: the next press reads.
+    capabilities.refresh(const {'read_aloud': true});
+    await settle(tester);
+    await settle(tester);
+    await tap(tester);
+    expect(agent.asked, ['First one.']);
+  });
+
+  testWidgets('ready turning false stops the reading but the speaker stays', (tester) async {
+    await pump(tester);
+    await tap(tester);
+    agent.audio(0);
+    await settle(tester);
+    expect(tooltip(tester), 'Pause reading');
+
+    capabilities.refresh(const {'read_aloud': false});
+    await settle(tester);
+    await settle(tester);
+    expect(button, findsOneWidget);
+    expect(tooltip(tester), 'Read aloud');
+    expect(player.silent, isTrue);
+    expect(agent.cancelled, [agent.speaks[0]['request_id']]);
+  });
+
   for (final language in ['en', 'ar']) {
     testWidgets('footer leads with read aloud, then Copy and Fork in $language', (tester) async {
       await pump(tester, locale: Locale(language), canFork: true);
@@ -642,13 +695,15 @@ void main() {
     ToastUtils.debugOnShowError = shown.add;
     await pump(tester);
     // Task 1374: missing_key, limit and an unknown future code all show the
-    // general failure text and never break the read-aloud button.
+    // general failure text and never break the read-aloud button. Task 1478:
+    // terms_required has its own sentence.
     for (final (index, code) in [
       'not_installed',
       'unsupported_language',
       'failed',
       'missing_key',
       'limit',
+      'terms_required',
       'an_unknown_future_code',
     ].indexed) {
       await tap(tester);
@@ -663,6 +718,7 @@ void main() {
       'Reading aloud failed.',
       'Reading aloud failed.',
       'Reading aloud failed.',
+      "The provider asks you to accept this voice's terms first. Accept them in your account on the provider's site, then try again.",
       'Reading aloud failed.',
     ]);
     await tester.pump(const Duration(seconds: 20));
@@ -1061,7 +1117,7 @@ void main() {
     agent.stateResult(agent.stateAsks.single['request_id'] as String, available: false);
     await settle(tester);
     await settle(tester);
-    expect(button, findsNothing);
+    expect(button, findsOneWidget, reason: 'an answered-but-not-ready Agent still shows the speaker');
 
     capabilities.refresh(const {'supports_model_change': true});
     await settle(tester);
@@ -1126,7 +1182,7 @@ void main() {
     await settle(tester);
     agent.stateResult(agent.stateAsks.single['request_id'] as String, available: false);
     await settle(tester);
-    expect(button, findsNothing);
+    expect(button, findsOneWidget, reason: 'an answered-but-not-ready Agent still shows the speaker');
 
     capabilities.refreshEqual();
     await settle(tester);
@@ -1503,8 +1559,9 @@ void main() {
     }
 
     // Cloud route: the button came from the Agent's state answer, so a
-    // delete must ask again; a false answer takes the button and stops
-    // the playing reading without reopening the conversation.
+    // delete must ask again; a false answer stops the playing reading
+    // (the speaker stays, now known but not ready) without reopening the
+    // conversation.
     await pump(tester, declared: const {}, answers: const ['Only one.']);
     await settle(tester);
     agent.stateResult(agent.stateAsks.single['request_id'] as String, available: true);
@@ -1528,7 +1585,8 @@ void main() {
     expect(player.silent, isTrue, reason: 'the reading in use stops with its voice');
     expect(highlighted(tester), isEmpty);
     await closeSheet(tester);
-    expect(button, findsNothing);
+    expect(button, findsOneWidget, reason: 'known but not ready keeps the speaker');
+    expect(tooltip(tester), 'Read aloud');
 
     // Local route: no state question; the forced capability refresh answers
     // without read_aloud and the button follows the declaration. (The fake

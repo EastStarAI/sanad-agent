@@ -12,10 +12,13 @@ asks the Agent to speak them and plays the sound.
 ## Button and lifetime
 
 A final answer shows one icon beside Copy while the presented Agent is online
-with a ready route, no voice call is active, and either declares the capability
-`read_aloud: true` or answers `read_aloud.state {request_id}` with
-`read_aloud.state_result {request_id, available: true}`; otherwise nothing is
-shown. The Gateway's capability projection drops `read_aloud`, so a phone over
+with a ready route, no voice call is active, and the Agent knows read-aloud:
+either the capability key `read_aloud` is present as a boolean or, over the
+cloud relay, `read_aloud.state {request_id}` is answered with a boolean
+`available` in `read_aloud.state_result`. The value is readiness: true means
+a voice can speak now, false means known but not ready, and the speaker
+still shows. An absent or malformed key, or an unanswered question, is an
+older Agent and shows nothing. The Gateway's capability projection drops `read_aloud`, so a phone over
 the cloud relay asks the Agent over the generic device command. That answer
 counts only for the present device, wire target and connection: losing or
 changing the route drops it, and a late answer of an old connection is ignored.
@@ -27,7 +30,13 @@ so an older Agent shows no button and no error. The icon is a
 speaker, a blue loading ring, blue outlined pause, then blue outlined resume,
 and the speaker again at the end. It is the first footer action, followed by
 Copy, at the leading edge in either text direction.
-Pressing the loading mark pauses too. Nothing is read without a press. A long press on the button in any state (touch, mouse or semantics) opens the same one read-aloud voice window as the Models page Change action (`showReadAloudChangeSheet`, cards 885/1434) for this conversation's device, with the same changed-device guard; a running reading goes on while it is open, while opening the window from a paused reading stops that reading, and its Add provider row opens the same add-provider flow as from the Models page. After a successful delete, install or choice for this device the window refreshes the device's capabilities, so the cloud route re-asks `read_aloud.state` and the local route re-reads the declared capability at once. The window opens on the choice `read_aloud.state_result` states at that moment (provider, model, voice, beside `available`), the cubit re-reads it after a pick so the next reading uses it, and an unanswered state marks nothing. It shows the last voice list and voices cached for the device in the first frame and re-reads quietly, as described under [Choosing the voice](#choosing-the-voice-on-the-models-page-and-the-read-aloud-button-cards-861-885-1434).
+Pressing the loading mark pauses too. Nothing is read without a press. A press
+while known but not ready sends no speak command and opens the same voice
+window a long press opens; closing that window never starts a reading, and
+once it has stored a usable voice (or the Agent announces ready) the next
+press reads. Ready turning false during a reading stops the reading, but the
+speaker stays. A long press in any state (touch, mouse or semantics) opens the same one read-aloud voice window as the Models page Change action (`showReadAloudChangeSheet`, cards 885/1434) for this conversation's device, with the same changed-device guard; a running reading goes on while it is open, while opening the window from a paused reading stops that reading, and its Add provider row opens the same add-provider flow as from the Models page. After a successful delete, install or choice for this device the window refreshes the device's capabilities, so the cloud route re-asks `read_aloud.state` and the local route re-reads the declared capability at once.
+Samples in the window keep working while not ready. The window opens on the choice `read_aloud.state_result` states at that moment (provider, model, voice, beside `available`), the cubit re-reads it after a pick so the next reading uses it, and an unanswered state marks nothing. It shows the last voice list and voices cached for the device in the first frame and re-reads quietly, as described under [Choosing the voice](#choosing-the-voice-on-the-models-page-and-the-read-aloud-button-cards-861-885-1434).
 
 `ReadAloudScope` wraps the open conversation and owns the one cubit, so a
 second answer replaces the first, and another conversation, another device,
@@ -56,8 +65,9 @@ The Agent answers with `read_aloud.audio {request_id, seq, sample_rate, pcm}`
 (base64 of 16-bit little-endian mono) and exactly one
 `read_aloud.done {request_id, cancelled}` or `read_aloud.error {request_id,
 code}`, where the code is `not_installed`, `unsupported_language`,
-`missing_key`, `limit`, `reading_active` (a sample asked while a reading of
-the same Client is live), or `failed`.
+`missing_key`, `limit`, `terms_required` (the provider refuses the voice
+until the account accepts that model's terms), `reading_active` (a sample
+asked while a reading of the same Client is live), or `failed`.
 
 On the local connection the next sentence is asked for when the present one
 starts to sound, never further ahead. Over the cloud relay at most one sentence
@@ -369,9 +379,10 @@ On the released local path:
   event is sent to the closed socket.
 - **Codes.** Engine `not_installed` stays `not_installed`;
   `nothing_to_pronounce` and `unsupported_language` become
-  `unsupported_language`; the cloud voice's `missing_key` and `limit` keep
-  their own codes; every other failure, a text that is empty or longer than
-  `kReadAloudMaxTextLength`, and an unknown voice become `failed`.
+  `unsupported_language`; the cloud voice's `missing_key`, `limit` and
+  `terms_required` keep their own codes; every other failure, a text that is
+  empty or longer than `kReadAloudMaxTextLength`, and an unknown voice become
+  `failed`.
 
 ### Helper protocol (version 1)
 
@@ -507,8 +518,13 @@ own end: an empty answer, metadata only, a cut stream, an unreadable event or a
 refused format is `failed`, with no retry. All parts of a sentence share a
 size cap (`kMaxCloudTtsAnswerBytes`, 8 MiB) and a deadline
 (`kCloudTtsAnswerDeadline`, 60 s); past either the request is aborted and the
-sentence fails without a retry. A 429, or a 403 whose body mentions quota, is
-the typed `limit`; a missing connection or key is `missing_key`. A text longer
+sentence fails without a retry. A refusal whose JSON `error.code` is exactly
+`model_terms_required` is the typed `terms_required`; a 429, or a 403 whose
+body mentions quota, is the typed `limit`; a missing connection or key is
+`missing_key`. A provider refusal logs one warning with the provider template
+and HTTP status and the provider's error code only when it matches
+`^[a-z0-9_]{1,64}$` — never the provider's message, the spoken text, a URL or
+the key — and the generic "Read aloud failed" line is not logged for it. A text longer
 than the binding's `maxCharacters` is `failed` before any request unless Groq
 can split it as described below. The Agent refuses a detectable script
 mismatch before any paid call (`unsupported_language`). It does not guess
@@ -563,8 +579,9 @@ so no Gateway change is needed.
   because options never asks the account). It reads disk and the provider runtime only,
   never the network.
 - **`read_aloud.voices`** `{provider_id, model}` (`provider_id: local` or a
-  connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`
-  and `gender` only when the source states it. A fixed catalog answers locally
+  connection UUID) answers `read_aloud.voices_result` `{voices}`: `id`, `name`,
+  `gender` only when the source states it, and `languages` (every
+  provider-stated token) only when the source states any. A fixed catalog answers locally
   for the requested model;
   an account provider performs the binding's bounded voice-list GET (the only
   command beside select that may await that list). Refusals: `invalid_request`,
@@ -735,8 +752,11 @@ Models row after a pick; the long press re-reads `read_aloud.state_result`.
 - **Notes and samples.** The cloud note (no price; omitted when there is no
   cloud provider) and the sample cost are the last lines of the list, after
   the Add provider row; only the blocked reason and select/sample action
-  errors pin under the list, so they are never hidden off-screen. Sample rules stay as above: one `read_aloud.sample` in the
-  interface language through the one app-scoped `ReadAloudCubit` and
+  errors pin under the list, so they are never hidden off-screen. Sample rules stay as above: one `read_aloud.sample`
+  in a language the voice lists — the interface language when the voice
+  lists it (or lists none), otherwise Arabic or English, whichever it
+  lists, with tags such as `ar-SA` and names such as `Egyptian` understood
+  (`readAloudSampleLanguage` in `read_aloud_catalogue.dart`) — through the one app-scoped `ReadAloudCubit` and
   `ReadAloudPlayer`; busy microphone and live reading refusals are localized;
   one press plays one sample; another sample, closing the window or leaving
   stops it; the local provider shows no cost note.
@@ -966,10 +986,20 @@ binding's key check. No live or paid request was made; fixtures only.
   strictly: RIFF/WAVE, a `fmt ` chunk of PCM (format 1), mono, 16-bit, 24 kHz
   — any other container, channel count, bit depth or sample rate is a clear
   `failed` before any sound — then the `data` chunk is streamed without a
-  resampler, unknown chunks are skipped with their pad byte, and an unfinished
-  RIFF container (including any trailing chunks) or a chunk outside its
-  declared boundary fails. The offline fixture is
-  `agent/test/tts/fixtures/groq_orpheus.wav`. **Long sentences:** the Agent
+  resampler and unknown chunks are skipped with their pad byte. Finite
+  declared sizes stay strict: a chunk outside its RIFF boundary, or a data
+  chunk that does not reach its declared length, fails. Groq's live answer
+  is streamed, though (proven live, task 1482): its RIFF size and its data
+  size are `0xFFFFFFFF`, meaning "until the answer ends", so PCM is emitted
+  as it arrives and an unbounded RIFF may equally carry a finite data
+  chunk. Completeness then rests on the complete HTTP frame the binding
+  requires (Content-Length reached or the chunked ending): a connection
+  cut mid-chunk still fails and is never kept as a complete sample, and the
+  decoder additionally demands the data chunk seen, at least one whole
+  sample and an even byte count. Any other chunk carrying `0xFFFFFFFF`
+  stays refused. The offline fixtures are
+  `agent/test/tts/fixtures/groq_orpheus.wav` and the cut real streamed
+  answer `agent/test/tts/fixtures/groq_streamed.wav`. **Long sentences:** the Agent
   splits a 201–250 character Client sentence at whitespace into two parts of
   at most 200 characters. It starts the second POST only after a complete
   first WAV and HTTP frame. Stop aborts the current POST and prevents any

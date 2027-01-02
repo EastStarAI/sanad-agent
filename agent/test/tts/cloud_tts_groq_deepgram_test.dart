@@ -70,7 +70,7 @@ class _FakeTransport implements CloudTtsTransport {
 
 CloudTtsEngine _engine(
   CloudTtsBinding binding,
-  _FakeTransport transport, {
+  CloudTtsTransport transport, {
   String? model,
   String? voice,
 }) => CloudTtsEngine(
@@ -93,6 +93,7 @@ Future<({List<int> bytes, Object? error})> _speak(
   _FakeTransport transport,
   List<int> answer, {
   String text = 'Hello',
+  int piece = 5,
 }) async {
   final bytes = <int>[];
   Object? error;
@@ -112,9 +113,9 @@ Future<({List<int> bytes, Object? error})> _speak(
   await _settle();
   if (transport.streams.isNotEmpty) {
     final stream = transport.streams.single;
-    for (var start = 0; start < answer.length; start += 5) {
+    for (var start = 0; start < answer.length; start += piece) {
       stream.controller.add(
-        answer.sublist(start, min(start + 5, answer.length)),
+        answer.sublist(start, min(start + piece, answer.length)),
       );
     }
     if (!stream.controller.isClosed) await stream.controller.close();
@@ -125,6 +126,14 @@ Future<({List<int> bytes, Object? error})> _speak(
 
 List<int> _fixtureWav() =>
     File('test/tts/fixtures/groq_orpheus.wav').readAsBytesSync();
+
+/// The first 8 KiB of a real streamed Groq answer (task 1482): RIFF and
+/// data sizes are 0xFFFFFFFF, a LIST chunk stands before data (payload at
+/// byte 78).
+List<int> _streamedFixture() =>
+    File('test/tts/fixtures/groq_streamed.wav').readAsBytesSync();
+
+const int _unbounded = 0xFFFFFFFF;
 
 List<int> _le16(int value) => [value & 0xFF, (value >> 8) & 0xFF];
 List<int> _le32(int value) => [
@@ -143,10 +152,12 @@ List<int> _wav({
   int bits = 16,
   List<int> pcm = const [1, 0, 2, 0],
   int? dataSize,
+  int? riffSize,
   bool riff = true,
   bool includeFmt = true,
   bool dataFirst = false,
   int unknownChunkBytes = 0,
+  int? unknownChunkSize,
 }) {
   final fmt = <int>[
     ..._ascii('fmt '),
@@ -162,12 +173,12 @@ List<int> _wav({
     ..._ascii('data'),
     ..._le32(dataSize ?? pcm.length),
     ...pcm,
-    if (pcm.length.isOdd) 0,
+    if (pcm.length.isOdd && (dataSize ?? pcm.length) != _unbounded) 0,
   ];
-  final extra = unknownChunkBytes > 0
+  final extra = unknownChunkBytes > 0 || unknownChunkSize != null
       ? <int>[
           ..._ascii('LIST'),
-          ..._le32(unknownChunkBytes),
+          ..._le32(unknownChunkSize ?? unknownChunkBytes),
           ...List<int>.filled(unknownChunkBytes, 0),
           if (unknownChunkBytes.isOdd) 0,
         ]
@@ -180,7 +191,7 @@ List<int> _wav({
   ];
   return <int>[
     ..._ascii(riff ? 'RIFF' : 'OggS'),
-    ..._le32(4 + body.length),
+    ..._le32(riffSize ?? 4 + body.length),
     ..._ascii(riff ? 'WAVE' : 'OOOO'),
     ...body,
   ];
@@ -226,6 +237,98 @@ Future<({Object? error, List<String> seen, int requests})> _statusAnswer(
   await Future<void>.delayed(const Duration(milliseconds: 20));
   await server.close(force: true);
   return (error: error, seen: seen, requests: requests);
+}
+
+/// The production HTTP transport pointed at a loopback raw-socket server.
+class _LoopbackTransport implements CloudTtsTransport {
+  _LoopbackTransport(this.port);
+
+  final int port;
+  final HttpCloudTtsTransport _inner = HttpCloudTtsTransport();
+
+  @override
+  CloudTtsStream open(CloudTtsCall call) => _inner.open(
+    CloudTtsCall(
+      uri: Uri.parse('http://127.0.0.1:$port${call.uri.path}'),
+      headers: call.headers,
+      body: call.body,
+      requiresCompleteHttpFrame: call.requiresCompleteHttpFrame,
+      requiredContentType: call.requiredContentType,
+    ),
+  );
+}
+
+Future<void> _readHttpRequest(Socket socket) async {
+  final buffer = <int>[];
+  final done = Completer<void>();
+  final subscription = socket.listen(
+    (chunk) {
+      buffer.addAll(chunk);
+      final text = latin1.decode(buffer, allowInvalid: true);
+      final headerEnd = text.indexOf('\r\n\r\n');
+      if (headerEnd < 0 || done.isCompleted) return;
+      final headers = text.substring(0, headerEnd).toLowerCase();
+      final bodyStart = headerEnd + 4;
+      final length = RegExp(r'content-length:\s*(\d+)').firstMatch(headers);
+      final complete = length != null
+          ? buffer.length >= bodyStart + int.parse(length.group(1)!)
+          : headers.contains('transfer-encoding: chunked')
+          ? text.endsWith('0\r\n\r\n')
+          : true;
+      if (complete) done.complete();
+    },
+    onError: (_) {
+      if (!done.isCompleted) done.complete();
+    },
+  );
+  try {
+    await done.future.timeout(const Duration(seconds: 5));
+  } finally {
+    await subscription.cancel();
+  }
+}
+
+/// One raw answers-only HTTP server on an ephemeral loopback port.
+Future<int> _rawAnswerServer(
+  Future<void> Function(Socket socket) respond,
+) async {
+  final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  addTearDown(server.close);
+  unawaited(
+    server.listen((socket) async {
+      try {
+        await _readHttpRequest(socket);
+        await respond(socket);
+      } on Object {
+        socket.destroy();
+      }
+    }).asFuture<void>().catchError((Object _) {}),
+  );
+  return server.port;
+}
+
+Future<({List<int> bytes, Object? error})> _speakLoopback(int port) async {
+  final engine = _engine(
+    boundCloudTtsBinding(kGroqTemplateId)!,
+    _LoopbackTransport(port),
+  );
+  final bytes = <int>[];
+  Object? error;
+  final done = Completer<void>();
+  engine
+      .speak('Hello', id: 'one')
+      .listen(
+        bytes.addAll,
+        onError: (Object caught) {
+          error = caught;
+        },
+        onDone: () {
+          if (!done.isCompleted) done.complete();
+        },
+        cancelOnError: false,
+      );
+  await done.future.timeout(const Duration(seconds: 5));
+  return (bytes: bytes, error: error);
 }
 
 void main() {
@@ -415,6 +518,96 @@ void main() {
 
       expect(result.error, isNull);
       expect(result.bytes, pcm);
+    });
+
+    for (final (name, answer, pcm) in <(String, List<int>, List<int>)>[
+      (
+        'a streamed WAV (0xFFFFFFFF RIFF and data sizes) plays to the end',
+        _wav(
+          pcm: [11, 0, 22, 0, 33, 0],
+          riffSize: _unbounded,
+          dataSize: _unbounded,
+          unknownChunkBytes: 5,
+        ),
+        [11, 0, 22, 0, 33, 0],
+      ),
+      (
+        'an unbounded RIFF with a finite data chunk plays',
+        _wav(pcm: [11, 0, 22, 0], riffSize: _unbounded),
+        [11, 0, 22, 0],
+      ),
+      (
+        'a bounded RIFF with an unbounded data chunk plays',
+        _wav(pcm: [11, 0, 22, 0], dataSize: _unbounded),
+        [11, 0, 22, 0],
+      ),
+      (
+        'the real streamed answer piece plays its PCM',
+        _streamedFixture(),
+        _streamedFixture().sublist(78),
+      ),
+    ]) {
+      test(name, () async {
+        final binding = boundCloudTtsBinding(kGroqTemplateId)!;
+        final transport = _FakeTransport();
+        final engine = _engine(binding, transport);
+        final result = await _speak(engine, transport, answer);
+
+        expect(result.error, isNull, reason: name);
+        expect(result.bytes, pcm, reason: name);
+      });
+    }
+
+    test('a streamed WAV split byte by byte keeps its samples', () async {
+      final binding = boundCloudTtsBinding(kGroqTemplateId)!;
+      final transport = _FakeTransport();
+      final engine = _engine(binding, transport);
+      final result = await _speak(
+        engine,
+        transport,
+        _wav(pcm: [11, 0, 22, 0, 33, 0], riffSize: _unbounded, dataSize: _unbounded),
+        piece: 1,
+      );
+
+      expect(result.error, isNull);
+      expect(result.bytes, [11, 0, 22, 0, 33, 0]);
+    });
+
+    test('an unbounded chunk that is not data is refused', () async {
+      final binding = boundCloudTtsBinding(kGroqTemplateId)!;
+      final transport = _FakeTransport();
+      final engine = _engine(binding, transport);
+      final result = await _speak(
+        engine,
+        transport,
+        _wav(
+          riffSize: _unbounded,
+          unknownChunkBytes: 4,
+          unknownChunkSize: _unbounded,
+        ),
+      );
+
+      expect(result.error, isA<TtsException>());
+      expect((result.error as TtsException).code, 'failed');
+    });
+
+    test('a streamed WAV ending on an odd byte or with no sound fails', () async {
+      final binding = boundCloudTtsBinding(kGroqTemplateId)!;
+      for (final pcm in [
+        [1, 0, 2],
+        <int>[],
+      ]) {
+        final transport = _FakeTransport();
+        final engine = _engine(binding, transport);
+        final result = await _speak(
+          engine,
+          transport,
+          _wav(pcm: pcm, riffSize: _unbounded, dataSize: _unbounded),
+        );
+
+        expect(result.error, isA<TtsException>(), reason: 'pcm $pcm');
+        expect((result.error as TtsException).code, 'failed', reason: 'pcm $pcm');
+      }
     });
 
     test('a foreign WAV header is a clear failure before any sound', () async {
@@ -822,5 +1015,64 @@ void main() {
         });
       }
     }
+  });
+
+  group('streamed Groq WAV over a real HTTP frame (task 1482)', () {
+    final wav = _streamedFixture();
+
+    test('a complete chunked answer is done', () async {
+      final port = await _rawAnswerServer((socket) async {
+        socket.write(
+          'HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\n'
+          'transfer-encoding: chunked\r\n\r\n',
+        );
+        socket.write('${wav.length.toRadixString(16)}\r\n');
+        socket.add(wav);
+        socket.write('\r\n0\r\n\r\n');
+        await socket.flush();
+        socket.destroy();
+      });
+
+      final result = await _speakLoopback(port);
+
+      expect(result.error, isNull);
+      expect(result.bytes, wav.sublist(78));
+    });
+
+    test('a connection closed mid-chunk is a failure', () async {
+      final port = await _rawAnswerServer((socket) async {
+        socket.write(
+          'HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\n'
+          'transfer-encoding: chunked\r\n\r\n',
+        );
+        socket.write('${wav.length.toRadixString(16)}\r\n');
+        socket.add(wav.sublist(0, wav.length ~/ 2));
+        await socket.flush();
+        socket.destroy();
+      });
+
+      final result = await _speakLoopback(port);
+
+      expect(result.error, isA<TtsException>());
+      expect((result.error as TtsException).code, 'failed');
+    });
+
+    test('a close-delimited answer is refused as today', () async {
+      final port = await _rawAnswerServer((socket) async {
+        socket.write(
+          'HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\n'
+          'connection: close\r\n\r\n',
+        );
+        socket.add(wav);
+        await socket.flush();
+        socket.destroy();
+      });
+
+      final result = await _speakLoopback(port);
+
+      expect(result.error, isA<TtsException>());
+      expect((result.error as TtsException).code, 'failed');
+      expect(result.bytes, isEmpty);
+    });
   });
 }

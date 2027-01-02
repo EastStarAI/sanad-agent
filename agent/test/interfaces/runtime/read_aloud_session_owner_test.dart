@@ -185,6 +185,7 @@ void main() {
     (const TtsException('not_installed', ''), 'not_installed'),
     (const TtsException('nothing_to_pronounce', ''), 'unsupported_language'),
     (const TtsException('unsupported_language', ''), 'unsupported_language'),
+    (const TtsException('terms_required', ''), 'terms_required'),
     (const TtsException('helper_crashed', ''), 'failed'),
     (StateError('unexpected'), 'failed'),
   ]) {
@@ -217,6 +218,67 @@ void main() {
       ),
       isEmpty,
     );
+  });
+
+  test(
+    'a provider refusal logs one warning with its cause and no generic line',
+    () async {
+      final records = <LogRecord>[];
+      final subscription = Logger.root.onRecord.listen(records.add);
+      addTearDown(subscription.cancel);
+      speak('one', text: 'private sentence');
+      engine.spoken.single.sound.addError(
+        const TtsException(
+          'terms_required',
+          'accept at https://example.test/x',
+          providerTemplate: 'groq',
+          httpStatus: 400,
+          providerCode: 'model_terms_required',
+        ),
+      );
+      await settle();
+
+      expect(log(), ['one error terms_required']);
+      final warnings = records
+          .where((record) => record.level >= Level.WARNING)
+          .toList();
+      expect(warnings, hasLength(1));
+      expect(warnings.single.message, contains('groq'));
+      expect(warnings.single.message, contains('400'));
+      expect(warnings.single.message, contains('model_terms_required'));
+      expect(warnings.single.message, isNot(contains('Read aloud failed')));
+      final joined = records.map((record) => record.message).join('\n');
+      expect(joined, isNot(contains('private sentence')));
+      expect(joined, isNot(contains('example.test')));
+    },
+  );
+
+  test('an unsafe provider code never enters the log', () async {
+    final records = <LogRecord>[];
+    final subscription = Logger.root.onRecord.listen(records.add);
+    addTearDown(subscription.cancel);
+    speak('one');
+    engine.spoken.single.sound.addError(
+      const TtsException(
+        'failed',
+        'voice request failed (HTTP 400)',
+        providerTemplate: 'groq',
+        httpStatus: 400,
+        providerCode: 'Bad Code https://example.test/key',
+      ),
+    );
+    await settle();
+
+    expect(log(), ['one error failed']);
+    final warnings = records
+        .where((record) => record.level >= Level.WARNING)
+        .toList();
+    expect(warnings, hasLength(1));
+    expect(warnings.single.message, contains('groq'));
+    expect(warnings.single.message, contains('400'));
+    expect(warnings.single.message, isNot(contains('example.test')));
+    expect(warnings.single.message, isNot(contains('Bad Code')));
+    expect(warnings.single.message, isNot(contains('Read aloud failed')));
   });
 
   test('an engine that cannot be built fails the request only', () async {
@@ -431,6 +493,22 @@ void main() {
         ]);
       },
     );
+
+    test('a sample refused for terms reports terms_required', () async {
+      speak('sample', sample: true, voice: TtsVoice.male, reading: 'r', seq: 1);
+      await settle();
+      engine.spoken.single.sound.addError(
+        const TtsException(
+          'terms_required',
+          '',
+          providerTemplate: 'groq',
+          httpStatus: 400,
+          providerCode: 'model_terms_required',
+        ),
+      );
+      await settle();
+      expect(log(), ['sample error terms_required']);
+    });
 
     test('sample commands keep the phone numbers', () async {
       cancel('sample', reading: 'r', seq: 2);

@@ -414,6 +414,7 @@ void main() {
         expect(localVoices.map((v) => v['id']), ['male', 'female']);
         expect(localVoices.first['name'], 'Egyptian Male');
         expect(localVoices.first['gender'], 'male');
+        expect(localVoices.first.containsKey('languages'), isFalse);
 
         send(CanonicalEventTypes.readAloudVoices, {
           'request_id': 'v2',
@@ -426,6 +427,7 @@ void main() {
         expect(voices.first['id'], 'Zephyr');
         expect(voices.first['name'], 'Zephyr');
         expect(voices.first.containsKey('language'), isFalse);
+        expect(voices.first['languages'], ['ar-EG', 'ar', 'en']);
         expect(voices.first['gender'], 'female');
         expect(voices.singleWhere((v) => v['id'] == 'Puck')['gender'], 'male');
         expect(

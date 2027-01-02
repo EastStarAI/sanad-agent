@@ -427,7 +427,7 @@ class _ReadAloudVoiceWindowState extends State<ReadAloudVoiceWindow> {
       providerId: providerId,
       model: modelId,
       voice: voice.id,
-      language: Localizations.localeOf(context).languageCode == 'ar' ? 'ar' : 'en',
+      language: readAloudSampleLanguage(Localizations.localeOf(context).languageCode, voice),
     );
     if (refused != null && mounted) {
       setState(() => _errorCode = refused);

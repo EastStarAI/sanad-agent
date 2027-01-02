@@ -355,7 +355,8 @@ The Gateway capability projection drops `read_aloud`, so a hosted Client (the ph
 Task 1384 adds the voice-list and choice commands below. They travel on the same
 explicit-device command envelope (`device_command` / `execute_command`) as every other device command
 and are routed by the Agent on both the local and the cloud connection, with no Gateway change. A Client
-still shows read-aloud only when `capabilities.read_aloud` is true. Every refusal of these commands is
+shows the read-aloud button when `capabilities.read_aloud` is present as a boolean; only the value
+true reads at once (see [Read Aloud](read_aloud.md)). Every refusal of these commands is
 an `error` event with the request's `request_id`, a typed `code` and a message; one typed code is used
 for an unknown field type or a missing required field (`invalid_request`).
 
@@ -390,6 +391,7 @@ for an unknown field type or a missing required field (`invalid_request`).
   - `read_aloud.error` — `{"request_id", "code"}` with `not_installed` (the local helper is not installed),
     `unsupported_language` (the voice found nothing it can read, or its voice lists no such language, as Deepgram's voices list no Arabic), `reading_active` (a sample asked while a reading of the same Client is live), `missing_key` (the chosen cloud voice has
     no stored connection or key), `limit` (the cloud voice reached its limit: HTTP 429 or a quota refusal),
+    `terms_required` (the cloud provider refused the voice until the account accepts that model's terms),
     or `failed` (everything else, including a text that is empty or too long and an unknown voice). A
     failure never switches to another voice. Sound may have been sent before an error. A Client that does
     not know a code shows its general failure text.

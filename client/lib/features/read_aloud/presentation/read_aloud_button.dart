@@ -18,9 +18,9 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 
 /// The one read-aloud control of a final answer: speaker, loading, pause and
-/// resume. Absent while the connected Agent cannot read aloud. A long press
-/// in any state opens the voice choice for this conversation's device; a
-/// running reading goes on while it is open.
+/// resume. Absent while the connected Agent does not know read-aloud. While
+/// no voice is ready, a press opens the voice choice instead of speaking,
+/// like a long press in any state; a running reading goes on while it is open.
 class ReadAloudButton extends StatelessWidget {
   const ReadAloudButton({super.key, required this.answerId, required this.drawnBlocks});
 
@@ -31,12 +31,13 @@ class ReadAloudButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = context.select<ReadAloudCubit?, ReadAloudStatus?>((cubit) {
+    final selection = context.select<ReadAloudCubit?, (ReadAloudStatus, bool)?>((cubit) {
       final state = cubit?.state;
       if (state == null || !state.available) return null;
-      return state.answerId == answerId ? state.status : ReadAloudStatus.idle;
+      return (state.answerId == answerId ? state.status : ReadAloudStatus.idle, state.ready);
     });
-    if (status == null) return const SizedBox.shrink();
+    if (selection == null) return const SizedBox.shrink();
+    final (status, ready) = selection;
     final cubit = context.read<ReadAloudCubit>();
     final l10n = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
@@ -44,7 +45,7 @@ class ReadAloudButton extends StatelessWidget {
       ReadAloudStatus.idle => (
         l10n.readAloud,
         Icons.volume_up_outlined,
-        () => cubit.start(answerId, drawnBlocks()),
+        () => ready ? cubit.start(answerId, drawnBlocks()) : unawaited(_openSheet(context, cubit)),
       ),
       ReadAloudStatus.loading => (l10n.readAloudLoading, null, cubit.pause),
       ReadAloudStatus.playing => (l10n.readAloudPause, Icons.pause_circle_outline, cubit.pause),

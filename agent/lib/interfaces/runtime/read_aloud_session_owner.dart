@@ -34,12 +34,19 @@ const int kReadAloudMaxCancelledRequests = 32;
 /// Most Clients whose command numbers are remembered.
 const int _kReadAloudMaxOrderedClients = 64;
 
+/// A provider error code safe to carry into one log line.
+final RegExp _safeProviderCode = RegExp(r'^[a-z0-9_]{1,64}$');
+
 /// Stable `read_aloud.error` codes.
 abstract final class ReadAloudErrorCodes {
   static const String notInstalled = 'not_installed';
   static const String unsupportedLanguage = 'unsupported_language';
   static const String missingKey = 'missing_key';
   static const String limit = 'limit';
+
+  /// The provider refused the voice until its account accepts that model's
+  /// terms (`model_terms_required`); accepting them, not retrying, unblocks.
+  static const String termsRequired = 'terms_required';
   static const String failed = 'failed';
 
   /// A sample was asked while a reading of the same Client is still live:
@@ -381,6 +388,7 @@ class ReadAloudSessionOwner {
       // reached its limit, never becomes another voice.
       'missing_key' => ReadAloudErrorCodes.missingKey,
       'limit' => ReadAloudErrorCodes.limit,
+      'terms_required' => ReadAloudErrorCodes.termsRequired,
       'provider_not_found' ||
       'unsupported_provider' ||
       'sign_in_invalid' ||
@@ -390,9 +398,29 @@ class ReadAloudSessionOwner {
       'sample_not_cached' when request.sample => engineCode!,
       _ => ReadAloudErrorCodes.failed,
     };
-    // The helper supplies both its raw code and message; neither is log data.
-    if (!request.ended.isCompleted && code == ReadAloudErrorCodes.failed) {
-      _logger.warning('Read aloud failed');
+    if (!request.ended.isCompleted) {
+      // A provider refusal carries its safe cause (template, status, and a
+      // provider code matching ^[a-z0-9_]{1,64}$): one warning with that
+      // cause replaces the generic line, never in addition to it. The
+      // helper supplies both its raw code and message; neither is log data.
+      final refusal = error is TtsException && error.httpStatus != null
+          ? error
+          : null;
+      if (refusal != null) {
+        final providerCode = refusal.providerCode;
+        final safeCode =
+            providerCode != null && _safeProviderCode.hasMatch(providerCode)
+            ? providerCode
+            : null;
+        _logger.warning(
+          'Read aloud refused by provider '
+          '(provider: ${refusal.providerTemplate ?? 'unknown'}, '
+          'status: ${refusal.httpStatus}'
+          '${safeCode == null ? '' : ', code: $safeCode'})',
+        );
+      } else if (code == ReadAloudErrorCodes.failed) {
+        _logger.warning('Read aloud failed');
+      }
     }
     _fail(request, code);
   }
