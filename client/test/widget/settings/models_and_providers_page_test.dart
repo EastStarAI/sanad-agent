@@ -16,6 +16,7 @@ import 'package:sanad_client/features/settings/presentation/widgets/settings_pag
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/providers_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_widgets.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/picker/picker.dart';
 
 import '../../helpers/pump_app.dart';
 import 'support/models_page_fixtures.dart';
@@ -647,7 +648,7 @@ void main() {
     );
   });
 
-  testWidgets('a provider added from a page window ends with a page re-read and the page tasks', (
+  testWidgets('a page picker opens one Add flow with the page tasks and reloads when it closes', (
     tester,
   ) async {
     final dictation = modelsDictation();
@@ -689,12 +690,14 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(addProviderKey));
+      final add = tester.widget<PickerAddProviderRow>(find.byKey(addProviderKey));
+      add.onTap!();
+      add.onTap!();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(seconds: 1));
-      expect(find.byKey(const Key('add_provider_dialog')), findsOneWidget);
+      expect(find.byKey(const Key('add_provider_dialog'), skipOffstage: false), findsOneWidget);
       final flow = tester.widget<AddProviderFlow>(find.byType(AddProviderFlow));
       expect(
         flow.tasks.length,

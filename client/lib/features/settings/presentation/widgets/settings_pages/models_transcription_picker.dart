@@ -485,6 +485,8 @@ class _TranscriptionPickerState extends State<TranscriptionPicker> {
     if (!_ownership.ensureActive() || _closed) return;
     final callback = widget.onAddProvider;
     if (callback != null) {
+      final route = _pickerRoute ?? ModalRoute.of(context);
+      if (route == null || !route.isCurrent) return;
       _popPicker(false);
       WidgetsBinding.instance.addPostFrameCallback((_) => callback());
       return;
