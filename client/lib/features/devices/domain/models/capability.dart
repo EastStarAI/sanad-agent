@@ -105,7 +105,13 @@ class Capability {
   /// never sends the command or reads a file locally.
   final bool supportsWorkspaceFileRead;
 
-  /// This Agent answers `read_aloud.speak` (`read_aloud`).
+  /// This Agent knows read-aloud: the `read_aloud` key arrived as a boolean.
+  /// Absent or malformed means an older Agent: no read-aloud button.
+  final bool readAloudKnown;
+
+  /// The chosen voice can work now: the `read_aloud` value is true. A known
+  /// but not ready Agent still shows the speaker; its press opens the voice
+  /// window instead of speaking.
   final bool supportsReadAloud;
   final bool supportsStop;
   final bool supportsWorkplace;
@@ -165,6 +171,7 @@ class Capability {
     this.supportsStreamSequence = false,
     this.supportsNotificationPolicy = false,
     this.supportsWorkspaceFileRead = false,
+    this.readAloudKnown = false,
     this.supportsReadAloud = false,
     this.supportsStop = false,
     this.supportsWorkplace = false,
@@ -258,6 +265,7 @@ class Capability {
       supportsStreamSequence: _boolOrVersionedMap(caps['stream_sequence_v1']),
       supportsNotificationPolicy: caps['notification_policy_v1'] == true,
       supportsWorkspaceFileRead: _boolOrVersionedMap(caps['workspace_file_read_v1']),
+      readAloudKnown: caps['read_aloud'] is bool,
       supportsReadAloud: _boolField(caps['read_aloud']),
       supportsStop: _boolField(caps['supports_stop']),
       supportsWorkplace: _boolField(caps['supports_workplace']),
@@ -327,6 +335,7 @@ class Capability {
         other.supportsStreamSequence == supportsStreamSequence &&
         other.supportsNotificationPolicy == supportsNotificationPolicy &&
         other.supportsWorkspaceFileRead == supportsWorkspaceFileRead &&
+        other.readAloudKnown == readAloudKnown &&
         other.supportsReadAloud == supportsReadAloud &&
         other.supportsStop == supportsStop &&
         other.supportsWorkplace == supportsWorkplace &&
@@ -380,6 +389,7 @@ class Capability {
     supportsStreamSequence,
     supportsNotificationPolicy,
     supportsWorkspaceFileRead,
+    readAloudKnown,
     supportsReadAloud,
     supportsStop,
     supportsWorkplace,

@@ -1599,7 +1599,7 @@ void main() {
       h.client.voicesByModel['gemini-1|flash-lite']!.addAll([
         for (var i = 0; i < 28; i++) {'id': 'voice-$i', 'name': 'Voice $i'},
       ]);
-      h.cubit.setDevice(modelsPageDevice, capable: true);
+      h.cubit.setDevice(modelsPageDevice, known: true, ready: true);
       h.cubit.start('a1', [
         md.Document().parseLines(['Hello world.']),
       ]);

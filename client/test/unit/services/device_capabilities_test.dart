@@ -135,12 +135,25 @@ void main() {
 
   test('read aloud capability parses strictly and participates in equality', () {
     final supported = Capability.fromJson({'read_aloud': true});
+    final notReady = Capability.fromJson({'read_aloud': false});
     final malformed = Capability.fromJson({'read_aloud': 'true'});
+    final absent = Capability.fromJson(const {});
 
+    // A boolean key means the Agent knows read-aloud; its value is readiness.
+    expect(supported.readAloudKnown, isTrue);
     expect(supported.supportsReadAloud, isTrue);
+    expect(notReady.readAloudKnown, isTrue);
+    expect(notReady.supportsReadAloud, isFalse);
+    expect(notReady, isNot(supported));
+    expect(notReady, isNot(absent));
+    expect(notReady, isNot(malformed));
+
+    // Absent or malformed reads as an older Agent that knows nothing.
+    expect(malformed.readAloudKnown, isFalse);
     expect(malformed.supportsReadAloud, isFalse);
+    expect(absent.readAloudKnown, isFalse);
     expect(supported, isNot(malformed));
-    expect(malformed, Capability.fromJson(const {}));
+    expect(malformed, absent);
   });
 
   test('session notifications capability parses strictly and participates in equality', () {
